@@ -569,7 +569,7 @@ export interface ListenHandlers {
    * server.log (none on a local socket). `welcomed`: the hub calls it once the connection proved
    * the token, which lifts its limit from PRE_WELCOME_MAX_BYTES to the bridge's own (#285).
    */
-  connection(conn: BridgeSocket, from: { via: Via; origin?: string; port?: number; welcomed?: () => void }): void;
+  connection(conn: BridgeSocket, from: { via: Via; origin?: string; port?: number; welcomed?: () => boolean }): void;
   /** The listener failed after it started listening. */
   error(err: Error): void;
 }
@@ -598,15 +598,19 @@ export interface ListenHandlers {
  * options, which this doesn't lift: the servers leave it off (ws's default), so no hub ever
  * accepts a client's offer of it; turning it on needs the same lift.
  */
-function liftOnWelcome(ws: WebSocket, maxMessageBytes: number): () => void {
+function liftOnWelcome(ws: WebSocket, maxMessageBytes: number): () => boolean {
   return () => {
     const receiver = (ws as unknown as { _receiver?: { _maxPayload?: unknown } })._receiver;
-    if (receiver && typeof receiver._maxPayload === "number") receiver._maxPayload = maxMessageBytes;
-    else if (!liftFailedLogged) {
+    if (receiver && typeof receiver._maxPayload === "number") {
+      receiver._maxPayload = maxMessageBytes;
+      return true;
+    }
+    if (!liftFailedLogged) {
       // npx installs take the newest ws 8.x, not the lock's: say why large messages fail (once).
       liftFailedLogged = true;
       console.error("[mcp-teams] could not lift a connection's message limit after its welcome (ws's Receiver has no _maxPayload): messages over 32 KiB will be refused (1009). Please report this with your ws version.");
     }
+    return false;
   };
 }
 let liftFailedLogged = false;
@@ -621,7 +625,7 @@ export interface BridgeTransport {
    * Connects to the hub listening there. The connection takes at most PRE_WELCOME_MAX_BYTES until
    * the caller calls `welcomed`, once the hub's welcome or peer-welcome proved the token (#288).
    */
-  connect(): { socket: BridgeSocket; welcomed: () => void };
+  connect(): { socket: BridgeSocket; welcomed: () => boolean };
 }
 
 /** A client WebSocket of the bridge: small until `welcomed` (see liftOnWelcome). */
@@ -1068,7 +1072,9 @@ export class ExtensionBridge {
         } else if (msg?.type === "peer-welcome" && !older) {
           clearTimeout(timer);
           if (!challenged || !sameProof(msg.proof, proof(this.token, "server", nonce)) || !isNewer(this.serverVersion, msg.serverVersion)) return void ws.close(1000, "not now");
-          // Proven: what this (idle) peer gets from now on may be large (#288).
+          // Proven: what this (idle) peer gets from now on may be large (#288). Today it only gets
+          // ext-state (about 2.4 KB with eight browsers) before it hands over, so no test needs the
+          // raise here; it is for a hub that sends it more, and so the two joins stay alike.
           welcomed();
           // It hands over once its own calls are done; until then this stays its (idle) peer.
           older = true;
@@ -1096,7 +1102,7 @@ export class ExtensionBridge {
     ws.close(code, reason);
   }
 
-  private onConnection(ws: BridgeSocket, { via, origin, port, welcomed }: { via: Via; origin?: string; port?: number; welcomed?: () => void }) {
+  private onConnection(ws: BridgeSocket, { via, origin, port, welcomed }: { via: Via; origin?: string; port?: number; welcomed?: () => boolean }) {
     let authed = false;
     // For server.log's handshake-closed (#156): how long it was open, and which hello it sent.
     const openedAt = Date.now();

@@ -298,7 +298,8 @@ function relay(pending: Buffer[]): Promise<number> {
       if (msg?.type !== "welcome" || !sameText(msg.proof, proof(config.token, "server:socket", nonce))) return refuse();
       proven = true;
       // The holder is the serving host: what it relays to the extension from now on may be large.
-      welcomed();
+      // bridge.ts's once-only warning goes to Chrome's stderr here, not hub.log: log it there too.
+      if (!welcomed()) log("error", { what: "lift-failed", reason: "could not lift the hub socket's message limit after the welcome (ws's Receiver has no _maxPayload): messages over 32 KiB will be refused (1009)" });
       clearTimeout(deadline);
       const { proof: _forThisHost, ...welcome } = msg;
       port.send(JSON.stringify(typeof extensionNonce === "string" ? { ...welcome, proof: proof(config.token, "server", extensionNonce) } : welcome));

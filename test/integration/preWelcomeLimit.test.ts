@@ -254,7 +254,8 @@ describe("the pre-welcome limit on a peer (#288)", () => {
     const welcome = await answer((c) => ({ type: "hello", proof: proof(TOKEN, "client", c), nonce: "n".repeat(32), version: real.version, browser: "Edge", instance: "edge-1", profile: real.profile, capabilities: real.capabilities }));
     expect(JSON.parse(welcome.toString())).toMatchObject({ type: "welcome", proof: expect.any(String) });
 
-    // Seven more browser profiles (eight with the real one), each as the real extension's entry.
+    // Six more browser profiles (eight with the real one and the Edge hello above), each as the real
+    // extension's entry.
     for (let i = 2; i <= 7; i++) await answer((c) => ({ type: "hello", proof: proof(TOKEN, "client", c), nonce: "n".repeat(32), version: real.version, browser: "Chrome", instance: `${"i".repeat(30)}${i}`, profile: real.profile, capabilities: real.capabilities }));
     await until(() => b.extensions.length === 8, 3_000, "eight browsers");
     const eightBrowsers = await answer(peerHello);
@@ -280,7 +281,7 @@ describe("the pre-welcome limit on a peer (#288)", () => {
       const pad = "x".repeat(300 * 1024);
       const hub = await squattingHub(on, (ws, hello) => {
         ws.send(JSON.stringify({ type: "peer-welcome", serverVersion: "1.0.0", proof: proof(TOKEN, on === "tcp" ? "server" : "server:socket", hello.nonce), extensions: [] }));
-        // At once, in the same write as the welcome: the peer reads it with the raised limit.
+        // At once, right after the welcome: the peer reads it with the raised limit.
         ws.send(JSON.stringify({ type: "ext-state", extension: { version: "1.0.0", browser: pad }, extensions: [{ version: "1.0.0", browser: pad }] }));
       });
       const b = hub.peer();

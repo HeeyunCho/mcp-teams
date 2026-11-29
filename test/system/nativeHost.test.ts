@@ -519,7 +519,9 @@ describe("#123: the native host", { timeout: 30_000 }, () => {
       expect(await ext.exited).toBe(1);
       expect(h.logText()).toMatch(/ exit reason=the hub socket's holder sent too much before proving itself/);
       await until(() => closes.length > 0, 3_000, "the holder's connection to close");
-      expect(closes[0]).toBe(1009);
+      // 1009, or 1006 where the host exits before its close frame is written (a Windows named
+      // pipe writes asynchronously): the exit reason above is what shows the limit was hit.
+      expect([1009, 1006]).toContain(closes[0]);
       expect(squatter.got.map((m) => m.type)).toEqual(["hello"]);
       expect(ext.received).toEqual([]);
     } finally {
