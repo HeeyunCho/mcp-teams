@@ -237,7 +237,7 @@ describe("worker connection", () => {
     worker.registerListeners();
     link = await connectWorker(fake, hub.welcomed);
     const hello = hub.received.find((m) => m.type === "hello");
-    expect(hello.capabilities).toEqual({ features: ["cancelSend", "sizeCheck"], maxMessageBytes: 256 * 1024 * 1024 });
+    expect(hello.capabilities).toEqual({ features: ["cancelSend", "sizeCheck"], maxMessageBytes: 64 * 1024 * 1024 });
   });
 
   const keyed = (oid: string) => keyedProfile(TOKEN, oid);

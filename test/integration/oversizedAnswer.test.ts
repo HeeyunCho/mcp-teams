@@ -77,3 +77,34 @@ describe("an answer over the limit, over TCP (#193)", () => {
     expect(hub.inFlight).toEqual({ pending: 0, peerCalls: 0 });
   }, 15_000);
 });
+
+/** #169: the bridge's own limit, 64 MiB (it was 256 MB, sized for Outlook's base64 attachments). */
+const MIB = 1024 * 1024;
+
+describe("an answer over the bridge's default limit, 64 MiB (#169)", () => {
+  it("the extension, told the hub's limit in its welcome: an answer just over 64 MiB fails that call, too large, and the connection stays up", async () => {
+    h = await bridgeHarness(BIG);
+    const hub = await h.session();
+    // One chat whose title alone is 64 MiB: the listChats answer is just over it.
+    const huge = { id: "19:contoso-huge@thread.v2", title: "x".repeat(64 * MIB), chatType: "chat", members: [] };
+    let chats = [huge];
+    const csa = () => ({ teams: [], chats });
+    const fake = createFakeChrome({ services: { csa }, local: { token: TOKEN, port: h.port } });
+    const worker = await loadWorker(fake);
+    worker.registerListeners();
+    link = await connectWorker(fake, () => hub.connected);
+
+    await expect(hub.call("listChats", {}, 60_000)).rejects.toThrow(/^The answer was too large to pass on over the WebSocket connection \(64\.0 MB; the limit is 64\.0 MB\)\. Nothing else was affected\./);
+    chats = [bigChats[0]!];
+    await expect(hub.call("listChats", { refresh: true }, 30_000)).resolves.toMatchObject({ chats: [{ id: bigChats[0]!.id }] });
+    expect(hub.extensions).toHaveLength(1);
+  }, 60_000);
+
+  it("an extension that doesn't check sizes (before sizeCheck): the hub takes no answer over 64 MiB, and the call fails as too large", async () => {
+    h = await bridgeHarness(BIG);
+    const hub = await h.session();
+    await h.extension({ handle: () => ({ messages: ["x".repeat(64 * MIB)] }) });
+    await until(() => hub.connected, 3_000, "the hub sees the extension");
+    await expect(hub.call("readMessages", {}, 60_000)).rejects.toThrow("The response was too large (over 64 MB) and was dropped.");
+  }, 60_000);
+});
