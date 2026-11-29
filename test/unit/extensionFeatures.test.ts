@@ -1,13 +1,24 @@
 // #219: the server decides what it may ask of the extension from the features the extension
 // declares in hello, so the extension must declare every feature the server checks.
 import { describe, expect, it } from "vitest";
-import { EXTENSION_FEATURES, featuresOfExtension, missingFeatures } from "../../src/bridge.js";
+import { EXTENSION_FEATURES, featuresOfExtension, MAX_MESSAGE_BYTES, missingFeatures } from "../../src/bridge.js";
+// @ts-expect-error plain JS module of the extension, without types
+import { CHUNK_MAX_CHARS, NATIVE_MAX_MESSAGE_BYTES } from "../../extension/chunks.js";
 // @ts-expect-error plain JS module of the extension, without types
 import { CAPABILITIES } from "../../extension/features.js";
 
 describe("#219: the extension's declared features", () => {
   it("the extension declares every feature the server checks", () => {
     expect([...CAPABILITIES.features].sort()).toEqual(Object.keys(EXTENSION_FEATURES).sort());
+  });
+
+  it("#169: declares the server's own limit, 64 MiB, as the largest message it takes, and joins the native host's chunks up to it", () => {
+    expect(CAPABILITIES.maxMessageBytes).toBe(64 * 1024 * 1024);
+    expect(CAPABILITIES.maxMessageBytes).toBe(MAX_MESSAGE_BYTES);
+    expect(CHUNK_MAX_CHARS).toBe(CAPABILITIES.maxMessageBytes);
+    // Chrome's fixed native-messaging cap: src/bridge.ts says both transports take the same, so a
+    // MAX_MESSAGE_BYTES above it would no longer be true on the native connection.
+    expect(MAX_MESSAGE_BYTES).toBe(NATIVE_MAX_MESSAGE_BYTES);
   });
 
   it("starts with cancelSend and sizeCheck", () => {

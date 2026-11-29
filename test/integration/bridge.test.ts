@@ -236,7 +236,7 @@ describe("ExtensionBridge options", () => {
 
   it("defaults to the timings it has always used", () => {
     expect(DEFAULT_BRIDGE_OPTIONS).toEqual({
-      maxMessageBytes: 256 * 1024 * 1024,
+      maxMessageBytes: 64 * 1024 * 1024, // #169: what Teams answers need, with headroom (it was 256 MB)
       keepAliveMs: 20_000,
       retryMs: 2_000,
       retryMaxMs: 30_000, // the role=none wait doubles from retryMs up to this, with ±50% jitter

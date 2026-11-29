@@ -77,3 +77,19 @@ describe("an answer over the limit, over TCP (#193)", () => {
     expect(hub.inFlight).toEqual({ pending: 0, peerCalls: 0 });
   }, 15_000);
 });
+
+/** #169: the bridge's own limit, 64 MiB (it was 256 MB, sized for Outlook's base64 attachments). */
+const MIB = 1024 * 1024;
+
+describe("an answer over the bridge's default limit, 64 MiB (#169)", () => {
+  // An extension with sizeCheck refusing an answer over the hub's declared limit is #193's first test
+  // above (at a small limit); that the default is 64 MiB is pinned by extensionFeatures.test.ts and
+  // capabilities.test.ts. Only the hub's own maxPayload needs the real size: it is fixed per socket.
+  it("an extension that doesn't check sizes (before sizeCheck): the hub takes no answer over 64 MiB, and the call fails as too large", async () => {
+    h = await bridgeHarness(BIG);
+    const hub = await h.session();
+    await h.extension({ handle: () => ({ messages: ["x".repeat(64 * MIB)] }) });
+    await until(() => hub.connected, 3_000, "the hub sees the extension");
+    await expect(hub.call("readMessages", {}, 60_000)).rejects.toThrow("The response was too large (over 64 MB) and was dropped.");
+  }, 60_000);
+});
