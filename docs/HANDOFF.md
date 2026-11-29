@@ -2,7 +2,7 @@
 
 ## Resume here (session of 2026-11-27, Mac)
 
-Repo: `HeeyunCho/mcp-teams`, checkout `~/orca/mcp-teams` (git; scn is not used here). `origin/main` = `ef2ccbd` (merge of #278); the last release is **0.3.100** (`dedb050`, extension 1.2.0), cut by #270's merge. The release before it was **0.3.99** (`4e91f53`). 0.3.99 was cut by #267 (`b31583e`, `npm run readme-images` under `scripts/readme-images/`), so the "no 0.3.99" in the 2026-11-26 notes below only holds for #265.
+Repo: `HeeyunCho/mcp-teams`, checkout `~/orca/mcp-teams` (git; scn is not used here). `origin/main` = `33442e9` (`chore(release): v0.3.101`); the last release is **0.3.101** (extension 1.2.0), cut by #281's merge with no runtime change. Before it, **0.3.100** (`dedb050`) was cut by #270's merge. The release before it was **0.3.99** (`4e91f53`). 0.3.99 was cut by #267 (`b31583e`, `npm run readme-images` under `scripts/readme-images/`), so the "no 0.3.99" in the 2026-11-26 notes below only holds for #265.
 
 **State at the end of the session:** #270 is merged and released. Everything about it is in its PR description (https://github.com/HeeyunCho/mcp-teams/pull/270); this section doesn't repeat it.
 - **#270** (`feat/skills-over-mcp`) merged on the user's OK as `7999533` (merge commit, `--match-head-commit e6e7bd3…`; CI green, `MERGEABLE`, `closingIssuesReferences` [269]). `version.yml` run 46048316719: 1113 tests passed, `chore(release): v0.3.100` (`dedb050`), `+ mcp-teams@0.3.100` with `skills/*/SKILL.md` in the package. `npm view mcp-teams dist-tags.latest` = 0.3.100. The branch is deleted, local and remote.
@@ -15,7 +15,17 @@ Repo: `HeeyunCho/mcp-teams`, checkout `~/orca/mcp-teams` (git; scn is not used h
 - **#276** (`docs/handoff-2026-11-29b`: the manager's `teams` child, agy's config, branch cleanup) merged as `98266b2`. No release (`**.md`). The branch is deleted, local and remote.
 - **#277** (`docs/handoff-2026-11-29c`: remote branches pruned, per-app check open) merged as `6b43f58`. No release (`**.md`). The branch is deleted, local and remote.
 - **#278** (`docs/handoff-2026-11-29d`: old sessions ended, onedrive restart) merged as `ef2ccbd`. No release (`**.md`). The branch is deleted, local and remote.
-- This update's PR (branch `docs/handoff-2026-11-29e`).
+- **#279** (`docs/handoff-2026-11-29e`: per-app check done, Cursor not installed) merged as `6500fdd`. No release (`**.md`).
+- **#281** (`test/185-186-187`, three test-hygiene issues in one PR, so one release) merged as `15417eb`. It cut **v0.3.101** (`33442e9`), with no change under `src/` or `extension/`. The version bump's `npm test` passed 1136, with 1 expected fail.
+  - **#187 (closed):** the slow-peer test forces its race on a fake `setInterval`; the fair-share tests wait for conditions instead of sleeps.
+  - **#185 (closed):** measure-memory's hub reports its own port; `npm run test:load` added; the Node 20 `readMessagesCut` flake is fixed (real 20 s keep-alive). Under load it failed 33/80 before and 0/80 after.
+  - **#186 (open):** tests for queued turns, peer drops and a closed last Teams tab. Its comment lists the review leftovers. One test found **#280** (`list_chats`/`list_teams` whose only Teams tab closes mid-call open a background tab and wait 60 s), which is `it.fails` until fixed.
+  - **Review:** a fresh `/code-review` (Standards + Spec) found no blockers. `dc37b27` set `LATE_MS` to 500 (no bound tighter), documented `restartHub()`/`closeSlowPeer()`, and named #280 on the `it.fails` test.
+  - The four branches and three subagent worktrees are deleted; only `origin/main` is left.
+- **The global install is 0.3.101** (`npm i -g mcp-teams@latest` after the release; `env -i PATH=/usr/bin:/bin /usr/local/bin/node /usr/local/bin/mcp-teams --version` prints 0.3.101).
+- **`teams` stays on direct stdio.** Session mcp-newoutlook-72 (Claude Code pid 87812) had planned `mcp-local-manager install teams --canonical teams=2`. That would move every client back onto the manager (HTTP and `launch.cjs connect`), where `teams` loses its skills. It ran only `--dry-run` (nothing written; checked) and is holding the install until the user decides. It was going to correct mcp-newoutlook's handoff to "leave teams on direct stdio until the manager has 2026-07-28 passthrough".
+- **In progress:** a worktree subagent on #280 and the #186 leftovers (branch `fix/280-only-tab-closed`), for one PR with "Fixes #280" and "Part of #186".
+- This update's PR (branch `docs/handoff-2026-11-29f`).
 
 **Worktrees:** none. The checkout is on `main`, at this update's merge once its PR is merged.
 
@@ -40,7 +50,7 @@ Repo: `HeeyunCho/mcp-teams`, checkout `~/orca/mcp-teams` (git; scn is not used h
   - **The manager:** no app has been a `teams` client in `manager.log` since 07:58Z.
   - **The apps were only not running, not crashing.** Claude Desktop's `main.log` has nothing between the scripted quit at 06:15:36Z and a launch at 08:06Z. Antigravity's previous start was 2026-08-04. There are no crash reports. The repointed `teams` entry isn't the cause, so there was no rollback.
   - **Cursor isn't installed:** no `Cursor.app` in `/Applications` or `~/Applications`. Only `~/.cursor/mcp.json` is left, already pointing at the global `mcp-teams`.
-- **The npx `teams` child 42263 (42169)** was still running at 09:51 CET, because session 17826 (ttys010) was still running. It should stop about 2 min after that session ends: check `ps` and `manager.log` for the stop.
+- **The npx `teams` child 42263 (42169)** was still running at 09:51 and 12:11 CET, because session 17826 (ttys010) was still running. `onedrive` restarted again at 11:04Z as pid 14476 (`launch target changed`, generation 9). It should stop about 2 min after that session ends: check `ps` and `manager.log` for the stop.
 - **Branches:** the 17 local branches fully merged into `origin/main` are deleted, none with a worktree: 15 `worktree-agent-*`, `fix/156-handshake-closed-reason` and `test/210-real-heartbeat`. `origin/test/210-real-heartbeat` (PR #228, merged) is deleted too. The eight remote branches that were merged with no open PR (`docs/212-handover-reset-note`, `docs/readme-log-rotation`, `feat/219-extension-version-line`, `fix/170-hublog-async-writes`, `fix/172-send-to-closed-extension`, `fix/179-search-transcripts-requests`, `fix/180-get-version-async-reg`, `fix/193-oversized-tcp-answer`) were rechecked as merged and deleted on the user's OK. After `fetch --prune`, only `origin/main` is left on origin.
 
 The Windows PC is unchanged since 2026-11-23: its live install is built at 0.3.97. Its steps are in "Next" of the 2026-11-23 section below; on the PC, pull to whatever `main` is then (0.3.100 or later).
