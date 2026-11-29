@@ -120,10 +120,15 @@ describe("service worker outside Chrome", () => {
     });
   }
 
-  it("#45: a read whose only Teams tab closes between finding it and running in it doesn't hang: it fails by its time limit, and nothing is sent", async () => {
+  // Unlike list_chats and list_teams (#280), a read in general opens one background Teams tab and
+  // waits for it to sign in, as #45 accepted ("No Teams tab left"): here no session comes, so the
+  // read's own time limit ends it.
+  it("#45: a read whose only Teams tab closes between finding it and running in it doesn't hang: it opens one background tab, fails by its time limit, and nothing is sent", async () => {
     try {
       const { response, fake } = await onlyTabClosedUnder("readMessages", { conversation: CHAT }, 30_000, 31_000);
-      expect(response, "no answer by the read's time limit").toMatchObject({ type: "response", id: "r4", ok: false });
+      expect(response, "no answer by the read's time limit").toEqual({ type: "response", id: "r4", ok: false, error: "The request's time limit (30 s) passed before Teams answered." });
+      expect(fake.spies.tabsCreate).toHaveBeenCalledTimes(1);
+      expect(fake.spies.tabsCreate).toHaveBeenCalledWith(expect.objectContaining({ active: false }));
       expect(fake.sent).toEqual([]);
     } finally {
       vi.useRealTimers();
