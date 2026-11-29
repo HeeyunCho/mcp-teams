@@ -224,7 +224,8 @@ let relaySocket: BridgeSocket | undefined;
  */
 function relay(pending: Buffer[]): Promise<number> {
   return new Promise((resolve) => {
-    const ws = socketTransport({ path: socketPath, maxMessageBytes: MAX_MESSAGE_BYTES }).connect();
+    // At most PRE_WELCOME_MAX_BYTES from the holder until its welcome is proven (#288).
+    const { socket: ws, welcomed } = socketTransport({ path: socketPath, maxMessageBytes: MAX_MESSAGE_BYTES }).connect();
     relaySocket = ws;
     const nonce = randomBytes(24).toString("base64url");
     let challenge: string | undefined;
@@ -296,12 +297,18 @@ function relay(pending: Buffer[]): Promise<number> {
       }
       if (msg?.type !== "welcome" || !sameText(msg.proof, proof(config.token, "server:socket", nonce))) return refuse();
       proven = true;
+      // The holder is the serving host: what it relays to the extension from now on may be large.
+      welcomed();
       clearTimeout(deadline);
       const { proof: _forThisHost, ...welcome } = msg;
       port.send(JSON.stringify(typeof extensionNonce === "string" ? { ...welcome, proof: proof(config.token, "server", extensionNonce) } : welcome));
       for (const f of waiting.splice(0)) if (!isHello(f)) forward(f);
     });
-    ws.on("error", () => {});
+    ws.on("error", (err: NodeJS.ErrnoException) => {
+      // A frame over PRE_WELCOME_MAX_BYTES before the proven welcome (ws closed it with 1009 on its
+      // header): no serving host sends that much first, so this holder failed its proof (#288).
+      if (!proven && err.code === "WS_ERR_UNSUPPORTED_MESSAGE_LENGTH") refuse("the hub socket's holder sent too much before proving itself");
+    });
     ws.on("close", (code: number) => {
       clearTimeout(deadline);
       relaySocket = undefined;
