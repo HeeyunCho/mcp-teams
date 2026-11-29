@@ -145,8 +145,20 @@ interface Turn {
 
 /** Any extension's origin, trusted or not: what the TCP port lets connect (an extension or no Origin). */
 const ANY_EXTENSION_ORIGIN = /^(chrome-extension|extension):\/\/[a-z0-9]+$/i;
-/** Largest message accepted on the bridge. Attachments travel one per message as base64 (+33%). */
-export const MAX_MESSAGE_BYTES = 256 * 1024 * 1024;
+/**
+ * Largest message accepted on the bridge (#169): 64 MiB, every connection's WebSocket maxPayload
+ * and what welcome, peer-hello and the extension's hello declare (extension/features.js). Teams
+ * has no attachment path, so the largest answer is a read_messages page: at most 200 entries
+ * (limit), but a channel page keeps the replies to its posts, up to the 399 messages fetchMessagePages
+ * can stop at, each cut to max_length (up to 100,000). A Teams message holds about 28,000
+ * characters; all 399 that long in Korean (3 UTF-8 bytes each) and max_length 100,000 is 32.0 MiB
+ * of JSON, so 64 MiB leaves twice that worst case. A chat page at those settings is 16 MB, at the
+ * defaults (limit 30, max_length 4,000) about 1 MB at most; read_transcript is at most 200,000
+ * characters (0.6 MB). It is also Chrome's cap on the native connection (NATIVE_MAX_MESSAGE_BYTES),
+ * so both transports take the same. An answer over it fails that one call with a short error
+ * (#193), and the 256 MB that came over from the Outlook port's base64 attachments is gone.
+ */
+export const MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
 
 /** Sizes and timings of the bridge. Tests shorten them; the server uses the defaults. */
 export interface BridgeTimings {

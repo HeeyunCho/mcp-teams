@@ -10,8 +10,14 @@
 /** Chrome's limit for one message from the extension to its native host (64 MiB). */
 export const NATIVE_MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
 
-/** The largest message joined (the JSON text's length). */
-export const CHUNK_MAX_CHARS = 256 * 1024 * 1024;
+/**
+ * The largest message the extension takes (#169): the server's MAX_MESSAGE_BYTES (src/bridge.ts,
+ * which says why 64 MiB), declared in hello (features.js).
+ */
+export const MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
+
+/** The largest message joined (the JSON text's length, which is never more than its UTF-8 bytes). */
+export const CHUNK_MAX_CHARS = MAX_MESSAGE_BYTES;
 /** How long a set may take to arrive completely. */
 export const CHUNK_TTL_MS = 60_000;
 

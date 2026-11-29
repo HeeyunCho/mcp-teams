@@ -83,6 +83,10 @@ A send only goes to an extension that can close that window: one that declares t
 
 The extension has its own version line, from 1.0.0 on (the server's stays at 0.x). Its version only moves when the extension itself changes, and a server works with any extension at or above 0.1.0 and never compares the extension's version with its own. What the server may ask of the extension is decided by the features the extension declares when it connects (`cancelSend`, `sizeCheck`, and one more for each new kind of request); `get_version` shows them, `extensionSupported`, and the `missingFeatures` it lacks. See [ADR 0003](docs/adr/0003-extension-version-line.md).
 
+### Size limit
+
+One answer can be at most 64 MiB, on every connection (the extension's, a session's to the hub, the native host's); each side declares it as `maxMessageBytes`, which `get_version` shows. The largest Teams answer, a `read_messages` page of a channel at `limit` 200 and `max_length` 100000, comes to about half of that at worst; at the defaults (`limit` 30, `max_length` 4000) about 1 MB at most. An answer over the limit fails only that call, with "The answer was too large to pass on …": ask for less (a smaller `limit` or `max_length`) and page on. An extension from before the `sizeCheck` feature doesn't check its answers, so the hub drops its connection on one that large and the call fails with "The response was too large (over 64 MB)"; the extension then connects again.
+
 ### When Teams is busy
 
 When Teams asks to slow down (HTTP 429), mcp-teams sends nothing more to that service, for that region or account, until Teams' wait is over. A call waits that out if it has time; otherwise it fails with "Teams is busy (throttled) for N s". A list that came back without some people's names says so in a `note`, instead of leaving them out silently.
