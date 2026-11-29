@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { isLostCall, NOT_SENT } from "../../src/bridge.js";
 import { bridgeHarness, FAST, TOKEN, type BridgeHarness, type FakeExtension, type Request } from "../helpers/bridgeHarness.js";
 import { until } from "../helpers/timing.js";
-import { connectWorker, createFakeChrome, loadWorker, openedSockets, stopWorkers, reply } from "../helpers/fakeChrome.js";
+import { connectWorker, createFakeChrome, loadWorker, NativeWebSocket, openedSockets, stopWorkers, reply } from "../helpers/fakeChrome.js";
 
 let h: BridgeHarness | undefined;
 let link: { disconnect: () => Promise<void> } | undefined;
@@ -18,6 +18,7 @@ afterEach(async () => {
   await h?.cleanup();
   h = undefined;
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   openedSockets.length = 0;
 });
 
@@ -236,6 +237,22 @@ describe("calls that never wait for a turn", () => {
   });
 });
 
+/**
+ * The ids of the requests the worker said wait at a throttle gate ({type:"gate-wait"}, its turn
+ * given back) and whose gate is open again ({type:"gate-open"}, it asks for a turn), in order:
+ * read from what goes out on the worker's socket (the browser WebSocket API's send).
+ */
+function gateMessages() {
+  const send = vi.spyOn(NativeWebSocket.prototype, "send");
+  const of = (type: string) =>
+    send.mock.calls.flatMap(([data]) => {
+      if (typeof data !== "string" || !data.includes(`"${type}"`)) return [];
+      const msg = JSON.parse(data);
+      return msg.type === type ? [msg.id as string] : [];
+    });
+  return { waits: () => of("gate-wait"), opens: () => of("gate-open") };
+}
+
 describe("throttled calls and turns", () => {
   it("35: four reads waiting out a throttle hold no turn: another session's call to a service that isn't throttled finishes promptly", async () => {
     h = await bridgeHarness({ ...FAST, maxConcurrentCalls: 4 });
@@ -250,6 +267,7 @@ describe("throttled calls and turns", () => {
     const fake = createFakeChrome({ services: { csa, substrate }, local: { token: TOKEN, port: h.port } });
     const worker = await loadWorker(fake);
     worker.registerListeners();
+    const gate = gateMessages();
     link = await connectWorker(fake, () => hub.connected);
     const peer = await h.session(); // session B
     await until(() => peer.connected, 3_000, "the peer sees the extension");
@@ -258,7 +276,7 @@ describe("throttled calls and turns", () => {
     const reads = Array.from({ length: 4 }, () => hub.call("listTeams", {}, 30_000).then((r) => (readsDone++, r)));
     for (const r of reads) r.catch(() => {}); // awaited below
     await until(() => fake.count("csa") >= 1 && hub.inFlight.pending === 4, 3_000, "A's four reads reach the extension, and csa throttles");
-    await sleep(200); // they now wait at csa's gate
+    await until(() => gate.waits().length === 4, 3_000, "A's four reads wait at csa's gate, their turns given back");
 
     const t0 = Date.now();
     await expect(peer.call("findPeople", { query: "Alex" }, 30_000)).resolves.toMatchObject({ people: [{ name: "Alex Doe" }] });
@@ -288,6 +306,7 @@ describe("throttled calls and turns", () => {
     const fake = createFakeChrome({ services: { csa, substrate }, local: { token: TOKEN, port: h.port } });
     const worker = await loadWorker(fake);
     worker.registerListeners();
+    const gate = gateMessages();
     link = await connectWorker(fake, () => hub.connected);
     const b = await h.session();
     const c = await h.session();
@@ -296,16 +315,22 @@ describe("throttled calls and turns", () => {
     const x = hub.call("listTeams", {}, 30_000); // 429 for 1 s: X waits at the gate, its turn given back
     x.catch(() => {}); // settled below
     await until(() => csaAt.length === 1, 3_000, "A's read is throttled");
-    await sleep(200);
+    // B's two calls can hold both turns only once X gave its turn back.
     const bs = [b.call("findPeople", { query: "Alex" }, 30_000), b.call("findPeople", { query: "Alex" }, 30_000)];
     await until(() => held.length === 2, 3_000, "B's two calls hold both turns");
+    const [xId] = gate.waits();
     const z = c.call("listTeams", {}, 30_000); // C's read waits for a turn, ahead of X's rejoin
     z.catch(() => {});
-    await sleep(1_300); // X's gate is open again: X waits for its turn back, behind C
+    await until(() => hub.queued === 1, 3_000, "C's read waits for a turn");
+    // X's gate is open again (after 1 s): X waits for its turn back, behind C.
+    await until(() => gate.opens().includes(xId) && hub.queued === 2, 3_000, "X to ask for its turn back, behind C");
     held.shift()!(); // C's read takes the freed turn, gets a 429 for 2 s and gives its turn back to X
-    await until(() => csaAt.length >= 3, 5_000, "A's read goes to csa again");
+    await until(() => csaAt.length >= 3, 5_000, "a third request to csa");
     held.shift()!();
     await Promise.allSettled([x, z, ...bs]);
-    expect(csaAt[2], "A's read went to csa while C's 429 had shut the gate").toBeGreaterThanOrEqual(csaAt[1] + 2_000);
+    // X got its turn back while C's 429 had shut the gate: it may not send until that is over.
+    // So the third request to csa (X's, or C's retry if C asks first once the gate opens: either
+    // way the first after C's 429) comes only then.
+    expect(csaAt[2], "nothing went to csa while C's 429 had shut the gate").toBeGreaterThanOrEqual(csaAt[1] + 2_000);
   }, 20_000);
 });
