@@ -36,6 +36,7 @@
     "test:unit": "vitest run test/unit",
     "test:integration": "vitest run test/integration",
     "test:system": "npm run build && vitest run test/system",
+    "test:load": "node scripts/test-load.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "probe": "node scripts/probe.mjs",
     "measure-memory": "npm run build && node scripts/measure-memory.mjs",
