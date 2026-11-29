@@ -390,13 +390,15 @@ describe("#41: a request waiting for its turn back when its connection drops (#1
   }
 
   it("#41: a hub that goes away while the request waits for its turn back ends the request at once", async () => {
-    const { hub, fake, worker } = await waitingForTurn((ws, server) => {
-      // The hub restarts: it stops listening and its connections end.
-      server.close();
-      ws.terminate();
-    });
-    await until(() => hub.closed(), 3_000, "the hub to drop the connection once the worker asks for its turn back");
+    let asked: { ws: WebSocket; server: WebSocketServer } | undefined;
+    const { hub, fake, worker } = await waitingForTurn((ws, server) => (asked = { ws, server }));
+    await until(() => asked !== undefined, 3_000, "the worker to ask for its turn back");
     newerOnDisk();
+    expect(await worker.reloadIfUpdatedOnDisk(), "the request waiting for its turn holds off the reload").toBe(false);
+    // The hub restarts: it stops listening and its connections end.
+    asked!.server.close();
+    asked!.ws.terminate();
+    await until(() => hub.closed(), 3_000, "the hub to drop the connection");
     await untilNothingRuns(worker);
     expect(hub.received.map((m) => m.type).filter((t) => t !== "hello")).toEqual(["gate-wait", "gate-open"]);
     expect(fake.count("csa")).toBe(1);
