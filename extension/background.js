@@ -470,20 +470,28 @@ async function userTeamsTabs(tabs) {
 
 /**
  * The Teams tab to run requests in: one on the origin of the service's capture, else any. With
- * only the helper open, it opens one as with none (the helper is about to close).
+ * only the helper open, it opens one as with none (the helper is about to close), except for a
+ * call that requireTeamsTab checked: that one fails as it would have with none open (#280).
  */
 async function findTeamsTab(origin, ctx = null) {
   const tabs = await userTeamsTabs(await openTabs(ctx));
+  if (!tabs.length && ctx?.neverOpenTab) throw new Error(NO_TEAMS_TAB);
   if (!tabs.length) return knownTab(ctx, await openTeamsTab());
   const sameOrigin = tabs.filter((t) => origin && t.url?.startsWith(origin));
   const pool = sameOrigin.length ? sameOrigin : tabs;
   return pool.find((t) => !t.discarded && t.status === "complete") ?? pool[0];
 }
 
-/** For list_teams and list_chats: with no Teams tab open, say so now rather than open one and wait. */
+const NO_TEAMS_TAB = "There is no Teams tab open. Open Teams in your browser, sign in, then try again.";
+
+/**
+ * For list_teams and list_chats: with no Teams tab open, say so now rather than open one and wait.
+ * The call (`ctx`) then never opens one, also when its tab closes later (findTeamsTab, #280).
+ */
 async function requireTeamsTab(ctx) {
+  if (ctx) ctx.neverOpenTab = true;
   const tabs = await userTeamsTabs(await openTabs(ctx));
-  if (!tabs.length) throw new Error("There is no Teams tab open. Open Teams in your browser, sign in, then try again.");
+  if (!tabs.length) throw new Error(NO_TEAMS_TAB);
 }
 
 // Teams keeps routing for a moment after the page has loaded.
@@ -2589,7 +2597,9 @@ export async function reloadIfUpdatedOnDisk(now = Date.now()) {
 /**
  * What a handler gets besides its params: whether the request was withdrawn (by the server,
  * its connection closing, or its deadline passing), onCancel(f) (returns a stop function),
- * check() (throws once withdrawn) and its absolute `deadline` (null without timeoutMs).
+ * check() (throws once withdrawn) and its absolute `deadline` (null without timeoutMs). Helpers
+ * also keep per-call state on it: `tabs` (openTabs) and `neverOpenTab` (requireTeamsTab: this call
+ * never opens a Teams tab, #280).
  */
 function requestContext(conn, timeoutMs, sentDeadline) {
   const listeners = new Set();

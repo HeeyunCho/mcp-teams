@@ -86,6 +86,54 @@ describe("service worker outside Chrome", () => {
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "response", id: "r3", ok: true }));
     expect(fake.sent.map((r) => r.tabId)).toEqual([2]);
   });
+
+  async function onlyTabClosedUnder(method: string, params: object, timeoutMs: number, withinMs: number) {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const fake = createFakeChrome({ services: { csa, chatsvc: chatsvc(1) } });
+    const worker = await loadWorker(fake);
+    const query = fake.spies.tabsQuery.getMockImplementation()!;
+    fake.spies.tabsQuery.mockImplementationOnce(async (q) => {
+      const found = await query(q);
+      fake.closeTab(1);
+      return found;
+    });
+    let response: any = null;
+    void worker.dispatch({ type: "request", id: "r4", method, params, timeoutMs }, (r) => (response = r));
+    for (let ms = 0; ms < withinMs && !response; ms += 500) await vi.advanceTimersByTimeAsync(500);
+    return { response, fake };
+  }
+
+  // #280: when the tab fails, sendTo looks the tabs up again (findTeamsTab). For a read in general
+  // that opens a background Teams tab when none is left and waits for it to sign in (#45 accepted
+  // it). list_chats and list_teams never open a tab: with none open they fail at once with "There
+  // is no Teams tab open" (requireTeamsTab), also when their only one closes mid-call.
+  for (const method of ["listChats", "listTeams"]) {
+    it(`#45, #280: ${method} whose only Teams tab closes between finding it and running in it fails at once with the no-Teams-tab error, opening no tab`, async () => {
+      try {
+        const { response, fake } = await onlyTabClosedUnder(method, {}, 120_000, 1_000);
+        expect(response, "no answer within 1 s").toMatchObject({ type: "response", id: "r4", ok: false, error: expect.stringContaining("There is no Teams tab open") });
+        expect(fake.spies.tabsCreate).not.toHaveBeenCalled();
+        expect(fake.sent).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  }
+
+  // Unlike list_chats and list_teams (#280), a read in general opens one background Teams tab and
+  // waits for it to sign in, as #45 accepted ("No Teams tab left"): here no session comes, so the
+  // read's own time limit ends it.
+  it("#45: a read whose only Teams tab closes between finding it and running in it doesn't hang: it opens one background tab, fails by its time limit, and nothing is sent", async () => {
+    try {
+      const { response, fake } = await onlyTabClosedUnder("readMessages", { conversation: CHAT }, 30_000, 31_000);
+      expect(response, "no answer by the read's time limit").toEqual({ type: "response", id: "r4", ok: false, error: "The request's time limit (30 s) passed before Teams answered." });
+      expect(fake.spies.tabsCreate).toHaveBeenCalledTimes(1);
+      expect(fake.spies.tabsCreate).toHaveBeenCalledWith(expect.objectContaining({ active: false }));
+      expect(fake.sent).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("fake chrome", () => {
@@ -131,49 +179,6 @@ describe("fake chrome", () => {
     fake.closeTab(1);
     await expect(run(1)).rejects.toThrow("No tab with id: 1.");
     expect(fake.tabs).toEqual([]);
-  });
-
-  async function onlyTabClosedUnder(method: string, params: object, timeoutMs: number, withinMs: number) {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    const fake = createFakeChrome({ services: { csa, chatsvc: chatsvc(1) } });
-    const worker = await loadWorker(fake);
-    const query = fake.spies.tabsQuery.getMockImplementation()!;
-    fake.spies.tabsQuery.mockImplementationOnce(async (q) => {
-      const found = await query(q);
-      fake.closeTab(1);
-      return found;
-    });
-    let response: any = null;
-    void worker.dispatch({ type: "request", id: "r4", method, params, timeoutMs }, (r) => (response = r));
-    for (let ms = 0; ms < withinMs && !response; ms += 500) await vi.advanceTimersByTimeAsync(500);
-    return { response, fake };
-  }
-
-  // Bug (#186, found by this test): when the tab fails, sendTo looks the tabs up again with
-  // findTeamsTab, which opens a background Teams tab when none is left (openTeamsTab) and waits for
-  // it to sign in, up to 60 s. list_chats and list_teams otherwise never open a tab: with none open
-  // they fail at once with "There is no Teams tab open" (requireTeamsTab). #45 accepted the wait for
-  // reads in general ("No Teams tab left"), not for these two.
-  // it.fails until #280 is fixed: then make it a plain `it`. (it.fails passes on any failure, so it
-  // guards nothing until then.)
-  it.fails("#45, #280: list_chats whose only Teams tab closes between finding it and running in it fails at once with the no-Teams-tab error, opening no tab", async () => {
-    try {
-      const { response, fake } = await onlyTabClosedUnder("listChats", {}, 120_000, 1_000);
-      expect(response).toMatchObject({ type: "response", id: "r4", ok: false, error: expect.stringContaining("There is no Teams tab open") });
-      expect(fake.spies.tabsCreate).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("#45: a read whose only Teams tab closes between finding it and running in it doesn't hang: it fails by its time limit, and nothing is sent", async () => {
-    try {
-      const { response, fake } = await onlyTabClosedUnder("readMessages", { conversation: CHAT }, 30_000, 31_000);
-      expect(response, "no answer by the read's time limit").toMatchObject({ type: "response", id: "r4", ok: false });
-      expect(fake.sent).toEqual([]);
-    } finally {
-      vi.useRealTimers();
-    }
   });
 
   it("networkError() is a fetch that failed in the page: the worker's 'Could not reach Teams' error with the reason", async () => {
