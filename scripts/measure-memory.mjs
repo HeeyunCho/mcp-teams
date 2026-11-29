@@ -18,20 +18,29 @@
 // table. Each one samples heapUsed every 2 ms and reports it with its peak RSS (the OS's
 // maxRSS) once the read is done.
 //
-// The run uses a free port and a pairing token made for it, and points TEAMS_MCP_HOME at a
-// temporary folder: nothing reads or writes ~/.mcp-teams or uses the configured port.
+// The hub listens on port 0 and reports the port it got, which the peer and the extension then
+// use (a port picked and freed first could be taken in between, see docs/testing.md "Ports").
+// The run uses a pairing token made for it and points TEAMS_MCP_HOME at a temporary folder:
+// nothing reads or writes ~/.mcp-teams or uses the configured port. Each child exits when its
+// IPC channel to this process closes, so a killed run leaves none behind.
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const args = process.argv.slice(2);
-const opt = (name, fallback) => {
+/** `--name N`: a whole number of at least `min`; anything else ends the run with an error. */
+const opt = (name, fallback, min = 1) => {
   const i = args.indexOf(`--${name}`);
-  return i >= 0 ? Number(args[i + 1]) : fallback;
+  if (i < 0) return fallback;
+  const value = args[i + 1];
+  if (value === undefined || !/^\d+$/.test(value) || Number(value) < min) {
+    console.error(`measure-memory: --${name} needs a whole number of at least ${min}, got ${value === undefined ? "nothing" : JSON.stringify(value)}`);
+    process.exit(2);
+  }
+  return Number(value);
 };
 const MB = 1024 * 1024;
 const TOKEN = process.env.MEASURE_TOKEN;
@@ -134,18 +143,22 @@ const extensionAnswers = (lines, messages) => ({
 
 // ------------------------------------------------------------------ the three processes
 
+// A child whose driver is gone (killed, or crashed) exits instead of waiting on it forever.
+if (process.send) process.on("disconnect", () => process.exit(1));
+
 if (args.includes("--hub")) {
   const { ExtensionBridge } = await import("../dist/bridge.js");
-  const hub = new ExtensionBridge(PORT, TOKEN, "1.0.0");
+  // Port 0: the hub keeps the port the OS gave it and tells the driver, which passes it on.
+  const hub = new ExtensionBridge(0, TOKEN, "1.0.0");
   await hub.start();
   if (hub.role !== "hub") throw new Error(`expected to be the hub, got ${hub.role}`);
   reportOnRequest(sampler(), () => hub.close());
-  process.send({ ready: true });
+  process.send({ ready: true, port: hub.port });
 } else if (args.includes("--extension")) {
   const { default: WebSocket } = await import("ws");
   const { proof } = await import("../dist/bridge.js");
   const { SIDELOADED_ORIGIN } = await import("../dist/extension.js");
-  const answers = extensionAnswers(transcript(opt("lines", 0)), opt("messages", 0));
+  const answers = extensionAnswers(transcript(opt("lines", 0, 0)), opt("messages", 0, 0));
   const ws = new WebSocket(`ws://127.0.0.1:${PORT}`, { origin: SIDELOADED_ORIGIN, maxPayload: 256 * MB });
   const nonce = randomUUID();
   await new Promise((resolve, reject) => {
@@ -240,15 +253,6 @@ if (args.includes("--hub")) {
   // ---------------------------------------------------------------- driver
   const sizes = { lines: opt("lines", 20_000), messages: opt("messages", 5_000), page: opt("page", 50), chunk: opt("chunk", 40_000) };
   const self = fileURLToPath(import.meta.url);
-  const freePort = () =>
-    new Promise((resolve, reject) => {
-      const srv = createServer();
-      srv.on("error", reject);
-      srv.listen(0, "127.0.0.1", () => {
-        const { port } = srv.address();
-        srv.close(() => resolve(port));
-      });
-    });
   /** The child's next message; fails if it exits first. */
   const next = (c, who) =>
     new Promise((resolve, reject) => {
@@ -261,18 +265,18 @@ if (args.includes("--hub")) {
   let failed = false;
   for (const scenario of ["transcript", "history"]) {
     const home = mkdtempSync(join(tmpdir(), "mcp-teams-measure-"));
-    const env = { ...process.env, TEAMS_MCP_HOME: home, MEASURE_PORT: String(await freePort()), MEASURE_TOKEN: randomBytes(24).toString("base64url") };
+    const env = { ...process.env, TEAMS_MCP_HOME: home, MEASURE_TOKEN: randomBytes(24).toString("base64url") };
     const children = [];
     const child = async (who, extra = []) => {
       const c = spawn(process.execPath, [self, `--${who}`, ...extra], { env, stdio: ["ignore", "inherit", "inherit", "ipc"] });
       children.push(c);
-      await next(c, who); // ready
-      return c;
+      return [c, await next(c, who)]; // ready
     };
     try {
-      const hub = await child("hub");
-      const ext = await child("extension", ["--lines", String(sizes.lines), "--messages", String(sizes.messages)]);
-      const peer = await child("peer");
+      const [hub, { port }] = await child("hub");
+      env.MEASURE_PORT = String(port); // the port the hub holds, for the extension and the peer
+      const [ext] = await child("extension", ["--lines", String(sizes.lines), "--messages", String(sizes.messages)]);
+      const [peer] = await child("peer");
       peer.send({ run: { scenario, ...sizes } });
       const p = await next(peer, "peer");
       ext.send("report");
