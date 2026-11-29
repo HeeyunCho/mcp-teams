@@ -3,9 +3,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
 import { proof } from "../../src/bridge.js";
-import { BASES, connectWorker, createFakeChrome, loadWorker, ME_OID, NativeWebSocket, openedSockets, stopWorkers, TEAMS_ORIGIN } from "../helpers/fakeChrome.js";
+import { BASES, connectWorker, createFakeChrome, EXTENSION_VERSION, loadWorker, ME_OID, NativeWebSocket, openedSockets, reply, stopWorkers, TEAMS_ORIGIN, type Worker } from "../helpers/fakeChrome.js";
 import { fakeJwt } from "../helpers/jwt.js";
 import { keyedProfile } from "../helpers/profile.js";
+import { until } from "../helpers/timing.js";
 
 const TOKEN = "worker-connection-token";
 
@@ -34,8 +35,12 @@ async function teardown() {
  * and sends `afterWelcome` right behind it, before the worker can have checked the proof;
  * with `dropAfter` it then drops the connection. `token`: the one it proves (asked per welcome).
  * `holdWelcome`: the welcome waits for releaseWelcome(), so a test can act between hello and welcome.
+ * `onMessage`: called with each other message the worker sends, and the connection it came on.
  */
-async function scriptedHub(afterWelcome: object[], { forged = false, dropAfter = false, token = (): string => TOKEN, holdWelcome = false } = {}) {
+async function scriptedHub(
+  afterWelcome: object[],
+  { forged = false, dropAfter = false, token = (): string => TOKEN, holdWelcome = false, onMessage = (_msg: any, _ws: WebSocket): void => {} } = {},
+) {
   const received: any[] = [];
   let welcomed = false;
   let closed = false;
@@ -50,7 +55,7 @@ async function scriptedHub(afterWelcome: object[], { forged = false, dropAfter =
     ws.on("message", (raw) => {
       const msg = JSON.parse(raw.toString());
       received.push(msg);
-      if (msg.type !== "hello") return;
+      if (msg.type !== "hello") return onMessage(msg, ws);
       const welcome = () => {
         ws.send(JSON.stringify({ type: "welcome", serverVersion: "0.0.0", proof: proof(forged ? "not-the-token" : token(), "server", msg.nonce) }));
         for (const m of afterWelcome) ws.send(JSON.stringify(m));
@@ -334,5 +339,79 @@ describe("worker connection", () => {
     await new Promise((r) => setTimeout(r, 200));
     expect(hub.received.filter((m) => m.type === "response")).toEqual([]);
     expect(await fake.pageMessage("popup.html", { type: "popup:status" })).toMatchObject({ state: "unauthorized" });
+  });
+});
+
+/**
+ * #41, #186 item 6 (the worker's side): a request that gave its hub turn back at a throttle gate
+ * (#35) asks for it again once the gate opens (gate-open) and waits for the hub's turn. When its
+ * connection drops then, no turn can come: the request must end at once, not wait for ever. What
+ * shows it ended: a request still running holds off the reload into a newer version on disk
+ * (#111), so a request that waited for ever would hold it off for ever.
+ */
+describe("#41: a request waiting for its turn back when its connection drops (#186)", () => {
+  const [major, minor, patch] = EXTENSION_VERSION.split(".").map(Number);
+
+  /** The extension's folder on disk holds a newer version (see selfUpdate.test.ts). */
+  function newerOnDisk() {
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url !== "chrome-extension://fake-extension-id/manifest.json") throw new TypeError("Failed to fetch");
+      return new Response(JSON.stringify({ manifest_version: 3, version: `${major}.${minor}.${patch + 1}` }), { status: 200 });
+    });
+  }
+
+  /** Waits until the worker runs no request: it then reloads into the newer version on disk. */
+  async function untilNothingRuns(worker: Worker, timeoutMs = 3_000) {
+    const t0 = performance.now();
+    while (!(await worker.reloadIfUpdatedOnDisk())) {
+      if (performance.now() - t0 > timeoutMs) throw new Error("timed out waiting for the request to end (it still holds off the reload)");
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  }
+
+  /**
+   * A worker on a scripted hub that sends list_chats with a turn (`turn: true`, #35); csa answers
+   * it first with a 429 for 1 s, so it gives its turn back, then asks for it again. The hub never
+   * gives it. `onGateOpen` runs when the worker asks.
+   */
+  async function waitingForTurn(onGateOpen: (ws: WebSocket, server: WebSocketServer) => void = () => {}) {
+    let throttled = false;
+    const csa = () => (throttled ? { teams: [], chats: [] } : ((throttled = true), reply(429, { message: "Too many requests" }, { headers: { "retry-after": "1" } })));
+    let server!: WebSocketServer;
+    const hub = await scriptedHub([{ type: "request", id: "r1", method: "listChats", params: {}, timeoutMs: 60_000, turn: true }], {
+      onMessage: (msg, ws) => msg.type === "gate-open" && onGateOpen(ws, server),
+    });
+    server = wss!;
+    const fake = createFakeChrome({ local: { token: TOKEN, port: hub.port }, services: { csa } });
+    const worker = await loadWorker(fake);
+    worker.registerListeners();
+    link = await connectWorker(fake, hub.welcomed);
+    return { hub, fake, worker };
+  }
+
+  it("#41: a hub that goes away while the request waits for its turn back ends the request at once", async () => {
+    const { hub, fake, worker } = await waitingForTurn((ws, server) => {
+      // The hub restarts: it stops listening and its connections end.
+      server.close();
+      ws.terminate();
+    });
+    await until(() => hub.closed(), 3_000, "the hub to drop the connection once the worker asks for its turn back");
+    newerOnDisk();
+    await untilNothingRuns(worker);
+    expect(hub.received.map((m) => m.type).filter((t) => t !== "hello")).toEqual(["gate-wait", "gate-open"]);
+    expect(fake.count("csa")).toBe(1);
+  });
+
+  it("#41: an extension that disconnects while the request waits for its turn back ends the request at once", async () => {
+    const { hub, fake, worker } = await waitingForTurn();
+    await until(() => hub.received.some((m) => m.type === "gate-open"), 3_000, "the worker to ask for its turn back");
+    newerOnDisk();
+    expect(await worker.reloadIfUpdatedOnDisk(), "the request waiting for its turn holds off the reload").toBe(false);
+    // The pairing changes: the worker closes this connection itself and connects again.
+    await link!.disconnect();
+    link = undefined;
+    await untilNothingRuns(worker);
+    expect(hub.received.map((m) => m.type).filter((t) => t !== "hello")).toEqual(["gate-wait", "gate-open"]);
+    expect(fake.count("csa")).toBe(1);
   });
 });
