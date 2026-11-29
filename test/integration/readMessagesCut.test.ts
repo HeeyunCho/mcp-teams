@@ -4,8 +4,9 @@
 import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
 import { Client } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_BRIDGE_OPTIONS } from "../../src/bridge.js";
 import { registerTools } from "../../src/tools.js";
-import { bridgeHarness, TOKEN, type BridgeHarness } from "../helpers/bridgeHarness.js";
+import { bridgeHarness, FAST, TOKEN, type BridgeHarness } from "../helpers/bridgeHarness.js";
 import { createFakeChrome, loadWorker, openedSockets, type SentRequest } from "../helpers/fakeChrome.js";
 
 const CHANNEL = "19:contoso-general@thread.tacv2";
@@ -54,6 +55,14 @@ const csa = () => ({
 });
 const chatsvc = (req: SentRequest) => (/\/messages\?/.test(req.path) ? { messages: MESSAGES, _metadata: {} } : undefined);
 
+// The real keep-alive, not FAST's 200 ms (#185). The fake extension shares this process with
+// the hub, and the first read (the worker cutting a 20 KB text, cold) can hold the event loop
+// for most of a period under CPU load. The pong then waits unread when the next tick checks
+// it, and the hub drops the extension with "no-pong": the tool answers "Browser extension
+// disconnected" instead of the golden. Nothing here tests pings, and with a 20 s period no
+// tick judges a pong while the test runs.
+const TIMINGS = { ...FAST, keepAliveMs: DEFAULT_BRIDGE_OPTIONS.keepAliveMs };
+
 let h: BridgeHarness;
 afterEach(async () => {
   await h?.cleanup();
@@ -66,7 +75,7 @@ afterEach(async () => {
  * the extension sent over the bridge. `old`: an extension that doesn't know maxLength.
  */
 async function readThroughBridge({ old = false } = {}) {
-  h = await bridgeHarness();
+  h = await bridgeHarness(TIMINGS);
   const bridge = await h.session();
   const worker = await loadWorker(createFakeChrome({ services: { csa, chatsvc } }));
   let bytes = 0;
