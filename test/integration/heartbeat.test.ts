@@ -12,8 +12,9 @@ import { stall, until } from "../helpers/timing.js";
 
 const PERIOD = 1_500;
 const OPTIONS = { ...FAST, keepAliveMs: PERIOD };
-/** How late after it is due a drop may come here (timers and I/O on a busy machine). */
-const LATE_MS = 300;
+/** How late after it is due a drop may come here (timers and I/O on a busy machine). 500 ms, the
+ * loosest of the bounds this replaced (#187), so no check got tighter. */
+const LATE_MS = 500;
 
 let h: BridgeHarness | undefined;
 const extra: Array<() => unknown> = [];

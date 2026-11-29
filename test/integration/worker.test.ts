@@ -154,7 +154,9 @@ describe("fake chrome", () => {
   // it to sign in, up to 60 s. list_chats and list_teams otherwise never open a tab: with none open
   // they fail at once with "There is no Teams tab open" (requireTeamsTab). #45 accepted the wait for
   // reads in general ("No Teams tab left"), not for these two.
-  it.fails("#45: list_chats whose only Teams tab closes between finding it and running in it fails at once with the no-Teams-tab error, opening no tab", async () => {
+  // it.fails until #280 is fixed: then make it a plain `it`. (it.fails passes on any failure, so it
+  // guards nothing until then.)
+  it.fails("#45, #280: list_chats whose only Teams tab closes between finding it and running in it fails at once with the no-Teams-tab error, opening no tab", async () => {
     try {
       const { response, fake } = await onlyTabClosedUnder("listChats", {}, 120_000, 1_000);
       expect(response).toMatchObject({ type: "response", id: "r4", ok: false, error: expect.stringContaining("There is no Teams tab open") });
