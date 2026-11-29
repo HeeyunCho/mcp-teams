@@ -500,3 +500,65 @@ describe("#149: keep-alive drops are logged", { timeout: 15_000 }, () => {
     expect(serverLog.events.find((e) => e.event === "hub-closed")?.fields).not.toHaveProperty("reason");
   });
 });
+
+// #186: a dropped peer's calls that only waited for a turn (2.4) leave the line, so the turns go to
+// the sessions still there. Only calls never sent are checked: what happens to a dropped peer's
+// calls already running in the tab is still open in #35.
+describe("#186: a peer dropped with calls waiting for a turn", { timeout: 15_000 }, () => {
+  const DROPPED_CHAT = "19:dropped-peer@thread.v2";
+
+  /**
+   * One turn, held by the hub's own scan until letGo(); a raw peer's two reads wait for it. `pong`
+   * false: a frozen peer, which the hub drops for a missed ping. Another session, c, stays.
+   */
+  async function peerWaiting({ pong = true } = {}) {
+    h = await bridgeHarness({ ...OPTIONS, maxConcurrentCalls: 1 });
+    const hub = await h.session();
+    const held: (() => void)[] = [];
+    const ext = await h.extension({
+      handle: (req) => (req.method === "searchTranscripts" ? new Promise((r) => held.push(() => r({ ok: true }))) : { ok: true, method: req.method }),
+    });
+    const c = await h.session();
+    const dropped = await rawPeer(h.port, { pong });
+    await until(() => hub.connected && c.connected, 3_000, "both sessions see the extension");
+    const peerSocket = [...(hub as any).peers].at(-1); // the raw peer joined last
+    const scan = hub.call("searchTranscripts", { query: "contoso" }, 30_000);
+    scan.catch(() => {}); // awaited in othersTakeTheTurns; a failed test leaves it to cleanup
+    await until(() => ext.requests().length === 1, 3_000, "the scan holds the only turn");
+    for (const id of ["d1", "d2"]) dropped.ws.send(JSON.stringify({ type: "request", id, method: "readMessages", params: { conversation: DROPPED_CHAT }, timeoutMs: 60_000 }));
+    await until(() => hub.queued === 2, 3_000, "the peer's reads wait for the turn");
+    return { hub, ext, c, dropped, peerSocket, scan, letGo: () => held.splice(0).forEach((go) => go()) };
+  }
+
+  /** c's calls take the turns the dropped peer's reads waited for; none of those reads is ever sent. */
+  async function othersTakeTheTurns({ hub, ext, c, scan, letGo }: Awaited<ReturnType<typeof peerWaiting>>) {
+    const reads = [c.call("listChats", {}, 30_000), c.call("listTeams", {}, 30_000)];
+    await until(() => hub.queued === 2, 3_000, "c's reads wait for the turn");
+    letGo();
+    await expect(Promise.all(reads)).resolves.toEqual([
+      { ok: true, method: "listChats" },
+      { ok: true, method: "listTeams" },
+    ]);
+    await scan;
+    expect(ext.requests().filter((r) => r.params?.conversation === DROPPED_CHAT)).toEqual([]);
+    const queues = [...(hub as any).turns.values()].map((t: any) => t.queue);
+    expect(queues.reduce((n: number, q: any) => n + q.running, 0), "turns still held").toBe(0);
+  }
+
+  it("#186: a peer dropped for a missed ping leaves the line: queued is 0, and another session's calls take the turns", async () => {
+    const setup = await peerWaiting({ pong: false });
+    await until(() => setup.dropped.closeCode !== undefined, 4 * PERIOD, "the frozen peer to be dropped");
+    await until(() => setup.hub.queued === 0, 1_000, "the dropped peer's reads to leave the line");
+    await othersTakeTheTurns(setup);
+  });
+
+  it("#186: a peer closed as too slow (1013) leaves the line at once: queued is 0, and another session's calls take the turns", async () => {
+    const setup = await peerWaiting();
+    // A peer that doesn't read: its close can't complete, so only the hub's own withdrawal frees the line.
+    (setup.dropped.ws as any)._socket.pause();
+    // What the hub's tick does to a peer whose backlog lasts (the tick itself is tested in "2.3: slow peers").
+    (setup.hub as any).closeSlowPeer(setup.peerSocket);
+    expect(setup.hub.queued).toBe(0);
+    await othersTakeTheTurns(setup);
+  });
+});
