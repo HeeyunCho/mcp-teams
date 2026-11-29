@@ -103,22 +103,22 @@ describe("service worker outside Chrome", () => {
     return { response, fake };
   }
 
-  // Bug (#186, found by this test): when the tab fails, sendTo looks the tabs up again with
-  // findTeamsTab, which opens a background Teams tab when none is left (openTeamsTab) and waits for
-  // it to sign in, up to 60 s. list_chats and list_teams otherwise never open a tab: with none open
-  // they fail at once with "There is no Teams tab open" (requireTeamsTab). #45 accepted the wait for
-  // reads in general ("No Teams tab left"), not for these two.
-  // it.fails until #280 is fixed: then make it a plain `it`. (it.fails passes on any failure, so it
-  // guards nothing until then.)
-  it.fails("#45, #280: list_chats whose only Teams tab closes between finding it and running in it fails at once with the no-Teams-tab error, opening no tab", async () => {
-    try {
-      const { response, fake } = await onlyTabClosedUnder("listChats", {}, 120_000, 1_000);
-      expect(response).toMatchObject({ type: "response", id: "r4", ok: false, error: expect.stringContaining("There is no Teams tab open") });
-      expect(fake.spies.tabsCreate).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+  // #280: when the tab fails, sendTo looks the tabs up again (findTeamsTab). For a read in general
+  // that opens a background Teams tab when none is left and waits for it to sign in (#45 accepted
+  // it). list_chats and list_teams never open a tab: with none open they fail at once with "There
+  // is no Teams tab open" (requireTeamsTab), also when their only one closes mid-call.
+  for (const method of ["listChats", "listTeams"]) {
+    it(`#45, #280: ${method} whose only Teams tab closes between finding it and running in it fails at once with the no-Teams-tab error, opening no tab`, async () => {
+      try {
+        const { response, fake } = await onlyTabClosedUnder(method, {}, 120_000, 1_000);
+        expect(response, "no answer within 1 s").toMatchObject({ type: "response", id: "r4", ok: false, error: expect.stringContaining("There is no Teams tab open") });
+        expect(fake.spies.tabsCreate).not.toHaveBeenCalled();
+        expect(fake.sent).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  }
 
   it("#45: a read whose only Teams tab closes between finding it and running in it doesn't hang: it fails by its time limit, and nothing is sent", async () => {
     try {
