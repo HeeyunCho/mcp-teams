@@ -148,9 +148,10 @@ const ANY_EXTENSION_ORIGIN = /^(chrome-extension|extension):\/\/[a-z0-9]+$/i;
 /**
  * Largest message accepted on the bridge (#169): 64 MiB, every connection's WebSocket maxPayload
  * (on the hub once it is welcomed, PRE_WELCOME_MAX_BYTES before: #285) and what welcome,
- * peer-hello and the extension's hello declare (extension/features.js). Teams has no attachment path, so the largest answer is a read_messages page: at most 200 entries
- * (limit), but a channel page keeps the replies to its posts, up to the 399 messages fetchMessagePages
- * can stop at, each cut to max_length (up to 100,000). A Teams message holds about 28,000
+ * peer-hello and the extension's hello declare (extension/features.js). Teams has no attachment
+ * path, so the largest answer is a read_messages page: at most 200 entries (limit), but a channel
+ * page keeps the replies to its posts, up to the 399 messages fetchMessagePages can stop at, each
+ * cut to max_length (up to 100,000). A Teams message holds about 28,000
  * characters (Teams' cap, not this code's: without it, 399 texts cut at 100,000 could reach 114 MiB);
  * all 399 that long in Korean (3 UTF-8 bytes each) and max_length 100,000 is 32.0 MiB of JSON, so
  * 64 MiB leaves twice that worst case. A chat page at those settings is 16 MB, at the
@@ -575,15 +576,23 @@ export interface ListenHandlers {
  * means setting the Receiver's `_maxPayload`: private API, which is why the small limit is the
  * server's (public) option and only the lift is private. If a ws upgrade renames it, the lift does
  * nothing and messages over 32 KiB fail after the welcome too (closed with 1009): loud, never a
- * silent 64 MiB before it. test/integration/preWelcomeLimit.test.ts catches that (a 300 KB
- * message after the welcome, on both listeners).
+ * silent 64 MiB before it, and logged once to stderr (server.log). test/integration/
+ * preWelcomeLimit.test.ts catches it on the locked ws (a 300 KB message after the welcome, on both
+ * listeners). permessage-deflate keeps its own maxPayload from the server's options, which this
+ * doesn't lift: the servers leave it off (ws's default), so turning it on needs the same lift.
  */
 function liftOnWelcome(ws: WebSocket, maxMessageBytes: number): () => void {
   return () => {
     const receiver = (ws as unknown as { _receiver?: { _maxPayload?: unknown } })._receiver;
     if (receiver && typeof receiver._maxPayload === "number") receiver._maxPayload = maxMessageBytes;
+    else if (!liftFailedLogged) {
+      // npx installs take the newest ws 8.x, not the lock's: say why large messages fail (once).
+      liftFailedLogged = true;
+      console.error("[mcp-teams] could not lift a connection's message limit after its welcome (ws's Receiver has no _maxPayload): messages over 32 KiB will be refused (1009). Please report this with your ws version.");
+    }
   };
 }
+let liftFailedLogged = false;
 
 /** How a bridge listens as the hub and connects as a peer. */
 export interface BridgeTransport {
