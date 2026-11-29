@@ -2,7 +2,7 @@
 
 ## Resume here (session of 2026-11-27, Mac)
 
-Repo: `HeeyunCho/mcp-teams`, checkout `~/orca/mcp-teams` (git; scn is not used here). `origin/main` = `33442e9` (`chore(release): v0.3.101`); the last release is **0.3.101** (extension 1.2.0), cut by #281's merge with no runtime change. Before it, **0.3.100** (`dedb050`) was cut by #270's merge. The release before it was **0.3.99** (`4e91f53`). 0.3.99 was cut by #267 (`b31583e`, `npm run readme-images` under `scripts/readme-images/`), so the "no 0.3.99" in the 2026-11-26 notes below only holds for #265.
+Repo: `HeeyunCho/mcp-teams`, checkout `~/orca/mcp-teams` (git; scn is not used here). `origin/main` = `b47043e` (`chore(release): v0.3.102 (extension 1.2.1)`); the last release is **0.3.102** (extension **1.2.1**), cut by #283's merge. Before it, **0.3.101** (`33442e9`, extension 1.2.0) was cut by #281's merge with no runtime change, and **0.3.100** (`dedb050`) was cut by #270's merge. The release before it was **0.3.99** (`4e91f53`). 0.3.99 was cut by #267 (`b31583e`, `npm run readme-images` under `scripts/readme-images/`), so the "no 0.3.99" in the 2026-11-26 notes below only holds for #265.
 
 **State at the end of the session:** #270 is merged and released. Everything about it is in its PR description (https://github.com/HeeyunCho/mcp-teams/pull/270); this section doesn't repeat it.
 - **#270** (`feat/skills-over-mcp`) merged on the user's OK as `7999533` (merge commit, `--match-head-commit e6e7bd3…`; CI green, `MERGEABLE`, `closingIssuesReferences` [269]). `version.yml` run 46048316719: 1113 tests passed, `chore(release): v0.3.100` (`dedb050`), `+ mcp-teams@0.3.100` with `skills/*/SKILL.md` in the package. `npm view mcp-teams dist-tags.latest` = 0.3.100. The branch is deleted, local and remote.
@@ -22,10 +22,23 @@ Repo: `HeeyunCho/mcp-teams`, checkout `~/orca/mcp-teams` (git; scn is not used h
   - **#186 (open):** tests for queued turns, peer drops and a closed last Teams tab. Its comment lists the review leftovers. One test found **#280** (`list_chats`/`list_teams` whose only Teams tab closes mid-call open a background tab and wait 60 s), which is `it.fails` until fixed.
   - **Review:** a fresh `/code-review` (Standards + Spec) found no blockers. `dc37b27` set `LATE_MS` to 500 (no bound tighter), documented `restartHub()`/`closeSlowPeer()`, and named #280 on the `it.fails` test.
   - The four branches and three subagent worktrees are deleted; only `origin/main` is left.
-- **The global install is 0.3.101** (`npm i -g mcp-teams@latest` after the release; `env -i PATH=/usr/bin:/bin /usr/local/bin/node /usr/local/bin/mcp-teams --version` prints 0.3.101).
+- **The global install was 0.3.101** after #281 (`npm i -g mcp-teams@latest`; `env -i PATH=/usr/bin:/bin /usr/local/bin/node /usr/local/bin/mcp-teams --version`). It is now 0.3.102, see #283 below.
 - **`teams` stays on direct stdio.** Session mcp-newoutlook-72 (Claude Code pid 87812) had planned `mcp-local-manager install teams --canonical teams=2`. That would move every client back onto the manager (HTTP and `launch.cjs connect`), where `teams` loses its skills. It ran only `--dry-run` (nothing written; checked) and is holding the install until the user decides. It was going to correct mcp-newoutlook's handoff to "leave teams on direct stdio until the manager has 2026-07-28 passthrough".
-- **In progress:** a worktree subagent on #280 and the #186 leftovers (branch `fix/280-only-tab-closed`), for one PR with "Fixes #280" and "Part of #186".
-- This update's PR (branch `docs/handoff-2026-11-29f`).
+- **#282** (`docs/handoff-2026-11-29f`) merged as `f4cfe4b`. No release.
+- **#283** (`fix/280-only-tab-closed`) merged as `79c8b66`. It cut **v0.3.102** (`b47043e`, extension **1.2.1**); the version bump's `npm test` passed 1140. It fixes **#280** (closed):
+  - **The fix:** `requireTeamsTab` marks the call (`ctx.neverOpenTab`), and `findTeamsTab` then throws the no-Teams-tab error (`NO_TEAMS_TAB`) instead of opening a tab. So `list_chats` and `list_teams` never open one, also when their only tab closes mid-call.
+  - **Unchanged:** other reads keep #45's behaviour (the retry opens a tab), and `list_teams({openTab: true})` still opens one.
+  - **#186 items done in the same PR:**
+    - the worker's side of a rejoin when the hub goes away or the extension disconnects (`workerConnection.test.ts`);
+    - the `readMessages` #45 test checks its exact error. It checks that **one** background tab is opened, not none, as #45 accepted;
+    - the #45 tests moved to "service worker outside Chrome";
+    - `list_teams` added to #280's test;
+    - the full Node 20 run (1140 passed).
+  - **Review:** a fresh `/code-review` found no blockers. `8289054` renamed the flag to `neverOpenTab` and made the hub-restart test check the waiting request before the drop.
+- **#186 stays open.** Its latest comment lists what's done and what's left: the private-state question (`closeSlowPeer()`, `turns`, `restartHub()`), which waits on #35; `test-load.mjs` SIGTERM; `setTimeout` polling in `measureMemory.test.ts` and `untilNothingRuns`; and a test for `list_teams({openTab: true})` whose tab closes mid-call.
+- **The global install is 0.3.102** (bundled extension 1.2.1). The browser extension updates itself from the installed folder, or use `reload_extension`.
+- **In progress:** a worktree subagent on #169 (`MAX_MESSAGE_BYTES`, branch `fix/169-max-message-bytes`).
+- This update's PR (branch `docs/handoff-2026-11-29g`).
 
 **Worktrees:** none. The checkout is on `main`, at this update's merge once its PR is merged.
 
@@ -50,7 +63,7 @@ Repo: `HeeyunCho/mcp-teams`, checkout `~/orca/mcp-teams` (git; scn is not used h
   - **The manager:** no app has been a `teams` client in `manager.log` since 07:58Z.
   - **The apps were only not running, not crashing.** Claude Desktop's `main.log` has nothing between the scripted quit at 06:15:36Z and a launch at 08:06Z. Antigravity's previous start was 2026-08-04. There are no crash reports. The repointed `teams` entry isn't the cause, so there was no rollback.
   - **Cursor isn't installed:** no `Cursor.app` in `/Applications` or `~/Applications`. Only `~/.cursor/mcp.json` is left, already pointing at the global `mcp-teams`.
-- **The npx `teams` child 42263 (42169)** was still running at 09:51 and 12:11 CET, because session 17826 (ttys010) was still running. `onedrive` restarted again at 11:04Z as pid 14476 (`launch target changed`, generation 9). It should stop about 2 min after that session ends: check `ps` and `manager.log` for the stop.
+- **The npx `teams` child 42263 (42169)** was still running at 09:51 and 12:11 CET, because session 17826 (ttys010) was still running. At 11:31Z the manager restarted `teams` because `npx mcp-teams@latest` resolved to a new release (`launch target changed name=teams reason=npm`), and stopped 42169. Its child is now **22447** (generation 5), still held by session 17826, as of 14:18 CET. Each release restarts it while a client holds it. `onedrive` restarted again at 11:04Z as pid 14476 (`launch target changed`, generation 9). It should stop about 2 min after that session ends: check `ps` and `manager.log` for the stop.
 - **Branches:** the 17 local branches fully merged into `origin/main` are deleted, none with a worktree: 15 `worktree-agent-*`, `fix/156-handshake-closed-reason` and `test/210-real-heartbeat`. `origin/test/210-real-heartbeat` (PR #228, merged) is deleted too. The eight remote branches that were merged with no open PR (`docs/212-handover-reset-note`, `docs/readme-log-rotation`, `feat/219-extension-version-line`, `fix/170-hublog-async-writes`, `fix/172-send-to-closed-extension`, `fix/179-search-transcripts-requests`, `fix/180-get-version-async-reg`, `fix/193-oversized-tcp-answer`) were rechecked as merged and deleted on the user's OK. After `fetch --prune`, only `origin/main` is left on origin.
 
 The Windows PC is unchanged since 2026-11-23: its live install is built at 0.3.97. Its steps are in "Next" of the 2026-11-23 section below; on the PC, pull to whatever `main` is then (0.3.100 or later).
