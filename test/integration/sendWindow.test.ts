@@ -11,6 +11,7 @@ import { connectWorker, createFakeChrome, loadWorker, ME_OID, networkError, open
 
 const CHAT = "19:contoso-launch@thread.v2";
 const ALEX = "8:orgid:00000000-0000-4000-8000-00000000000a";
+const SAM = "8:orgid:00000000-0000-4000-8000-00000000000b";
 const csa = () => ({ teams: [], chats: [{ id: CHAT, title: "Contoso launch", chatType: "chat", members: [{ mri: `8:orgid:${ME_OID}` }, { mri: ALEX }] }] });
 const SEND = { conversation: CHAT, text: "Hi Alex" };
 
@@ -238,18 +239,18 @@ describe("send confirmation window", () => {
     fake.tabs.push({ id: 2, url: `${TEAMS_ORIGIN}/v2/`, status: "complete" });
     const call = hub.call("requestSend", SEND, 60_000);
     const w = await windowOpened(fake);
-    void click(fake, w.id);
+    const clicked = click(fake, w.id);
     await vi.waitFor(() => expect(posts(fake)).toBe(1));
     fake.closeTab(1);
     const r = (await call) as { sent: boolean; reason: string };
     expect(r.sent).toBe(false);
     expect(r.reason).toMatch(/[.!?] The message may have been posted/);
-    await new Promise((r) => setTimeout(r, 100));
+    // The click's send has run to the end (it answers the confirmation page last): nothing after.
+    await clicked;
     expect(fake.sent.filter((q) => q.service === "chatsvc" && q.method === "POST").map((q) => q.tabId)).toEqual([1]);
   });
 
   it("2.1: creating a new group chat gets no answer: the AI is told the chat may exist (not that the message was posted)", async () => {
-    const SAM = "8:orgid:00000000-0000-4000-8000-00000000000b";
     const { hub, fake } = await setup(() => timedOut());
     const call = hub.call("requestSend", { to: [ALEX, SAM], title: "Contoso launch team", text: "Hi both" }, 60_000);
     const w = await windowOpened(fake);
@@ -265,7 +266,6 @@ describe("send confirmation window", () => {
   // The reason says to check with list_chats: the list cached just before (the send's own lookup)
   // can't contain the chat, so an AI would conclude none was made and create a second one.
   it("3.2: after creating a chat gets no answer, list_chats reads the list again and shows the chat", async () => {
-    const SAM = "8:orgid:00000000-0000-4000-8000-00000000000b";
     const NEW_CHAT = "19:contoso-launch-team@thread.v2";
     let created = false;
     const list = () => {

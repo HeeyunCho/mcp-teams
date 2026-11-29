@@ -69,6 +69,23 @@ describe("service worker outside Chrome", () => {
     await worker.dispatch({ type: "request", id: "r2", method: "toString" }, send);
     expect(send).toHaveBeenCalledWith({ type: "response", id: "r2", ok: false, error: "Unknown method toString" });
   });
+
+  it("a Teams tab closed between finding it and running in it: a read looks the tabs up again and runs in the Teams tab still open", async () => {
+    const fake = createFakeChrome({ services: { csa } });
+    fake.tabs.push({ id: 2, url: `${TEAMS_ORIGIN}/v2/`, status: "complete" });
+    const worker = await loadWorker(fake);
+    // The worker finds tab 1, then the user closes it before the request runs there.
+    const query = fake.spies.tabsQuery.getMockImplementation()!;
+    fake.spies.tabsQuery.mockImplementationOnce(async (q) => {
+      const found = await query(q);
+      fake.closeTab(1);
+      return found;
+    });
+    const send = vi.fn();
+    await worker.dispatch({ type: "request", id: "r3", method: "listChats", params: {} }, send);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "response", id: "r3", ok: true }));
+    expect(fake.sent.map((r) => r.tabId)).toEqual([2]);
+  });
 });
 
 describe("fake chrome", () => {
@@ -114,23 +131,6 @@ describe("fake chrome", () => {
     fake.closeTab(1);
     await expect(run(1)).rejects.toThrow("No tab with id: 1.");
     expect(fake.tabs).toEqual([]);
-  });
-
-  it("a Teams tab closed between finding it and running in it: a read looks the tabs up again and runs in the Teams tab still open", async () => {
-    const fake = createFakeChrome({ services: { csa } });
-    fake.tabs.push({ id: 2, url: `${TEAMS_ORIGIN}/v2/`, status: "complete" });
-    const worker = await loadWorker(fake);
-    // The worker finds tab 1, then the user closes it before the request runs there.
-    const query = fake.spies.tabsQuery.getMockImplementation()!;
-    fake.spies.tabsQuery.mockImplementationOnce(async (q) => {
-      const found = await query(q);
-      fake.closeTab(1);
-      return found;
-    });
-    const send = vi.fn();
-    await worker.dispatch({ type: "request", id: "r3", method: "listChats", params: {} }, send);
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "response", id: "r3", ok: true }));
-    expect(fake.sent.map((r) => r.tabId)).toEqual([2]);
   });
 
   it("networkError() is a fetch that failed in the page: the worker's 'Could not reach Teams' error with the reason", async () => {

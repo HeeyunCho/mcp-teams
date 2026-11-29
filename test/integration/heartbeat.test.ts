@@ -4,7 +4,7 @@
 // takeover path runs. Real timers, with a 1.5 s period so "within 2 periods" is measurable and
 // differs from the 2 s a peer's watchdog never waits under.
 import { randomUUID } from "node:crypto";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket, { WebSocketServer } from "ws";
 import { LOST_CALL, isLostCall, proof } from "../../src/bridge.js";
 import { FAST, TOKEN, bridgeHarness, type BridgeHarness } from "../helpers/bridgeHarness.js";
@@ -12,6 +12,8 @@ import { stall, until } from "../helpers/timing.js";
 
 const PERIOD = 1_500;
 const OPTIONS = { ...FAST, keepAliveMs: PERIOD };
+/** How late after it is due a drop may come here (timers and I/O on a busy machine). */
+const LATE_MS = 300;
 
 let h: BridgeHarness | undefined;
 const extra: Array<() => unknown> = [];
@@ -19,6 +21,7 @@ afterEach(async () => {
   for (const close of extra.splice(0)) await close();
   await h?.cleanup();
   h = undefined;
+  vi.useRealTimers();
 });
 
 /**
@@ -99,7 +102,7 @@ describe("2.3: peer heartbeat", { timeout: 15_000 }, () => {
     // The hub went silent at its welcome: no ping ever came.
     const silentFor = outcome!.at - hub.connections[0].welcomedAt!;
     expect(silentFor).toBeGreaterThanOrEqual(2 * PERIOD - 20); // the hub stamps the welcome first; clock rounding
-    expect(silentFor).toBeLessThan(2 * PERIOD + 300);
+    expect(silentFor).toBeLessThan(2 * PERIOD + LATE_MS);
     // The takeover path runs: it pairs again with whoever holds the port.
     await until(() => hub.connections.length >= 2, 3_000, "the peer to join again");
   });
@@ -116,7 +119,7 @@ describe("2.3: peer heartbeat", { timeout: 15_000 }, () => {
     expect(outcome?.err.message).toBe(LOST_CALL.hubSilent);
     // The hub stamps the welcome before the peer starts its timer; allow for clock rounding.
     expect(outcome!.at - hub.connections[0].welcomedAt!).toBeGreaterThanOrEqual(2_000 - 20);
-    expect(outcome!.at - hub.connections[0].welcomedAt!).toBeLessThan(2_000 + 500);
+    expect(outcome!.at - hub.connections[0].welcomedAt!).toBeLessThan(2_000 + LATE_MS);
   });
 
   it("2.3: a peer keeps a hub that declares no heartbeat (0.2.13 and older never ping peers)", async () => {
@@ -253,7 +256,7 @@ describe("2.3: peer heartbeat", { timeout: 15_000 }, () => {
     peer.ws.send(JSON.stringify({ type: "request", id: "r1", method: "listChats", params: {}, timeoutMs: 60_000 }));
     await until(() => ext.requests().length === 1, 3_000, "the request to reach the extension");
     await until(() => peer.closeCode !== undefined, 4 * PERIOD, "the frozen peer to be dropped");
-    expect(Date.now() - t0).toBeLessThan(2 * PERIOD + 300);
+    expect(Date.now() - t0).toBeLessThan(2 * PERIOD + LATE_MS);
     // Nobody can be told the outcome: the extension is told to drop the call.
     await until(() => ext.received.some((m) => m.type === "cancel" && m.id === ext.requests()[0].id), 2_000, "the cancel");
     expect(hub.inFlight.peerCalls).toBe(0);
@@ -270,28 +273,16 @@ describe("2.3: slow peers", () => {
   /**
    * A peer that stops reading while one answer far larger than the kernel's socket buffers is
    * sent to it (on an empty buffer, so under the hard cap: only the check at the ticks can close
-   * it). `afterPing`: the extension answers only once the hub has pinged the peer (at a tick).
-   * Returns how long the hub took from when the backlog showed to dropping the peer, the code
-   * the peer saw, and whether the tick after the first ping saw the backlog (`landed`): a tick
-   * checks the buffer and then pings or terminates in one go, so wrapping both shows what it saw.
+   * it). Returns how long the hub took from when the backlog showed to dropping the peer, and the
+   * code the peer saw.
    */
-  async function stallPeer(keepAliveMs: number, { afterPing = false } = {}) {
+  async function stallPeer(keepAliveMs: number) {
     h = await bridgeHarness({ ...FAST, keepAliveMs, maxPeerBufferedBytes: LIMIT });
     const hub = await h.session();
     const big = "x".repeat(8 * 1024 * 1024);
-    let pinged = false;
-    const ext = await h.extension({ handle: async () => (afterPing && (await until(() => pinged, 4 * keepAliveMs, "a ping to the peer")), big) });
+    const ext = await h.extension({ handle: () => big });
     const peer = await rawPeer(h.port);
     const peerSocket = [...(hub as any).peers][0];
-    const ticks: boolean[] = []; // per tick after the first ping: did it see the backlog?
-    const ping = peerSocket.ping.bind(peerSocket);
-    peerSocket.ping = (...args: unknown[]) => {
-      if (pinged) ticks.push(peerSocket.bufferedAmount > LIMIT);
-      pinged = true;
-      return ping(...args);
-    };
-    const terminate = peerSocket.terminate.bind(peerSocket);
-    peerSocket.terminate = () => (ticks.push(peerSocket.bufferedAmount > LIMIT), terminate());
     (peer.ws as any)._socket.pause();
     peer.ws.send(JSON.stringify({ type: "request", id: "r1", method: "readMessages", params: {}, timeoutMs: 60_000 }));
     await until(() => ext.requests().length === 1, 3_000, "the request to reach the extension");
@@ -304,11 +295,13 @@ describe("2.3: slow peers", () => {
     const tookMs = Date.now() - t0;
     (peer.ws as any)._socket.resume();
     await until(() => peer.closeCode !== undefined, 10_000, "the stalled peer to see the close");
-    return { tookMs, closeCode: peer.closeCode, landed: ticks[0] ?? true };
+    return { tookMs, closeCode: peer.closeCode };
   }
 
-  // Where the backlog never shows (Windows), the peer, not reading, misses a ping instead and is
-  // dropped without a close frame (1006).
+  // Windows may take the whole answer into its loopback buffers, so the backlog never shows and
+  // the peer, not reading, misses a ping instead: dropped without a close frame (1006). That is
+  // the OS, not a race a test can force, so the backlog itself (and d64b5e0: a backlogged peer
+  // isn't dropped for a ping stuck behind its data) is checked off Windows only, below.
   const SLOW_PEER_CODES = process.platform === "win32" ? [1006, 1013] : [1013];
 
   it("2.3: a peer that stops reading is closed (1013) within about 2 ticks", async () => {
@@ -318,19 +311,39 @@ describe("2.3: slow peers", () => {
     expect(SLOW_PEER_CODES).toContain(closeCode);
   }, 30_000);
 
-  it("2.3: a backlog that starts just after a tick closes the peer as slow (1013), not for the ping stuck behind it", async () => {
-    // The answer follows a tick's ping: at the next tick, that ping is still queued behind the
-    // data, so the peer could not have answered it. A 2 s period gives the answer time to land.
-    const keepAliveMs = 2_000;
-    const { tookMs, closeCode, landed } = await stallPeer(keepAliveMs, { afterPing: true });
-    if (landed) {
-      expect(tookMs).toBeLessThanOrEqual(2 * keepAliveMs + 500);
-      expect(SLOW_PEER_CODES).toContain(closeCode);
-    } else {
-      // Under heavy load the answer reached the buffer only after the next tick: that tick
-      // rightly dropped the peer, which hadn't answered a ping sent on an empty buffer.
-      expect(closeCode).toBe(1006);
-    }
+  // The answer follows a tick's ping: at the next tick, that ping is still queued behind the
+  // data, so the peer could not have answered it. The race is made to land: the hub's peer beat
+  // runs on a fake setInterval that the test moves on (Date and the sockets stay real), and the
+  // second tick runs only once the backlog shows. The period is long, so by the real clock no
+  // tick runs late (a late tick skips its verdict). Off Windows only, as above.
+  it.skipIf(process.platform === "win32")("2.3: a backlog that starts just after a tick closes the peer as slow (1013), not for the ping stuck behind it", async () => {
+    const keepAliveMs = 60_000;
+    h = await bridgeHarness({ ...FAST, keepAliveMs, maxPeerBufferedBytes: LIMIT });
+    const hub = await h.session();
+    const big = "x".repeat(8 * 1024 * 1024);
+    let ticked = false;
+    const ext = await h.extension({ handle: async () => (await until(() => ticked, 10_000, "the first tick"), big) });
+    // The extension's keep-alive started on the real setInterval (it never fires here); the peer
+    // beat, which starts when the peer joins, runs on the fake one.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const peer = await rawPeer(h.port);
+    const peerSocket = [...(hub as any).peers][0];
+    (peer.ws as any)._socket.pause();
+    peer.ws.send(JSON.stringify({ type: "request", id: "r1", method: "readMessages", params: {}, timeoutMs: 60_000 }));
+    await until(() => ext.requests().length === 1, 3_000, "the request to reach the extension");
+    // Tick 1, on an empty buffer: the hub pings the peer, which doesn't read, so never answers.
+    vi.advanceTimersByTime(keepAliveMs);
+    ticked = true;
+    await until(() => peerSocket.bufferedAmount > LIMIT, 10_000, "the answer to back up behind the ping");
+    // Tick 2: a backlog, and no pong for the ping queued behind it: no drop for that ping.
+    vi.advanceTimersByTime(keepAliveMs);
+    expect(peerSocket.readyState, "tick 2 kept the backlogged peer").toBe(WebSocket.OPEN);
+    // Tick 3: the backlog lasted two ticks in a row: closed as slow.
+    vi.advanceTimersByTime(keepAliveMs);
+    expect((hub as any).peers.size, "tick 3 closed the peer").toBe(0);
+    (peer.ws as any)._socket.resume();
+    await until(() => peer.closeCode !== undefined, 10_000, "the stalled peer to see the close");
+    expect(peer.closeCode).toBe(1013);
   }, 30_000);
 
   // Windows takes the whole answer into its loopback buffers, so the hub never sees a backlog here.
@@ -366,9 +379,10 @@ describe("2.3: slow peers", () => {
   }, 30_000);
 
   it("2.3: over 4x the limit, a peer that doesn't read is closed (1013) at once, between ticks", async () => {
-    // Ticks are slow here, so only the check at send time can close the stalled peer. All 20
+    // Ticks are slow here, so only the check at send time can close the stalled peer. All n
     // calls run at once (2.4 lets a session run maxConcurrentCalls), so their answers pile up.
-    h = await bridgeHarness({ ...FAST, keepAliveMs: 30_000, maxPeerBufferedBytes: LIMIT, maxConcurrentCalls: 20 });
+    const n = 20;
+    h = await bridgeHarness({ ...FAST, keepAliveMs: 30_000, maxPeerBufferedBytes: LIMIT, maxConcurrentCalls: n });
     const hubLog: { event: string; fields?: Record<string, unknown> }[] = [];
     const serverLog: { event: string; fields?: Record<string, unknown> }[] = [];
     await h.session("1.0.0", { onEvent: (event, fields) => hubLog.push({ event, fields }), diagnose: (event, fields) => serverLog.push({ event, fields }) });
@@ -376,7 +390,6 @@ describe("2.3: slow peers", () => {
     const ext = await h.extension({ handle: () => big });
     const peer = await rawPeer(h.port);
     (peer.ws as any)._socket.pause();
-    const n = 20;
     for (let i = 0; i < n; i++) peer.ws.send(JSON.stringify({ type: "request", id: `r${i}`, method: "readMessages", params: {}, timeoutMs: 60_000 }));
     await until(() => ext.requests().length === n, 10_000, "every request to reach the extension");
     await new Promise((r) => setTimeout(r, 500));
