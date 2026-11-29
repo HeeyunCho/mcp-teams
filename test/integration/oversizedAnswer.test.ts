@@ -82,24 +82,9 @@ describe("an answer over the limit, over TCP (#193)", () => {
 const MIB = 1024 * 1024;
 
 describe("an answer over the bridge's default limit, 64 MiB (#169)", () => {
-  it("the extension, told the hub's limit in its welcome: an answer just over 64 MiB fails that call, too large, and the connection stays up", async () => {
-    h = await bridgeHarness(BIG);
-    const hub = await h.session();
-    // One chat whose title alone is 64 MiB: the listChats answer is just over it.
-    const huge = { id: "19:contoso-huge@thread.v2", title: "x".repeat(64 * MIB), chatType: "chat", members: [] };
-    let chats = [huge];
-    const csa = () => ({ teams: [], chats });
-    const fake = createFakeChrome({ services: { csa }, local: { token: TOKEN, port: h.port } });
-    const worker = await loadWorker(fake);
-    worker.registerListeners();
-    link = await connectWorker(fake, () => hub.connected);
-
-    await expect(hub.call("listChats", {}, 60_000)).rejects.toThrow(/^The answer was too large to pass on over the WebSocket connection \(64\.0 MB; the limit is 64\.0 MB\)\. Nothing else was affected\./);
-    chats = [bigChats[0]!];
-    await expect(hub.call("listChats", { refresh: true }, 30_000)).resolves.toMatchObject({ chats: [{ id: bigChats[0]!.id }] });
-    expect(hub.extensions).toHaveLength(1);
-  }, 60_000);
-
+  // An extension with sizeCheck refusing an answer over the hub's declared limit is #193's first test
+  // above (at a small limit); that the default is 64 MiB is pinned by extensionFeatures.test.ts and
+  // capabilities.test.ts. Only the hub's own maxPayload needs the real size: it is fixed per socket.
   it("an extension that doesn't check sizes (before sizeCheck): the hub takes no answer over 64 MiB, and the call fails as too large", async () => {
     h = await bridgeHarness(BIG);
     const hub = await h.session();

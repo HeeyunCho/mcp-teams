@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { EXTENSION_FEATURES, featuresOfExtension, MAX_MESSAGE_BYTES, missingFeatures } from "../../src/bridge.js";
 // @ts-expect-error plain JS module of the extension, without types
-import { CHUNK_MAX_CHARS } from "../../extension/chunks.js";
+import { CHUNK_MAX_CHARS, NATIVE_MAX_MESSAGE_BYTES } from "../../extension/chunks.js";
 // @ts-expect-error plain JS module of the extension, without types
 import { CAPABILITIES } from "../../extension/features.js";
 
@@ -16,6 +16,9 @@ describe("#219: the extension's declared features", () => {
     expect(CAPABILITIES.maxMessageBytes).toBe(64 * 1024 * 1024);
     expect(CAPABILITIES.maxMessageBytes).toBe(MAX_MESSAGE_BYTES);
     expect(CHUNK_MAX_CHARS).toBe(CAPABILITIES.maxMessageBytes);
+    // Chrome's fixed native-messaging cap: src/bridge.ts says both transports take the same, so a
+    // MAX_MESSAGE_BYTES above it would no longer be true on the native connection.
+    expect(MAX_MESSAGE_BYTES).toBe(NATIVE_MAX_MESSAGE_BYTES);
   });
 
   it("starts with cancelSend and sizeCheck", () => {

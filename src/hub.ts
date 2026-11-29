@@ -110,7 +110,12 @@ let queue: Buffer[] = [];
 let sink: (frame: Buffer) => void = (f) => queue.push(f);
 let stdinClosed = false;
 
-/** Chrome's limit for one native-messaging message from the extension to its host (64 MiB): stdin carries no larger frame. */
+/**
+ * Chrome's limit for one native-messaging message from the extension to its host (64 MiB): stdin
+ * carries no larger frame. Chrome's fixed value, not a choice: it equals the bridge's
+ * MAX_MESSAGE_BYTES (src/bridge.ts) and extension/chunks.js's NATIVE_MAX_MESSAGE_BYTES, which a
+ * test pins to each other.
+ */
 const MAX_FROM_EXTENSION_BYTES = 64 * 1024 * 1024;
 
 const decoder = new FrameDecoder(
