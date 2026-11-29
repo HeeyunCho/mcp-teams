@@ -133,6 +133,27 @@ describe("fake chrome", () => {
     expect(fake.tabs).toEqual([]);
   });
 
+  async function onlyTabClosedUnder(method: string, params: object, timeoutMs: number, withinMs: number) {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const fake = createFakeChrome({ services: { csa, chatsvc: chatsvc(1) } });
+    const worker = await loadWorker(fake);
+    const query = fake.spies.tabsQuery.getMockImplementation()!;
+    fake.spies.tabsQuery.mockImplementationOnce(async (q) => {
+      const found = await query(q);
+      fake.closeTab(1);
+      return found;
+    });
+    let response: any = null;
+    void worker.dispatch({ type: "request", id: "r4", method, params, timeoutMs }, (r) => (response = r));
+    for (let ms = 0; ms < withinMs && !response; ms += 500) await vi.advanceTimersByTimeAsync(500);
+    return { response, fake };
+  }
+
+  // Bug (#186, found by this test): when the tab fails, sendTo looks the tabs up again with
+  // findTeamsTab, which opens a background Teams tab when none is left (openTeamsTab) and waits for
+  // it to sign in, up to 60 s. list_chats and list_teams otherwise never open a tab: with none open
+  // they fail at once with "There is no Teams tab open" (requireTeamsTab). #45 accepted the wait for
+  // reads in general ("No Teams tab left"), not for these two.
   it.fails("#45: list_chats whose only Teams tab closes between finding it and running in it fails at once with the no-Teams-tab error, opening no tab", async () => {
     try {
       const { response, fake } = await onlyTabClosedUnder("listChats", {}, 120_000, 1_000);
