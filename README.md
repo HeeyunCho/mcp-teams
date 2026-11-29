@@ -87,6 +87,8 @@ The extension has its own version line, from 1.0.0 on (the server's stays at 0.x
 
 One answer can be at most 64 MiB, on every connection (the extension's, a session's to the hub, the native host's); each side declares it as `maxMessageBytes`, which `get_version` shows. The largest Teams answer, a `read_messages` page of a channel at `limit` 200 and `max_length` 100000, comes to about half of that at worst; at the defaults (`limit` 30, `max_length` 4000) about 1 MB at most. An answer over the limit fails only that call, with "The answer was too large to pass on …": ask for less (a smaller `limit` or `max_length`) and page on. An extension from before the `sizeCheck` feature doesn't check its answers, so the hub drops its connection on one that large and the call fails with "The response was too large (over 64 MB)"; the extension then connects again.
 
+Until a connection to the hub has proved the pairing token (on the TCP port, or on the native host's hub socket), it may send at most 32 KiB: enough for its hello, which is well under 1 KB. A larger message is refused as soon as its length is known, before any of it is kept, and the connection is closed (code 1009). So a local program that doesn't know the token can't make the hub hold 64 MiB per connection. The native messaging port is not limited this way: only Chrome can write to it, for the extension the host allows.
+
 ### When Teams is busy
 
 When Teams asks to slow down (HTTP 429), mcp-teams sends nothing more to that service, for that region or account, until Teams' wait is over. A call waits that out if it has time; otherwise it fails with "Teams is busy (throttled) for N s". A list that came back without some people's names says so in a `note`, instead of leaving them out silently.
