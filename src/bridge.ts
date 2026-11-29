@@ -147,7 +147,8 @@ interface Turn {
 const ANY_EXTENSION_ORIGIN = /^(chrome-extension|extension):\/\/[a-z0-9]+$/i;
 /**
  * Largest message accepted on the bridge (#169): 64 MiB, every connection's WebSocket maxPayload
- * (on the hub once it is welcomed, PRE_WELCOME_MAX_BYTES before: #285) and what welcome,
+ * (once it is welcomed, PRE_WELCOME_MAX_BYTES before: #285 on the hub, #288 on a peer and a
+ * relaying host) and what welcome,
  * peer-hello and the extension's hello declare (extension/features.js). Teams has no attachment
  * path, so the largest answer is a read_messages page: at most 200 entries (limit), but a channel
  * page keeps the replies to its posts, up to the 399 messages fetchMessagePages can stop at, each
@@ -168,6 +169,16 @@ export const MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
  * a relaying native host adds its origin, proof and nonce, about 150 more), a server's peer-hello
  * about 220; test/integration/preWelcomeLimit.test.ts keeps both under a sixteenth of this. Old
  * extensions and servers send fewer fields, so they fit too.
+ *
+ * Also the largest message a peer, or a relaying native host, takes from the hub before the hub's
+ * welcome or peer-welcome proved the token (#288): until then whatever holds the port or the hub
+ * socket may not be a hub. A hub sends only its challenge (under 100 bytes) and then that welcome,
+ * nothing else to a connection it hasn't welcomed (ext-state and responses go to welcomed peers
+ * only, and hubs since 0.2.1 do the same); a relaying host ends at anything else. The welcome is
+ * about 180 bytes; the peer-welcome lists the connected browsers, about 740 bytes with one and
+ * 240 more per browser (2.4 KB with eight), so 32 KiB holds over 100 browser profiles. Older hubs'
+ * welcomes have fewer fields. preWelcomeLimit.test.ts keeps these under a sixteenth of it (a
+ * quarter with eight browsers).
  */
 export const PRE_WELCOME_MAX_BYTES = 32 * 1024;
 
@@ -558,38 +569,48 @@ export interface ListenHandlers {
    * server.log (none on a local socket). `welcomed`: the hub calls it once the connection proved
    * the token, which lifts its limit from PRE_WELCOME_MAX_BYTES to the bridge's own (#285).
    */
-  connection(conn: BridgeSocket, from: { via: Via; origin?: string; port?: number; welcomed?: () => void }): void;
+  connection(conn: BridgeSocket, from: { via: Via; origin?: string; port?: number; welcomed?: () => boolean }): void;
   /** The listener failed after it started listening. */
   error(err: Error): void;
 }
 
 /**
- * The WebSocket servers start every connection at PRE_WELCOME_MAX_BYTES (their maxPayload), and
- * this lifts one to `maxMessageBytes` once it is welcomed (#285). ws enforces maxPayload in each
- * connection's Receiver as soon as a frame's header declares its length (ws 8.22.0,
- * lib/receiver.js:441, haveLength), and then stops reading the socket and closes with 1009
+ * Every bridge WebSocket starts at PRE_WELCOME_MAX_BYTES (its maxPayload), and this lifts one to
+ * `maxMessageBytes` once it is welcomed: on the hub, a connection that proved the token (#285); on
+ * a peer or a relaying native host, the hub's connection once its welcome or peer-welcome proved
+ * the token (#288). ws enforces maxPayload in each connection's Receiver, a server's and a
+ * client's alike (a client passes its option to the same Receiver: ws 8.22.0, lib/websocket.js:1048
+ * in initAsClient, and lib/websocket.js:234 in setSocket), as soon as a frame's header declares its
+ * length (lib/receiver.js:441, haveLength), and then stops reading the socket and closes with 1009
  * (lib/websocket.js:1215, receiverOnError), so an oversized frame is never buffered. A check in
  * the "message" handler would come only after ws had buffered the whole message, and counting the
  * socket's bytes ourselves would still let ws buffer them. Frames are read in order and the
- * hello's "message" event runs before the next frame's header is read, so the lift is in place for
- * whatever follows the hello. ws takes maxPayload per server, not per connection, so lifting it
+ * hello's (or welcome's) "message" event runs before the next frame's header is read (ws's
+ * allowSynchronousEvents, on by default for servers and clients), so the lift is in place for
+ * whatever follows it. ws takes maxPayload per server or client, not per connection, so lifting it
  * means setting the Receiver's `_maxPayload`: private API, which is why the small limit is the
- * server's (public) option and only the lift is private. If a ws upgrade renames it, the lift does
- * nothing and messages over 32 KiB fail after the welcome too (closed with 1009): loud, never a
- * silent 64 MiB before it, and logged once to stderr (server.log). test/integration/
- * preWelcomeLimit.test.ts catches it on the locked ws (a 300 KB message after the welcome, on both
- * listeners). permessage-deflate keeps its own maxPayload from the server's options, which this
- * doesn't lift: the servers leave it off (ws's default), so turning it on needs the same lift.
+ * (public) option and only the lift is private. If a ws upgrade renames it, the lift does nothing
+ * and messages over 32 KiB fail after the welcome too (closed with 1009): loud, never a silent
+ * 64 MiB before it, and logged once to stderr (a server's server.log; a native host's stderr is
+ * Chrome's, not hub.log).
+ * test/integration/preWelcomeLimit.test.ts catches it on the locked ws (a 300 KB message after the
+ * welcome, both ways, on both transports). permessage-deflate keeps its own maxPayload from the
+ * options, which this doesn't lift: the servers leave it off (ws's default), so no hub ever
+ * accepts a client's offer of it; turning it on needs the same lift.
  */
-function liftOnWelcome(ws: WebSocket, maxMessageBytes: number): () => void {
+function liftOnWelcome(ws: WebSocket, maxMessageBytes: number): () => boolean {
   return () => {
     const receiver = (ws as unknown as { _receiver?: { _maxPayload?: unknown } })._receiver;
-    if (receiver && typeof receiver._maxPayload === "number") receiver._maxPayload = maxMessageBytes;
-    else if (!liftFailedLogged) {
+    if (receiver && typeof receiver._maxPayload === "number") {
+      receiver._maxPayload = maxMessageBytes;
+      return true;
+    }
+    if (!liftFailedLogged) {
       // npx installs take the newest ws 8.x, not the lock's: say why large messages fail (once).
       liftFailedLogged = true;
       console.error("[mcp-teams] could not lift a connection's message limit after its welcome (ws's Receiver has no _maxPayload): messages over 32 KiB will be refused (1009). Please report this with your ws version.");
     }
+    return false;
   };
 }
 let liftFailedLogged = false;
@@ -600,8 +621,17 @@ export interface BridgeTransport {
   readonly kind: "tcp" | "socket";
   /** Starts listening. Rejects with the listen error, whose code is EADDRINUSE when another server holds the address. */
   listen(handlers: ListenHandlers): Promise<BridgeListener>;
-  /** Connects to the hub listening there. */
-  connect(): BridgeSocket;
+  /**
+   * Connects to the hub listening there. The connection takes at most PRE_WELCOME_MAX_BYTES until
+   * the caller calls `welcomed`, once the hub's welcome or peer-welcome proved the token (#288).
+   */
+  connect(): { socket: BridgeSocket; welcomed: () => boolean };
+}
+
+/** A client WebSocket of the bridge: small until `welcomed` (see liftOnWelcome). */
+function connectSmall(address: string, maxMessageBytes: number, options: WebSocket.ClientOptions = {}) {
+  const socket = new WebSocket(address, { ...options, maxPayload: Math.min(PRE_WELCOME_MAX_BYTES, maxMessageBytes) });
+  return { socket, welcomed: liftOnWelcome(socket, maxMessageBytes) };
 }
 
 /**
@@ -635,7 +665,7 @@ export function webSocketTransport({ port, maxMessageBytes }: { port: number; ma
         });
         wss.on("connection", (ws, req) => handlers.connection(ws, { via: "tcp", origin: req.headers.origin, port: req.socket.remotePort, welcomed: liftOnWelcome(ws, maxMessageBytes) }));
       }),
-    connect: () => new WebSocket(`ws://127.0.0.1:${port}`, { maxPayload: maxMessageBytes }),
+    connect: () => connectSmall(`ws://127.0.0.1:${port}`, maxMessageBytes),
   };
 }
 
@@ -714,7 +744,7 @@ export function socketTransport({ path, maxMessageBytes }: { path: string; maxMe
   return {
     kind: "socket",
     listen: (handlers) => listen(handlers, false),
-    connect: () => new WebSocket("ws://localhost/", { maxPayload: maxMessageBytes, createConnection: () => connect(path) }),
+    connect: () => connectSmall("ws://localhost/", maxMessageBytes, { createConnection: () => connect(path) }),
   };
 }
 
@@ -1023,7 +1053,7 @@ export class ExtensionBridge {
    */
   private nudgeTcpHub(): Promise<boolean> {
     return new Promise((resolve) => {
-      const ws = this.tcpTransport.connect();
+      const { socket: ws, welcomed } = this.tcpTransport.connect();
       this.nudging = ws;
       const nonce = newNonce();
       let challenged = false;
@@ -1042,6 +1072,10 @@ export class ExtensionBridge {
         } else if (msg?.type === "peer-welcome" && !older) {
           clearTimeout(timer);
           if (!challenged || !sameProof(msg.proof, proof(this.token, "server", nonce)) || !isNewer(this.serverVersion, msg.serverVersion)) return void ws.close(1000, "not now");
+          // Proven: what this (idle) peer gets from now on may be large (#288). Today it only gets
+          // ext-state (about 2.4 KB with eight browsers) before it hands over, so no test needs the
+          // raise here; it is for a hub that sends it more, and so the two joins stay alike.
+          welcomed();
           // It hands over once its own calls are done; until then this stays its (idle) peer.
           older = true;
           this.native.onEvent?.("tcp", { handover: logVersion(msg.serverVersion) });
@@ -1068,7 +1102,7 @@ export class ExtensionBridge {
     ws.close(code, reason);
   }
 
-  private onConnection(ws: BridgeSocket, { via, origin, port, welcomed }: { via: Via; origin?: string; port?: number; welcomed?: () => void }) {
+  private onConnection(ws: BridgeSocket, { via, origin, port, welcomed }: { via: Via; origin?: string; port?: number; welcomed?: () => boolean }) {
     let authed = false;
     // For server.log's handshake-closed (#156): how long it was open, and which hello it sent.
     const openedAt = Date.now();
@@ -1574,7 +1608,7 @@ export class ExtensionBridge {
    */
   private join(transport: BridgeTransport, adopt?: (welcome: any) => boolean): Promise<boolean> {
     return new Promise((resolve) => {
-      const ws = transport.connect();
+      const { socket: ws, welcomed } = transport.connect();
       const onSocket = transport.kind === "socket";
       let discarded = false;
       let joined = false;
@@ -1628,6 +1662,9 @@ export class ExtensionBridge {
             forged = true;
             return void ws.terminate();
           }
+          // Only the proven hub may send more than PRE_WELCOME_MAX_BYTES (#288). Before anything that
+          // follows the peer-welcome is read: ext-state, responses (up to MAX_MESSAGE_BYTES).
+          welcomed();
           if (adopt && (this.closed || !adopt(msg))) {
             discarded = true;
             clearTimeout(timer);

@@ -3,10 +3,11 @@
 // built file, so it lives with the system tests (`npm run build` first).
 // Ported from mcp-newoutlook test/system/nativehost.test.ts (commit c18139c).
 import { statSync } from "node:fs";
+import type { Socket } from "node:net";
 import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
 import { Client } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it } from "vitest";
-import { proof, socketTransport, type BridgeSocket, type ExtensionBridge } from "../../src/bridge.js";
+import { PRE_WELCOME_MAX_BYTES, proof, socketTransport, type BridgeSocket, type ExtensionBridge } from "../../src/bridge.js";
 import { SERVER_VERSION } from "../../src/config.js";
 import { SIDELOADED_ORIGIN, trustedOrigins } from "../../src/extension.js";
 import { registerTools } from "../../src/tools.js";
@@ -232,6 +233,25 @@ describe("#123: the native host", { timeout: 30_000 }, () => {
     expect(edge.exitCode).toBeUndefined();
     // #149: the relaying host logged its relay closing, with the code, before it took over.
     expect(h.logText()).toMatch(new RegExp(` pid=${edge.child.pid} relay-closed code=\\d+\n(.*\n)*.* pid=${edge.child.pid} host version=`));
+  });
+
+  it("#288: a server on the hub socket and a relaying host take 300 KB from the serving host once welcomed", async () => {
+    h = await nativeHarness();
+    const pad = "x".repeat(300 * 1024);
+    await h.host({ browser: "Chrome", instance: "profile-1", env: REAL_HEARTBEAT, handle: (r) => (r.method === "status" ? { teamsTabs: 0 } : { from: "chrome" }) });
+    // Teams is signed in in Edge, so the call goes there: from the serving host through the relay.
+    const edge = await h.host({
+      browser: "Edge",
+      instance: "profile-2",
+      env: REAL_HEARTBEAT,
+      handle: (r) => (r.method === "status" ? { teamsTabs: 1, sessions: [{ sessionCaptured: true }] } : { got: r.params.pad.length, text: pad }),
+    });
+    expect(h.logText()).toMatch(new RegExp(` pid=${edge.child.pid} relay version=`));
+    const server = await h.server();
+    expect(server.hubIsHost).toBe(true);
+    await until(() => server.extensions.length === 2, 3_000, "both browsers");
+    // 300 KB from the serving host to the relaying host (the request), and to the server (the answer).
+    await expect(server.call("readMessages", { pad }, 10_000)).resolves.toEqual({ got: pad.length, text: pad });
   });
 
   it("#253: a relaying host passes its extension's profile on, and names it again to the hub it moves to", async () => {
@@ -472,6 +492,67 @@ describe("#123: the native host", { timeout: 30_000 }, () => {
       expect(ext.received).toEqual([]);
       expect(h.logText()).toMatch(/ exit reason=the hub socket's holder failed its proof/);
     } finally {
+      await squatter.close();
+    }
+  });
+
+  // #288: until the holder's welcome is proven, the relaying host takes at most PRE_WELCOME_MAX_BYTES from it.
+  it("#288: a relaying host whose holder sends a frame over the pre-welcome limit closes it with 1009 on its header alone, and exits", async () => {
+    h = await nativeHarness();
+    const closes: number[] = [];
+    const squatter = await squatOn(h.socket, (conn, got) => {
+      conn.on("close", (code: number) => closes.push(code));
+      conn.send(JSON.stringify({ type: "challenge", nonce: "squat" }));
+      // In place of the welcome: a header declaring one byte over the limit, and never its payload.
+      // A host that waited to buffer the payload would exit only at its deadline.
+      conn.on("message", () => {
+        if (got.length !== 1) return;
+        const head = Buffer.alloc(10);
+        head[0] = 0x81; // FIN, text
+        head[1] = 127; // unmasked (a server's frame), 64-bit length
+        head.writeBigUInt64BE(BigInt(PRE_WELCOME_MAX_BYTES + 1), 2);
+        (conn as unknown as { _socket: Socket })._socket.write(head);
+      });
+    });
+    try {
+      const ext = await h.host({ env: { ...REAL_HEARTBEAT, TEAMS_MCP_HUB_AUTH_TIMEOUT_MS: "5000" } }, false);
+      expect(await ext.exited).toBe(1);
+      expect(h.logText()).toMatch(/ exit reason=the hub socket's holder sent too much before proving itself/);
+      await until(() => closes.length > 0, 3_000, "the holder's connection to close");
+      // 1009, or 1006 where the host exits before its close frame is written (a Windows named
+      // pipe writes asynchronously): the exit reason above is what shows the limit was hit.
+      expect([1009, 1006]).toContain(closes[0]);
+      expect(squatter.got.map((m) => m.type)).toEqual(["hello"]);
+      expect(ext.received).toEqual([]);
+    } finally {
+      await squatter.close();
+    }
+  });
+
+  it("#288: once the holder's welcome is proven, a relaying host passes its 300 KB request on (the limit is MAX_MESSAGE_BYTES again)", async () => {
+    h = await nativeHarness();
+    const pad = "x".repeat(300 * 1024);
+    const squatter = await squatOn(h.socket, (conn, got) => {
+      conn.send(JSON.stringify({ type: "challenge", nonce: "squat" }));
+      conn.on("message", () => {
+        const hello = got.at(-1);
+        if (hello?.type !== "hello") return;
+        conn.send(JSON.stringify({ type: "welcome", serverVersion: SERVER_VERSION, capabilities: { features: ["native"] }, proof: proof(TOKEN, "server:socket", String(hello.nonce)) }));
+        // At once after the welcome: the host reads it with the raised limit.
+        conn.send(JSON.stringify({ type: "request", id: "big", method: "readMessages", params: { pad }, timeoutMs: 10_000 }));
+      });
+    });
+    const ext = await h.host({ env: REAL_HEARTBEAT }, false);
+    try {
+      await until(() => ext.requests().length > 0 || ext.exitCode !== undefined, 8_000, "the relayed request");
+      expect(ext.exitCode).toBeUndefined();
+      expect(ext.welcome).toMatchObject({ type: "welcome", serverVersion: SERVER_VERSION });
+      expect(ext.requests()[0]).toMatchObject({ id: "big", params: { pad } });
+      // The extension's answer went back to the holder.
+      await until(() => squatter.got.some((m) => m.type === "response" && m.id === "big"), 3_000, "the answer at the holder");
+    } finally {
+      // The holder's listener closes once its connections have: the host's first.
+      await ext.kill();
       await squatter.close();
     }
   });

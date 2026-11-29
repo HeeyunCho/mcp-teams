@@ -4,6 +4,7 @@
 // length, so it never buffers the frame. Once welcomed, the limit is MAX_MESSAGE_BYTES again
 // (#169), as before.
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -170,3 +171,135 @@ describe("the pre-welcome limit (#285)", () => {
   });
 });
 
+
+// #288: the same limit on the client side. A server joining a hub as its peer takes at most
+// PRE_WELCOME_MAX_BYTES from it until the hub's peer-welcome proves the pairing token: anything
+// local can hold the port or the hub socket while no hub runs. Over it the peer closes with 1009 on
+// the frame's header alone.
+
+/**
+ * Something holding the port (`tcp`) or a hub socket (`socket`) as a hub would: it challenges each
+ * connection and, on its peer-hello, does what `answer` says. `closes`: each connection's close code.
+ */
+async function squattingHub(on: "tcp" | "socket", answer: (ws: WebSocket, peerHello: any) => void) {
+  let path: string | undefined;
+  let wss: WebSocketServer;
+  if (on === "socket") {
+    const dir = mkdtempSync(join(tmpdir(), "mt-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    path = process.platform === "win32" ? `\\\\.\\pipe\\${basename(dir)}` : join(dir, "hub.sock");
+    const server = createHttpServer();
+    wss = new WebSocketServer({ server });
+    cleanups.push(() => new Promise<void>((r) => (server.closeAllConnections(), server.close(() => r()))));
+    await new Promise<void>((r) => server.listen(path, () => r()));
+  } else {
+    wss = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    await new Promise<void>((r) => wss.once("listening", () => r()));
+  }
+  cleanups.push(() => new Promise<void>((r) => (wss.clients.forEach((c) => c.terminate()), wss.close(() => r()))));
+  const closes: number[] = [];
+  wss.on("connection", (ws) => {
+    ws.on("close", (code) => closes.push(code));
+    ws.on("message", (raw: Buffer) => {
+      const msg = JSON.parse(raw.toString());
+      if (msg.type === "peer-hello") answer(ws, msg);
+    });
+    ws.send(JSON.stringify({ type: "challenge", nonce: "n".repeat(43) }));
+  });
+  const port = on === "tcp" ? (wss.address() as { port: number }).port : 0;
+  /** A server that joins it as a peer: on its port, or on the hub socket (tried first). */
+  const peer = () => {
+    const b = new ExtensionBridge(port, TOKEN, "1.0.0", { ...FAST, ...(path ? { hubSocket: path } : {}) });
+    cleanups.push(() => b.close());
+    void b.start().catch(() => {});
+    return b;
+  };
+  return { closes, peer };
+}
+
+/** Only the header of an unmasked text frame (as a hub sends one) declaring `length` payload bytes, and none of the payload. */
+function hubFrameHeader(length: number): Buffer {
+  const head = Buffer.alloc(10);
+  head[0] = 0x81; // FIN, text
+  head[1] = 127; // unmasked, 64-bit length
+  head.writeBigUInt64BE(BigInt(length), 2);
+  return head;
+}
+
+describe("the pre-welcome limit on a peer (#288)", () => {
+  it("is at least 16 times the real hub's welcome and its peer-welcome with a browser connected, and 4 times its peer-welcome with 8", async () => {
+    // A hub with the real extension (extension/background.js) signed in, so its entry names a profile.
+    h = await bridgeHarness(FAST);
+    const b = await h.session();
+    const fake = createFakeChrome({ local: { token: TOKEN, port: h.port } });
+    await fake.chrome.storage.session.set({ oid: ME_OID });
+    const worker = await loadWorker(fake);
+    worker.registerListeners();
+    link = await connectWorker(fake, () => b.connected);
+    const real = b.extensions[0];
+    expect(real).toMatchObject({ profile: expect.any(String), capabilities: expect.any(Object) });
+
+    /** The first message after the challenge on a raw client that sends `hello(challenge)`. */
+    const answer = async (hello: (challenge: string) => object) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${h!.port}`);
+      const { nonce } = await challenged(ws);
+      const reply = new Promise<Buffer>((r) => ws.once("message", (raw: Buffer) => r(raw)));
+      ws.send(JSON.stringify(hello(nonce)));
+      return reply;
+    };
+    const peerHello = (c: string) => ({ type: "peer-hello", proof: proof(TOKEN, "client", c), nonce: "n".repeat(32), version: "1.0.0", capabilities: { features: [], maxMessageBytes: 1 } });
+    const oneBrowser = await answer(peerHello);
+    expect(JSON.parse(oneBrowser.toString())).toMatchObject({ type: "peer-welcome", extensions: [expect.any(Object)] });
+    // An extension's welcome (also what a relaying host gets on the hub socket, with the socket's proof).
+    const welcome = await answer((c) => ({ type: "hello", proof: proof(TOKEN, "client", c), nonce: "n".repeat(32), version: real.version, browser: "Edge", instance: "edge-1", profile: real.profile, capabilities: real.capabilities }));
+    expect(JSON.parse(welcome.toString())).toMatchObject({ type: "welcome", proof: expect.any(String) });
+
+    // Six more browser profiles (eight with the real one and the Edge hello above), each as the real
+    // extension's entry.
+    for (let i = 2; i <= 7; i++) await answer((c) => ({ type: "hello", proof: proof(TOKEN, "client", c), nonce: "n".repeat(32), version: real.version, browser: "Chrome", instance: `${"i".repeat(30)}${i}`, profile: real.profile, capabilities: real.capabilities }));
+    await until(() => b.extensions.length === 8, 3_000, "eight browsers");
+    const eightBrowsers = await answer(peerHello);
+
+    expect(oneBrowser.length * 16).toBeLessThanOrEqual(PRE_WELCOME_MAX_BYTES);
+    expect(welcome.length * 16).toBeLessThanOrEqual(PRE_WELCOME_MAX_BYTES);
+    expect(eightBrowsers.length * 4).toBeLessThanOrEqual(PRE_WELCOME_MAX_BYTES);
+  });
+
+  for (const on of ["tcp", "socket"] as const) {
+    const where = on === "tcp" ? "the TCP port" : "the hub socket";
+    it(`on ${where}: a frame from the hub declaring one byte over the limit before its peer-welcome is closed with 1009 on its header alone, unbuffered`, async () => {
+      // In place of its peer-welcome: the header alone, the payload never follows. A peer that
+      // waited to buffer the payload would drop the connection only at its join timeout (1006).
+      const hub = await squattingHub(on, (ws) => (ws as unknown as { _socket: Socket })._socket.write(hubFrameHeader(PRE_WELCOME_MAX_BYTES + 1)));
+      const b = hub.peer();
+      await until(() => hub.closes.length > 0, 5_000, "the peer to close");
+      expect(hub.closes[0]).toBe(1009);
+      expect(b.role).not.toBe("peer");
+    });
+
+    it(`on ${where}: once the hub's peer-welcome is proven, its 300 KB message is taken (the limit is MAX_MESSAGE_BYTES again)`, async () => {
+      const pad = "x".repeat(300 * 1024);
+      const hub = await squattingHub(on, (ws, hello) => {
+        ws.send(JSON.stringify({ type: "peer-welcome", serverVersion: "1.0.0", proof: proof(TOKEN, on === "tcp" ? "server" : "server:socket", hello.nonce), extensions: [] }));
+        // At once, right after the welcome: the peer reads it with the raised limit.
+        ws.send(JSON.stringify({ type: "ext-state", extension: { version: "1.0.0", browser: pad }, extensions: [{ version: "1.0.0", browser: pad }] }));
+      });
+      const b = hub.peer();
+      await until(() => b.extensions.length > 0 || hub.closes.length > 0, 5_000, "the hub's state, or a close");
+      expect(hub.closes).toEqual([]);
+      expect(b.role).toBe("peer");
+      expect(b.extension?.browser).toBe(pad);
+    });
+  }
+
+  it("joins a real hub on the TCP port, and takes its 300 KB answer once welcomed", async () => {
+    h = await bridgeHarness({ ...FAST, keepAliveMs: DEFAULT_BRIDGE_OPTIONS.keepAliveMs });
+    await h.session();
+    const peer = await h.session();
+    expect(peer.role).toBe("peer");
+    const pad = "x".repeat(300 * 1024);
+    await h.extension({ handle: () => ({ text: pad }) });
+    await until(() => peer.connected, 3_000, "the extension, at the peer");
+    await expect(peer.call("readMessages", {}, 10_000)).resolves.toEqual({ text: pad });
+  });
+});
