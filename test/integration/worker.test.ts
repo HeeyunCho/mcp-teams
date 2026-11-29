@@ -133,6 +133,26 @@ describe("fake chrome", () => {
     expect(fake.tabs).toEqual([]);
   });
 
+  it.fails("#45: list_chats whose only Teams tab closes between finding it and running in it fails at once with the no-Teams-tab error, opening no tab", async () => {
+    try {
+      const { response, fake } = await onlyTabClosedUnder("listChats", {}, 120_000, 1_000);
+      expect(response).toMatchObject({ type: "response", id: "r4", ok: false, error: expect.stringContaining("There is no Teams tab open") });
+      expect(fake.spies.tabsCreate).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("#45: a read whose only Teams tab closes between finding it and running in it doesn't hang: it fails by its time limit, and nothing is sent", async () => {
+    try {
+      const { response, fake } = await onlyTabClosedUnder("readMessages", { conversation: CHAT }, 30_000, 31_000);
+      expect(response, "no answer by the read's time limit").toMatchObject({ type: "response", id: "r4", ok: false });
+      expect(fake.sent).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("networkError() is a fetch that failed in the page: the worker's 'Could not reach Teams' error with the reason", async () => {
     const fake = createFakeChrome({ services: { csa, chatsvc: () => networkError("Failed to fetch") } });
     const worker = await loadWorker(fake);

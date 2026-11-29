@@ -4,6 +4,7 @@
 // runs under a fake chrome; the waits are real (one or two seconds).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BASES, createFakeChrome, loadWorker, ME_OID, openedSockets, reply, TEAMS_ORIGIN, type Worker } from "../helpers/fakeChrome.js";
+import { until } from "../helpers/timing.js";
 
 const ALEX = "8:orgid:00000000-0000-4000-8000-000000000002";
 const SAM = "8:orgid:00000000-0000-4000-8000-000000000003";
@@ -245,5 +246,83 @@ describe("throttling (429 with Retry-After)", () => {
     expect(known.result.note).toBeUndefined();
     const failed = (await request(worker, "getMeeting", { meeting: meetingId(101) }, 10_000)).reply;
     expect(failed.result.note).toMatch(/Organizer name missing/);
+  });
+});
+
+/**
+ * Sends `method` as a hub that hands out turns (#35), but gives a turn back only when the test
+ * calls give(). `log` lists what the worker sent (gate-wait, gate-open, response), and "turn"
+ * where the test gave it its turn back.
+ */
+function turnOnDemand(worker: Worker, id: string, method: string, params: object, timeoutMs = 60_000) {
+  const log: string[] = [];
+  let answered!: (r: any) => void;
+  const response = new Promise<any>((r) => (answered = r));
+  void worker.dispatch({ type: "request", id, method, params, timeoutMs, turn: true }, (m) => {
+    const msg = m as { type: string };
+    log.push(msg.type);
+    if (msg.type === "response") answered(msg);
+  });
+  return {
+    log,
+    response,
+    give: () => (log.push("turn"), worker.dispatch({ type: "turn", id }, () => {})),
+    cancel: () => worker.dispatch({ type: "cancel", id }, () => {}),
+  };
+}
+
+/** Lets what is already queued run (promise jobs and I/O callbacks), without waiting for any timer. */
+const settle = async () => {
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+};
+
+describe("#41: a request that gave its hub turn back at a throttle gate (#186)", () => {
+  it("#41: a read cancelled while it waits for its turn back ends as withdrawn at once, and isn't sent again", async () => {
+    let throttledOnce = false;
+    const fake = createFakeChrome({ services: { csa: () => (throttledOnce ? csa() : ((throttledOnce = true), throttled("1"))), mt: profiles } });
+    const worker = await loadWorker(fake);
+    const read = turnOnDemand(worker, "r1", "listChats", {});
+    await until(() => read.log.includes("gate-open"), 3_000, "the read to ask for its turn back once the gate opens");
+    expect(read.log).toEqual(["gate-wait", "gate-open"]);
+
+    void read.cancel();
+    await until(() => read.log.includes("response"), 1_000, "the cancelled read to answer");
+    expect(await read.response).toMatchObject({ ok: false, error: expect.stringContaining("withdrawn") });
+    expect(read.log).toEqual(["gate-wait", "gate-open", "response"]);
+    expect(fake.count("csa")).toBe(1);
+  });
+
+  it("#41: a read whose gate shuts again past its deadline while it waited fails busy, but only once it has its turn back", async () => {
+    const A = "19:contoso-a@thread.v2";
+    const B = "19:contoso-b@thread.v2";
+    const to = (conversation: string, req: { path: string }) => decodeURIComponent(req.path).includes(conversation);
+    let answerB: (() => void) | undefined;
+    const fake = createFakeChrome({
+      services: {
+        csa,
+        mt: profiles,
+        chatsvc: (req) => {
+          // A's read is throttled for 1 s; B's, sent before it, answers late with a 429 for 120 s.
+          if (to(A, req)) return fake.count("chatsvc", /contoso-a/) > 1 ? { messages: [], _metadata: {} } : throttled("1");
+          if (to(B, req)) return new Promise((r) => (answerB = () => r(throttled("120"))));
+          return undefined;
+        },
+      },
+    });
+    const worker = await loadWorker(fake);
+    const b = request(worker, "readMessages", { conversation: B }, 5_000);
+    await until(() => answerB !== undefined, 3_000, "B's read to reach chatsvc");
+    const a = turnOnDemand(worker, "rA", "readMessages", { conversation: A });
+    await until(() => a.log.includes("gate-wait"), 3_000, "A's read to give its turn back at the gate");
+    answerB!(); // while A waits out its 1 s, the gate shuts for 120 s: past A's 60 s
+
+    await until(() => a.log.includes("gate-open"), 3_000, "A's read to ask for its turn back");
+    await settle();
+    expect(a.log, "A's read answered before it had its turn back").toEqual(["gate-wait", "gate-open"]);
+    await a.give();
+    expect(await a.response).toMatchObject({ ok: false, error: expect.stringMatching(/Teams is busy \(throttled\)/) });
+    expect(a.log).toEqual(["gate-wait", "gate-open", "turn", "response"]);
+    expect(fake.count("chatsvc", /contoso-a/)).toBe(1);
+    expect((await b).reply).toMatchObject({ ok: false, error: expect.stringMatching(/Teams is busy \(throttled\)/) });
   });
 });

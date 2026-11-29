@@ -2,7 +2,8 @@
 // extension at once, and a freed turn goes round the sessions (the hub's own calls are one
 // session, each peer another), so one session's long scans can't starve another's quick read.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { isLostCall, NOT_SENT } from "../../src/bridge.js";
+import { isLostCall, LOST_CALL, NOT_SENT, type ExtensionBridge } from "../../src/bridge.js";
+import type { FairQueue } from "../../src/fairqueue.js";
 import { bridgeHarness, FAST, TOKEN, type BridgeHarness, type FakeExtension, type Request } from "../helpers/bridgeHarness.js";
 import { until } from "../helpers/timing.js";
 import { connectWorker, createFakeChrome, loadWorker, NativeWebSocket, openedSockets, stopWorkers, reply } from "../helpers/fakeChrome.js";
@@ -23,6 +24,17 @@ afterEach(async () => {
 });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * The hub's turn queues, one per extension connection. The bridge exposes only `queued` (calls
+ * waiting for a turn), not the turns in use (FairQueue.running), so this reads its private `turns`
+ * (#186). A hub that restarts forgets its queues: take them before, to check them after.
+ */
+const queuesOf = (hub: ExtensionBridge): FairQueue<unknown>[] => [...((hub as any).turns as Map<unknown, { queue: FairQueue<unknown> }>).values()].map((t) => t.queue);
+const running = (queues: FairQueue<unknown>[]) => queues.reduce((n, q) => n + q.running, 0);
+
+/** How a call ended: its error, or null when it answered. */
+const outcome = (p: Promise<unknown>) => p.then(() => null, (e: Error) => e);
 
 /**
  * A Teams tab that works on one request at a time, in the order they arrive: a scan takes
@@ -286,6 +298,10 @@ describe("throttled calls and turns", () => {
 
     busy = false;
     for (const r of await Promise.all(reads)) expect(r).toMatchObject({ teams: [] });
+    // #41: each read gave its turn back at the gate and took one again; once they all ended, no turn is left held.
+    expect(queuesOf(hub)).toHaveLength(1);
+    expect(running(queuesOf(hub)), "turns still held after every call ended").toBe(0);
+    expect(hub.queued).toBe(0);
   }, 15_000);
 
   it("35: a call that got its turn back checks the gate again: it doesn't send while another call's 429 has shut it", async () => {
@@ -333,4 +349,142 @@ describe("throttled calls and turns", () => {
     // way the first after C's 429) comes only then.
     expect(csaAt[2], "nothing went to csa while C's 429 had shut the gate").toBeGreaterThanOrEqual(csaAt[1] + 2_000);
   }, 20_000);
+});
+
+describe("#186: calls waiting for a turn when the hub restarts or steps down", () => {
+  /** A hub that runs one call at a time, its scan holding the turn, and a read of its own and a peer's waiting for it. */
+  async function twoWaiting(options: Parameters<typeof bridgeHarness>[0] = {}) {
+    h = await bridgeHarness({ ...FAST, maxConcurrentCalls: 1, ...options });
+    const hub = await h.session("1.0.0");
+    const tab = heldScans();
+    const ext = await h.extension({ handle: tab.handle });
+    const peer = await h.session("1.0.0");
+    await until(() => hub.connected && peer.connected, 3_000, "both sessions see the extension");
+    const scan = outcome(hub.call("searchTranscripts", { query: "contoso" }, 30_000));
+    await until(() => sentOf(ext, "searchTranscripts") === 1, 3_000, "the scan holds the only turn");
+    const own = outcome(hub.call("listChats", {}, 30_000));
+    const theirs = outcome(peer.call("readMessages", { conversation: "19:contoso-launch@thread.v2" }, 30_000));
+    await until(() => hub.queued === 2, 3_000, "both reads wait for the turn");
+    return { hub, ext, tab, scan, own, theirs, queues: queuesOf(hub) };
+  }
+
+  /** The reads that only waited never reached the extension (on any connection), and no turn is left held. */
+  function nothingQueuedWasSent(ext: FakeExtension, queues: FairQueue<unknown>[]) {
+    const methods = ext.requests().map((r) => r.method);
+    expect(methods).not.toContain("listChats");
+    expect(methods).not.toContain("readMessages");
+    expect(queues).toHaveLength(1);
+    expect(running(queues), "turns still held").toBe(0);
+  }
+
+  it("#186: a hub that restarts fails the calls waiting for a turn, unsent: its own as not sent (gone), a peer's as hubRestarted", async () => {
+    const { hub, ext, tab, scan, own, theirs, queues } = await twoWaiting();
+    // What a failed listener does (listen's error handler); nothing else restarts a hub in place.
+    const reason = LOST_CALL.serverError("fictional listener failure");
+    (hub as any).restartHub(reason);
+
+    const ownErr = await own;
+    expect(ownErr?.message).toBe(NOT_SENT.gone);
+    expect(isLostCall(ownErr!.message)).toBe(false);
+    // The peer sees its hub close (1012) before the hub can answer it: #35 accepted hubRestarted here.
+    expect((await theirs)?.message).toBe(LOST_CALL.hubRestarted);
+    expect((await scan)?.message).toBe(reason);
+    expect(hub.queued).toBe(0);
+    tab.letGo();
+    nothingQueuedWasSent(ext, queues);
+  });
+
+  it("#186: a hub that steps down fails the calls still waiting for a turn when its wait is up, unsent: its own as not sent (gone), a peer's as hubRestarted", async () => {
+    // The scan never ends, so the hub hands over once stepDownMaxWaitMs is up.
+    const { hub, ext, tab, scan, own, theirs, queues } = await twoWaiting({ stepDownMaxWaitMs: 300 });
+    await h!.session("1.0.1"); // a newer server joins: the hub steps down for it
+
+    const ownErr = await own;
+    expect(ownErr?.message).toBe(NOT_SENT.gone);
+    expect(isLostCall(ownErr!.message)).toBe(false);
+    expect((await theirs)?.message).toBe(LOST_CALL.hubRestarted);
+    expect((await scan)?.message).toBe(LOST_CALL.updated);
+    expect(hub.queued).toBe(0);
+    tab.letGo();
+    nothingQueuedWasSent(ext, queues);
+  });
+});
+
+/**
+ * A Teams tab whose reads (listTeams) wait out a throttle as the worker does (35): each tells the
+ * hub it gives its turn back ({type:"gate-wait"}) as it arrives, and gateOpen(id) asks for a turn
+ * again ({type:"gate-open"}). Everything it is sent runs until let go.
+ */
+function gatedReads() {
+  let ext: FakeExtension | undefined;
+  const held: (() => void)[] = [];
+  const handle = (req: Request) => {
+    if (req.method === "listTeams") ext!.ws.send(JSON.stringify({ type: "gate-wait", id: req.id }));
+    return new Promise((r) => held.push(() => r({ ok: true, method: req.method })));
+  };
+  return {
+    handle,
+    attach: (e: FakeExtension) => (ext = e),
+    gateOpen: (id: string) => ext!.ws.send(JSON.stringify({ type: "gate-open", id })),
+    letGo: () => held.splice(0).forEach((go) => go()),
+  };
+}
+
+describe("#41: a call waiting for its turn back after a throttle", () => {
+  /**
+   * The hub's read X gave its turn back at a gate, the peer's scan took it, then X's gate opened:
+   * X waits for its turn back. One turn at a time.
+   */
+  async function waitingForTurnBack() {
+    const tab = gatedReads();
+    const { hub, peer, ext } = await oneTurn(tab.handle);
+    tab.attach(ext);
+    const ac = new AbortController();
+    const x = outcome(hub.call("listTeams", {}, 30_000, ac.signal));
+    await until(() => sentOf(ext, "listTeams") === 1, 3_000, "X reaches the extension");
+    const xId = ext.requests().find((r) => r.method === "listTeams")!.id;
+    const scan = outcome(peer.call("searchTranscripts", { query: "contoso" }, 30_000));
+    await until(() => sentOf(ext, "searchTranscripts") === 1, 3_000, "the peer's scan takes the turn X gave back");
+    tab.gateOpen(xId);
+    await until(() => hub.queued === 1, 3_000, "X waits for its turn back");
+    const turnSentTo = (id: string) => ext.received.some((m) => m.type === "turn" && m.id === id);
+    return { hub, ext, tab, ac, x, xId, scan, queues: queuesOf(hub), turnSentTo };
+  }
+
+  it("#41: a call cancelled while it waits for its turn back ends as withdrawn, leaves the line, and the queue is back to 0 running", async () => {
+    const { hub, ext, tab, ac, x, xId, scan, queues, turnSentTo } = await waitingForTurnBack();
+    ac.abort();
+    const err = await x;
+    // It was sent (it may have reached Teams before the gate): withdrawn, a lost call.
+    expect(err?.message).toBe(LOST_CALL.withdrawn);
+    expect(isLostCall(err!.message)).toBe(true);
+    expect(hub.queued, "X left the line for its turn back").toBe(0);
+    await until(() => ext.received.some((m) => m.type === "cancel" && m.id === xId), 2_000, "the extension is told to drop X");
+    tab.letGo();
+    expect(await scan).toBeNull();
+    expect(turnSentTo(xId), "X was given a turn after it was cancelled").toBe(false);
+    expect(running(queues), "turns still held").toBe(0);
+  });
+
+  it("#41: a hub restart while a call waits for its turn back fails it at once, and it is never given a turn", async () => {
+    const { hub, tab, x, xId, scan, queues, turnSentTo } = await waitingForTurnBack();
+    const reason = LOST_CALL.serverError("fictional listener failure");
+    (hub as any).restartHub(reason); // as a failed listener does
+    expect((await x)?.message).toBe(reason);
+    expect((await scan)?.message).toBe(LOST_CALL.hubRestarted);
+    expect(hub.queued).toBe(0);
+    tab.letGo();
+    expect(turnSentTo(xId)).toBe(false);
+    expect(running(queues), "turns still held").toBe(0);
+  });
+
+  it("#41: the extension disconnecting while a call waits for its turn back fails it at once, and it is never given a turn", async () => {
+    const { hub, ext, x, xId, scan, queues, turnSentTo } = await waitingForTurnBack();
+    await ext.close();
+    expect((await x)?.message).toBe(LOST_CALL.disconnected);
+    expect((await scan)?.message).toBe(LOST_CALL.disconnected);
+    expect(hub.queued).toBe(0);
+    expect(turnSentTo(xId)).toBe(false);
+    expect(running(queues), "turns still held").toBe(0);
+  });
 });
