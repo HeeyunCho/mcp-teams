@@ -1,5 +1,22 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-11-30 on the Windows PC
 
+## Resume here (session of 2026-11-30, Windows PC, end: who serves teams now)
+
+`main` = `origin/main` = `6a66f68`: the merge of **#297**, the section below, as a merge commit (`--match-head-commit cd53b9a…`, CI green, `closingIssuesReferences` empty). No release: only the Secret scan ran. Its branch and its scratchpad worktree `wt-handoff2` are removed. The last release is still **0.3.106**.
+
+- **Leftover managers ended:** the seven suspended managers from the deleted `mcp-servers` worktree `agent-a9fe878417a8a9f03` (pids 30544, 32864, 56424, 55612, 35284, 59296, 60968) were stopped with `Stop-Process`, each after its command line was checked again. Only the installed manager was left, and no listener changed.
+- **Claude Desktop, first restart:** Claude Desktop restarted at 13:16:42Z. Its six connectors (`claude-ai` and `local-agent-mode-*`) joined manager **61048** at 13:16:58–13:17:22Z. `agy` (pid 51912, from 12:00) still ran its three fallback connectors (49756, 46832, 54228) and the 0.3.105 peer **48036**.
+- **What happened after that:** from the logs, as of 14:13Z.
+  - **13:32:40Z:** manager 61048 was asked to restart (a new manager build, `0.0.0-20261130133219064`). Manager **20864** took over, and Claude Desktop's connectors reconnected to it within 4 s.
+  - **13:49Z:** Claude Desktop and the old `agy` closed. All their connectors logged `stopping … reason="stdin ended"`, including 49756, 46832 and 54228, so **48036 is gone**. At 13:51:49Z manager 20864 exited when idle.
+  - **14:06:04Z:** Claude Desktop started again (pid 60212). Its first three connectors fell back after 5 s: `manager start fallback … reason=timeout detail="powershell did not run or timed out"`, then `ETIMEDOUT waitMs=5000`. One of them started manager **41364** (`--started-by direct-fallback`), which listens on 47313 since 14:06:48Z. Its second three connectors joined 41364.
+  - **14:11:01Z:** `agy` restarted (pid **36044**). Its teams, newoutlook and onedrive connectors (68560, 69560, 62732) **joined manager 41364** at 14:12:32Z (`clientName=antigravity-client`), with no fallback.
+- **Who serves teams now** (from `server.log`):
+  - **pid 57764**, 0.3.106, the **hub** on 47393. It is the fallback child of Claude Desktop's connector 62540, so it runs outside the manager.
+  - **pid 35848**, 0.3.106, a peer: the manager's `teams` child.
+  - Restarting Claude Desktop once more, with the manager already up, should bring its fallback connectors onto the manager. Not done.
+- **Upstream:** HeeyunCho/mcp-local-manager#136 has a comment with these findings, including the new cold-start fallback at 14:06Z.
+
 ## Resume here (session of 2026-11-30, Windows PC, last: why 47313 was down)
 
 `main` = `origin/main` = `4491009`: the merge of **#296**, the section below, as a merge commit (`--match-head-commit 651c86a…`, CI green, `closingIssuesReferences` empty). No release: only the Secret scan ran. Its branch and its scratchpad worktree `wt-handoff` are removed. The last release is still **0.3.106**.
