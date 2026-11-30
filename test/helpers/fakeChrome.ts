@@ -528,6 +528,8 @@ export interface Worker {
   pendingSendCount: () => number;
   /** How long the worker waits for a ping from a hub whose welcome declares no heartbeatMs. */
   HEARTBEAT_TIMEOUT_MS: number;
+  /** How long a connection attempt waits for its welcome before it counts as failed (#195). */
+  WELCOME_TIMEOUT_MS: number;
   /** The worker never connects again and leaves no retry waiting (tests only; see stopWorkers). */
   stopReconnecting: () => void;
   /**
