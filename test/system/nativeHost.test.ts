@@ -300,13 +300,17 @@ describe("#123: the native host", { timeout: 30_000 }, () => {
     });
   }
 
-  /** A holder of the hub socket that does what `onConnection` says and records what it got. */
-  const squatOn = async (socket: string, onConnection: (conn: BridgeSocket, got: any[]) => void) => {
+  /**
+   * A holder of the hub socket that does what `onConnection` says and records what it got. It takes
+   * at most PRE_WELCOME_MAX_BYTES from a connection until `onConnection` calls its `welcomed`, then
+   * `maxMessageBytes`, as a serving host does.
+   */
+  const squatOn = async (socket: string, onConnection: (conn: BridgeSocket, got: any[], welcomed: () => void) => void, maxMessageBytes = 1 << 20) => {
     const got: any[] = [];
-    const listener = await socketTransport({ path: socket, maxMessageBytes: 1 << 20 }).listen({
-      connection: (conn) => {
+    const listener = await socketTransport({ path: socket, maxMessageBytes }).listen({
+      connection: (conn, from) => {
         conn.on("message", (raw: Buffer) => got.push(JSON.parse(raw.toString())));
-        onConnection(conn, got);
+        onConnection(conn, got, () => void from.welcomed?.());
       },
       error: () => {},
     });
@@ -451,6 +455,70 @@ describe("#123: the native host", { timeout: 30_000 }, () => {
       expect(squatter.got.map((m) => m.type)).toEqual(["hello"]);
       expect(ext.received).toEqual([]);
     } finally {
+      await squatter.close();
+    }
+  });
+
+  // An answer of about 1.2 MB: over the relay's 1 MB pre-welcome cap (MAX_HELD_BYTES), well under
+  // the 64 MiB an extension may send its host.
+  const bigAnswer = (id: string) => ({ type: "response", id, ok: true, result: { text: "Hallo Sam, 안녕하세요! ".repeat(48_000) } });
+
+  it("#195: before its first welcome a relaying host still holds at most 1 MB of its extension's, then exits", async () => {
+    h = await nativeHarness();
+    const squatter = await squatOn(h.socket, (conn) => conn.send(JSON.stringify({ type: "challenge", nonce: "squat" })));
+    try {
+      const ext = await h.host({ env: { TEAMS_MCP_HUB_AUTH_TIMEOUT_MS: "60000" } }, false);
+      await until(() => squatter.got.some((m) => m.type === "hello"), 8_000, "the relayed hello");
+      ext.send(bigAnswer("first-relay"));
+      expect(await ext.exited).toBe(1);
+      expect(h.logText()).toMatch(/ exit reason=the extension sent too much before the hub socket's holder proved itself/);
+    } finally {
+      await squatter.close();
+    }
+  });
+
+  it("#195: a relaying host keeps an answer over 1 MB that comes while it moves to another holder, and passes it on once that one proves itself", async () => {
+    h = await nativeHarness();
+    // The first connection to the hub socket's holder is welcomed (a serving host), then goes away;
+    // the relaying host can't take the socket (the holder still listens) and relays to it again. That
+    // second holder keeps its welcome until the test sends it.
+    let connections = 0;
+    let second: { conn: BridgeSocket; nonce: string } | undefined;
+    const squatter = await squatOn(
+      h.socket,
+      (conn, _got, welcomed) => {
+        const n = ++connections;
+        conn.send(JSON.stringify({ type: "challenge", nonce: `squat-${n}` }));
+        conn.on("message", (raw: Buffer) => {
+          const msg = JSON.parse(raw.toString());
+          if (msg.type !== "hello") return;
+          // As a serving host that took the hello: what follows may be large.
+          welcomed();
+          if (n > 1) return void (second = { conn, nonce: msg.nonce });
+          conn.send(JSON.stringify({ type: "welcome", serverVersion: SERVER_VERSION, proof: proof(TOKEN, "server:socket", msg.nonce) }));
+          setTimeout(() => conn.close(1001, "going away"), 100);
+        });
+      },
+      8 * 1024 * 1024,
+    );
+    let ext: Awaited<ReturnType<NonNullable<typeof h>["host"]>> | undefined;
+    try {
+      ext = await h.host({ env: { TEAMS_MCP_HUB_AUTH_TIMEOUT_MS: "60000" } });
+      expect(ext.welcome).toMatchObject({ type: "welcome" });
+      await until(() => second !== undefined, 8_000, "the hello again, at the second holder");
+      // An answer to a request of the holder that went away, then a small one, before the welcome.
+      ext.send(bigAnswer("across-takeover"));
+      ext.send({ type: "response", id: "small", ok: true, result: {} });
+      await sleep(500);
+      expect(ext.exitCode, h.logText()).toBeUndefined();
+      second!.conn.send(JSON.stringify({ type: "welcome", serverVersion: SERVER_VERSION, proof: proof(TOKEN, "server:socket", second!.nonce) }));
+      await until(() => squatter.got.some((m) => m.id === "small"), 8_000, "the held answers, passed on");
+      expect(squatter.got.filter((m) => m.type === "response").map((m) => m.id)).toEqual(["across-takeover", "small"]);
+      expect(ext.exitCode).toBeUndefined();
+    } finally {
+      // The relaying host still runs (and would relay to the holder again): end it first, so the
+      // holder's listener can close.
+      await ext?.kill();
       await squatter.close();
     }
   });
