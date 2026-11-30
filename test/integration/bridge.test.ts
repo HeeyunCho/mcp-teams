@@ -1,6 +1,6 @@
 import { describe, expect, it, afterEach, beforeEach } from "vitest";
 import WebSocket from "ws";
-import { DEFAULT_BRIDGE_OPTIONS, ExtensionBridge } from "../../src/bridge.js";
+import { DEFAULT_BRIDGE_OPTIONS, ExtensionBridge, MIN_EXTENSION, MIN_SEND_EXTENSION } from "../../src/bridge.js";
 import { until } from "../helpers/timing.js";
 
 // Each test's port: 0 until its first bridge listens (the system picks a free port and the
@@ -24,7 +24,8 @@ class TestBridge extends ExtensionBridge {
 type Tail<T extends unknown[]> = T extends [unknown, ...infer R] ? R : never;
 const ORIGIN = "chrome-extension://abcdefghijklmnop";
 
-function connectExt(token: string, origin = ORIGIN, version = "0.1.0") {
+/** An extension saying hello with `token` (no proof), from `origin`, at `version`. */
+function connectExt(token: string, { origin = ORIGIN, version = MIN_EXTENSION }: { origin?: string; version?: string } = {}) {
   const ws = new WebSocket(`ws://127.0.0.1:${PORT}`, { origin });
   ws.on("open", () => ws.send(JSON.stringify({ type: "hello", token, version, browser: "Edge" })));
   return ws;
@@ -66,7 +67,7 @@ describe("ExtensionBridge", () => {
   it("1.2: only a send waits out the cancel grace; any other timed-out call fails at its timeout", async () => {
     bridge = new TestBridge("secret", "0.1.0", { cancelGraceMs: 1_500 });
     await bridge.start();
-    const ws = connectExt("secret", ORIGIN, "0.2.13"); // never answers (0.2.13: new enough to be given sends)
+    const ws = connectExt("secret", { version: MIN_SEND_EXTENSION }); // never answers (new enough to be given sends)
     await until(() => bridge!.connected, 3_000, "the extension to connect");
     const t0 = Date.now();
     await expect(bridge.call("listChats", {}, 200)).rejects.toThrow(/timed out/);
@@ -89,7 +90,7 @@ describe("ExtensionBridge", () => {
   it("rejects connections that are not from a browser extension (e.g. a web page)", async () => {
     bridge = new TestBridge("secret", "0.1.0");
     await bridge.start();
-    const ws = connectExt("secret", "https://evil.example");
+    const ws = connectExt("secret", { origin: "https://evil.example" });
     const err = await new Promise<Error>((r) => ws.on("error", r));
     expect(err.message).toMatch(/401|Unexpected server response/);
   });
