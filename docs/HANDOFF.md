@@ -1,4 +1,33 @@
-# Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-11-27 on the Mac
+# Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-11-30 on the Windows PC
+
+## Resume here (session of 2026-11-30, Windows PC)
+
+Repo `HeeyunCho/mcp-teams`, checkout `C:\Orca_Project\mcp-teams` (the PC's live install; git). `main` = `origin/main` = `d3c6e74` (merge of #293). The last release is still **0.3.105**, extension **1.2.2**. Nothing in `src/` or `extension/` changed this session.
+
+- **After the reboot the PC is current:** built at 0.3.105, extension 1.2.2, nothing newer on npm. The details are in "Windows PC, 2026-11-30 (after a reboot)" below; this section doesn't repeat them.
+- **#293** (`docs/handoff-2026-11-30b`, that note) merged as `d3c6e74` (merge commit, `--match-head-commit e6137bd…`, CI green, `closingIssuesReferences` empty). No release: only the Secret scan ran. Its branch is deleted locally and on origin, and its scratchpad worktree is removed.
+- **Old worktree removed:** `wt-rebuild` (an earlier session's scratchpad, branch `docs/readme-images-rebuild`, PR #268 merged as `bb0191a`) had no uncommitted changes and wasn't locked. It's removed, and the local branch is deleted with `-d`.
+- **Worktrees and branches:** only the main checkout is left, with `main` and `origin/main` as the only branches.
+- **This update** to the top of this file isn't committed yet. Put it in a docs PR (check `gh pr list --head <branch>` first) or ask the user.
+
+**Next:** the open items are unchanged and listed in "Next" (2026-11-27) and in the 2026-11-23 "Next" below:
+- the interactive `/mcp` and `/teams:*` check;
+- the Mac's manager and skills decision;
+- Edge;
+- #241, #242, #173 and #186.
+
+None was started this session.
+
+**Rules from this session:**
+- On this PC `docs/handoff.md` and `docs/HANDOFF.md` are the same file (case-insensitive file system); git tracks it as `docs/HANDOFF.md`.
+- `git branch -d` on a merged PR branch before pulling `main` warns "not yet merged to HEAD". That's harmless: pull first to avoid it.
+
+**Suggested skills:**
+- `superpowers:verification-before-completion`: before reporting any merge, release or install state.
+- `tdd`, in a subagent with `isolation: "worktree"` and `npm ci` first: for #241 or #242.
+- `code-review`, as a fresh subagent: on any PR before it's merged.
+- `diagnosing-bugs`: for #173.
+- `claude-in-chrome`: only for checking Teams in Chrome.
 
 ## Resume here (session of 2026-11-27, Mac)
 
