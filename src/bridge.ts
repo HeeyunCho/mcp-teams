@@ -78,6 +78,22 @@ export interface ExtensionInfo {
 }
 
 /**
+ * The native host's refusals of an extension on its TCP port (#195): how many since it started,
+ * and when the last one was (ISO time). Sent to peers in peer-welcome and ext-state as
+ * `refusedOnPort`; peers from before #195 ignore it.
+ */
+export interface PortRefusals {
+  count: number;
+  last: string;
+}
+
+/** A peer-welcome's or ext-state's refusedOnPort, when it has that shape. */
+const portRefusalsOf = (msg: any): PortRefusals | undefined => {
+  const r = msg?.refusedOnPort;
+  return Number.isInteger(r?.count) && r.count > 0 && typeof r.last === "string" ? { count: r.count, last: r.last } : undefined;
+};
+
+/**
  * What one side of the bridge tells the other it can do (#115), in hello, peer-hello, welcome and
  * peer-welcome, so newer behaviour is only used with a side that declares it. Ported from
  * mcp-newoutlook src/bridge.ts (Capabilities, SERVER_FEATURES, featuresOf; commit 693e827).
@@ -774,6 +790,16 @@ export class ExtensionBridge {
   /** Peer only: what that hub declared in peer-welcome (#115); no features for a hub from before #115. */
   hubCapabilities?: Capabilities;
   /**
+   * The native host refusing an extension on its TCP port (4403, #123 decision 9, #195): how many
+   * times since it started, and when last (ISO). The host's own count; a peer's is its hub's, from
+   * peer-welcome and ext-state. Undefined before any refusal, and on a hub that isn't the host.
+   */
+  get refusedOnPort(): PortRefusals | undefined {
+    return this.role === "peer" ? this.hubRefusals : this.isHost ? this.refusals : undefined;
+  }
+  private refusals?: PortRefusals; // the native host: its own
+  private hubRefusals?: PortRefusals; // peer: its hub's
+  /**
    * Peer only: whether that hub checks the browser it picks for a send (#22); hubs before it don't.
    * Its "checksSend" feature, or the bare checksSend: true of hubs before #115.
    */
@@ -1131,6 +1157,9 @@ export class ExtensionBridge {
         // its TCP port it serves peers only (ADR decision 4, #123 decision 9).
         if (via === "tcp" && this.isHost && msg.type === "hello") {
           this.native.onEvent?.("refused", { reason: "extension on the TCP port" });
+          // Its peers' get_version says so too (#195): hub.log alone reaches nobody.
+          this.refusals = { count: (this.refusals?.count ?? 0) + 1, last: new Date().toISOString() };
+          this.broadcastState();
           return void this.refuse(ws, 4403, "extensions connect to the native host by native messaging");
         }
         if (via === "native" && msg.type !== "hello") return void this.refuse(ws, 4401, "bad token");
@@ -1347,6 +1376,7 @@ export class ExtensionBridge {
         capabilities: this.capabilities,
         // Peers from before #115 read this instead of the "checksSend" feature.
         checksSend: true,
+        ...this.refusalsField,
         ...welcome,
       }),
     );
@@ -1472,8 +1502,13 @@ export class ExtensionBridge {
       .finally(() => calls.delete(msg.id));
   }
 
+  /** The native host's refusals for peer-welcome and ext-state (#195); nothing before the first. */
+  private get refusalsField(): { refusedOnPort?: PortRefusals } {
+    return this.refusals ? { refusedOnPort: this.refusals } : {};
+  }
+
   private broadcastState() {
-    const state = JSON.stringify({ type: "ext-state", extension: this.extension ?? null, extensions: this.extensions });
+    const state = JSON.stringify({ type: "ext-state", extension: this.extension ?? null, extensions: this.extensions, ...this.refusalsField });
     for (const peer of this.peers) this.sendToPeer(peer, state);
   }
 
@@ -1682,8 +1717,9 @@ export class ExtensionBridge {
           this.hubChecksSend = this.hubCapabilities.features.includes("checksSend") || msg.checksSend === true;
           this.extension = msg.extension ?? undefined;
           this.extensions = msg.extensions ?? (msg.extension ? [msg.extension] : []);
+          this.hubRefusals = portRefusalsOf(msg);
           this.reportExtensions();
-          heartbeatMs = Number(msg.heartbeatMs) > 0 ? Number(msg.heartbeatMs) : 0;
+          heartbeatMs =Number(msg.heartbeatMs) > 0 ? Number(msg.heartbeatMs) : 0;
           if (heartbeatMs) watch();
           resolve(true);
         } else if (msg.type === "drained" && joined && this.hub === ws) {
@@ -1691,6 +1727,7 @@ export class ExtensionBridge {
         } else if (msg.type === "ext-state") {
           this.extension = msg.extension ?? undefined;
           this.extensions = msg.extensions ?? (msg.extension ? [msg.extension] : []);
+          this.hubRefusals = portRefusalsOf(msg);
           this.reportExtensions();
         } else if (msg.type === "response" && typeof msg.id === "string") {
           this.settle(msg);
@@ -1730,6 +1767,7 @@ export class ExtensionBridge {
         this.hubVersion = undefined;
         this.hubCapabilities = undefined;
         this.hubChecksSend = false;
+        this.hubRefusals = undefined;
         this.extension = undefined;
         this.extensions = [];
         this.report("hub-closed", { code, reason: silent ? "hub-silent" : undefined });
