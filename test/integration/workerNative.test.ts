@@ -33,10 +33,20 @@ afterEach(async () => {
   stopWorkers();
   for (const h of fake?.nativePorts ?? []) h.disconnect();
   fake = undefined;
-  for (const c of wss?.clients ?? []) c.terminate();
+  // Closed while the server still answers: a socket still connecting when the server's side is
+  // terminated may never get its close event (Node 22's WebSocket), so each wait is bounded too.
   await Promise.all(
-    workerSockets.splice(0).map((s) => (s.readyState === NativeWebSocket.CLOSED ? undefined : new Promise<void>((r) => (s.addEventListener("close", () => r()), s.close())))),
+    workerSockets.splice(0).map((s) =>
+      s.readyState === NativeWebSocket.CLOSED
+        ? undefined
+        : new Promise<void>((r) => {
+            const bound = setTimeout(r, 2_000);
+            s.addEventListener("close", () => (clearTimeout(bound), r()));
+            s.close();
+          }),
+    ),
   );
+  for (const c of wss?.clients ?? []) c.terminate();
   await new Promise<void>((r) => (wss ? wss.close(() => r()) : r()));
   wss = undefined;
   // The native ports' disconnects (queued) are delivered by now; a macrotask more for any close they cause.
