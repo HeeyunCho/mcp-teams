@@ -1,5 +1,37 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-11-30 on the Mac
 
+## Resume here (session of 2026-11-30, Mac, night: #299 merged as 0.3.107, issues closed, plan page)
+
+`main` = `origin/main` = `6fd95c1` (`chore(release): v0.3.107 (extension 1.2.3)`). The last release is **0.3.107**, with extension **1.2.3**. No Teams calls were made this session.
+
+- **#299 got review fixes, then was merged.**
+  - **Review:** a two-axis `/code-review` (Standards and Spec, as fresh subagents) found no blockers and three should-fixes. A `/tdd` worktree subagent fixed them on the PR branch, `181b011` → **`12efb52`**:
+    - `57f60f9` (test) and `47e3ae6` (fix): a cancelled `reload_extension` now also ends its 1 s pause and its polling for the reconnect (`src/bridge.ts` `reloadExtension`), failing as `LOST_CALL.withdrawn`.
+    - `8afe70f`: `relay()`'s `takeover` flag is now `relayedBefore` (`src/hub.ts`). The "(or served)" JSDoc is dropped, and the `nativeHost.test.ts` test says "moves to another holder", since GLOSSARY.md avoids "takeover".
+    - `12efb52`: `withDeadline`'s JSDoc (`extension/background.js`) says writes stay on the view.
+    - `npm test` and the Node 20 run each passed 1214, and CI was green.
+  - **Merge:** **#299** merged as `b86b0d8` (merge commit, `--match-head-commit 12efb52…`). It closed #189, #190, #192, #195, #241 and #242. `version.yml` run 46490928087 cut **v0.3.107** (`6fd95c1`). `npm view mcp-teams dist-tags.latest` showed 0.3.106 for about 2.5 min, then 0.3.107.
+- **#188 is closed.** GitHub closed it at the merge, because commit `63efb5c`'s message "fix: #188 …" counts as a closing keyword. A comment says the checklist is done and that the 11-17 lost send predates the #172 fix. **Watch for this:** a `fix: #N` subject closes #N on merge, even when the PR body says "Part of #N".
+- **#124 is closed** as not planned: the Hub PC had no Chrome running. The comment notes that the hourly health check will keep reporting it unless it skips runs where no browser is running, and that the Hub PC still runs server 0.3.98.
+- **#162 is closed** as a duplicate of **#122**. Its later occurrences were #122's stuck-at-sign-in state, and #122 has a comment linking it.
+- **The Mac runs 0.3.107.** `npm i -g mcp-teams@latest` finished at 19:11:43Z. Manager 66328 logged `launch target changed name=teams reason=local` at 19:11:54Z, and child 14504 was replaced by **9695**, which logged `start v=0.3.107`.
+- **Skills through the manager, now traced in `~/orca/mcp-servers` (`main` 3b9753a, the same as the running dist):**
+  - **Why teams is `served`:** mcp-teams, opened with a 2025 initialize, announces no skills extension, so `src/skills/source.ts:104-125` puts it in the folder family. It is `served` from `<package>/skills` (`kind=package`, `src/skills/locate.ts:86-88`).
+  - **`skills/list`** is answered from that index (`src/modernHttp.ts:517-520` → `src/skills/serve.ts:40-43`) without calling the child. That's where Claude Code's `teams:*` skills come from: Claude Code 2.1.332 has a `skills/list` client.
+  - **`resources/list`** answers `{resources: []}` (`modernHttp.ts:521-527`), which is why `ListMcpResourcesTool` is empty. Only `resources/read skill://…` is served.
+  - **So Claude Code doesn't need `skill://` resources.** Only clients that discover skills through `resources/list` would.
+  - **The Mac decision is now:** keep `teams` on the manager (recommended, since the skills arrive), or ask mcp-local-manager to also list them as resources.
+- **mcp-local-manager#136** has a [comment](https://github.com/HeeyunCho/mcp-local-manager/issues/136#issuecomment-7288118891) with the Mac findings:
+  - 7811 exited idle at 04:39:52Z; 2485 exited idle at 04:59:47Z; 5519, 56129 and 56907 were each replaced by `restart-manager`.
+  - 66328 serves `teams` now.
+  - The local launch-target check restarted `teams` 30 s after `npm i -g`.
+  - The skills arrive through `skills/list`, not as `skill://` resources.
+- **Plan for the open issues:** the Claude Docs page [mcp-teams: plan for the open issues](https://claude.ai/artifact/QXUe8YVbUny9n62UdHkZ3a). It's private until shared, and holds the issue table, the batches, the user's decisions and live checks as checklists, and the risks.
+  - **Batch 2 has started:** two `/tdd` worktree subagents work from `b86b0d8`. W3 (`test/186-leftovers`) covers #186 and #195's inline `getVersion` copy. W1 (`fix/77-account-switch`) covers #77's account-switch check before the first page and its 3 test nits.
+  - Each gets a `/code-review`, then one combined PR. It's not merged; see that PR.
+
+**Next:** the combined #186/#77 PR (review and merge); the decisions and live checks on the plan page; the Windows PC's Claude Desktop restart; and a pull, `npm run build` and reconnect there for 0.3.107.
+
 ## Resume here (session of 2026-11-30, Mac, evening: 0.3.106 installed, manager state)
 
 Checkout `~/orca/mcp-teams` (git). `main` was 16 commits behind and was fast-forwarded to `origin/main` = `8739202` (the merge of #298). The last release is still **0.3.106**. Nothing in `src/` or `extension/` changed. No Teams calls were made this session.
