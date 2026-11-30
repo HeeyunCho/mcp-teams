@@ -24,10 +24,9 @@
  * extension's own nonce (Outlook passes the welcome on as it came); and there is no late-answer log
  * or build-mismatch line yet.
  */
-import { randomBytes, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 import WebSocket from "ws";
-import { DEFAULT_BRIDGE_OPTIONS, ExtensionBridge, MAX_MESSAGE_BYTES, proof, socketTransport, type BridgeSocket } from "./bridge.js";
+import { DEFAULT_BRIDGE_OPTIONS, ExtensionBridge, MAX_MESSAGE_BYTES, clientHandshake, proof, proofRole, socketTransport, type BridgeSocket } from "./bridge.js";
 import { CONFIG_DIR, SERVER_VERSION, loadConfig } from "./config.js";
 import { isTrustedOrigin, normalizeOrigin } from "./extension.js";
 import { errorFields, hubLog, trafficLogger } from "./hubLog.js";
@@ -88,15 +87,24 @@ const socketPath = hubSocketPath();
 const port = new NativePort(process.stdout, traffic);
 port.on("error", () => {}); // stdout gone: Chrome closed the port, stdin ends too
 
-/** A small frame's message type (hello, profile, …); undefined for a large frame or one that isn't JSON. */
-const typeOf = (frame: Buffer): unknown => {
+/** Each small frame's message, parsed once (#195): the decoder, isHello and the relay read it. */
+const parsed = new WeakMap<Buffer, any>();
+/** A small frame's message; undefined for a large frame or one that isn't JSON. Not to be changed: it is shared. */
+const messageOf = (frame: Buffer): any => {
   if (frame.length > 64 * 1024) return undefined;
-  try {
-    return JSON.parse(frame.toString("utf8"))?.type;
-  } catch {
-    return undefined;
+  if (!parsed.has(frame)) {
+    let msg: any;
+    try {
+      msg = JSON.parse(frame.toString("utf8"));
+    } catch {
+      msg = undefined;
+    }
+    parsed.set(frame, msg);
   }
+  return parsed.get(frame);
 };
+/** A small frame's message type (hello, profile, …); undefined for a large frame or one that isn't JSON. */
+const typeOf = (frame: Buffer): unknown => messageOf(frame)?.type;
 const isHello = (frame: Buffer) => typeOf(frame) === "hello";
 
 /**
@@ -202,14 +210,6 @@ async function becomeHost(replay: Buffer[]): Promise<boolean> {
 
 // ------------------------------------------------------------------ relaying host
 
-/** Compares a proof in constant time; false for anything but a string of the same length. */
-function sameText(a: unknown, b: string): boolean {
-  if (typeof a !== "string") return false;
-  const x = Buffer.from(a);
-  const y = Buffer.from(b);
-  return x.length === y.length && timingSafeEqual(x, y);
-}
-
 let relaySocket: BridgeSocket | undefined;
 
 /**
@@ -226,6 +226,16 @@ let relaySocket: BridgeSocket | undefined;
  * port does. This host checked the holder, and it holds the token.
  * After that every message passes through unchanged.
  *
+ * A signing oracle, and why that is accepted (#195, ADR 0001's consequences; the #130 review found
+ * it not exploitable): before the holder has proved anything, this host answers its challenge with
+ * proof(token, "client:socket", challenge), for whatever nonce the holder chose, as a server's
+ * join() does on the hub socket. Such a proof counts only on the hub socket, never on the TCP port
+ * (the label differs), and while that holder holds the socket no serving host listens there that
+ * could be shown it: on macOS and Linux the socket's folder is owner-only, and on Windows the
+ * serving host creates the pipe as its first instance, so another user can't add one beside it. A
+ * program of the same user could read the token anyway. Nothing else reaches the holder, and
+ * nothing of its reaches the extension, until its welcome proves this host's own nonce.
+ *
  * takeover: the host relayed (or served) before, so the extension may still send answers to
  * requests from then, which count against MAX_HELD_FRAMES only, not MAX_HELD_BYTES (#195).
  */
@@ -234,17 +244,14 @@ function relay(pending: Buffer[], takeover: boolean): Promise<number> {
     // At most PRE_WELCOME_MAX_BYTES from the holder until its welcome is proven (#288).
     const { socket: ws, welcomed } = socketTransport({ path: socketPath, maxMessageBytes: MAX_MESSAGE_BYTES }).connect();
     relaySocket = ws;
-    const nonce = randomBytes(24).toString("base64url");
+    const handshake = clientHandshake(config.token, "socket");
     let challenge: string | undefined;
     let proven = false;
     /** The nonce of the extension's hello that went to the holder: the extension checks the welcome by it. */
     let extensionNonce: unknown;
     // The hello also names the extension's origin, which this host checked (#216), so the serving
     // host records which trusted id it is rather than taking it for the sideloaded one.
-    const prepare = (f: Buffer) =>
-      isHello(f) && challenge
-        ? JSON.stringify({ ...JSON.parse(f.toString("utf8")), origin, proof: proof(config.token, "client:socket", challenge), nonce })
-        : f.toString("utf8");
+    const prepare = (f: Buffer) => (isHello(f) && challenge ? JSON.stringify({ ...messageOf(f), origin, ...handshake.answer(challenge) }) : f.toString("utf8"));
     // Logged as the serving host's NativePort logs what it receives (the frame as the extension sent it, without the proof).
     const forward = (f: Buffer) => {
       traffic("in", f);
@@ -260,7 +267,7 @@ function relay(pending: Buffer[], takeover: boolean): Promise<number> {
     };
     const sendHello = (f: Buffer) => {
       helloSent = true;
-      extensionNonce = JSON.parse(f.toString("utf8")).nonce;
+      extensionNonce = messageOf(f).nonce;
       forward(f);
       // The welcome must come as soon as the serving host has the hello, as it comes to any client.
       awaitWelcome();
@@ -290,8 +297,8 @@ function relay(pending: Buffer[], takeover: boolean): Promise<number> {
         return refuse();
       }
       if (!challenge) {
-        if (msg?.type !== "challenge" || typeof msg.nonce !== "string") return refuse();
-        challenge = msg.nonce;
+        challenge = handshake.challengeOf(msg);
+        if (challenge === undefined) return refuse();
         log("relay", { version: SERVER_VERSION });
         // The hello first, alone: the serving host takes nothing else before it. With no hello yet
         // the clock runs from the challenge (an extension that never says hello gets no longer);
@@ -302,14 +309,14 @@ function relay(pending: Buffer[], takeover: boolean): Promise<number> {
         else awaitWelcome();
         return;
       }
-      if (msg?.type !== "welcome" || !sameText(msg.proof, proof(config.token, "server:socket", nonce))) return refuse();
+      if (msg?.type !== "welcome" || !handshake.proven(msg)) return refuse();
       proven = true;
       // The holder is the serving host: what it relays to the extension from now on may be large.
       // bridge.ts's once-only warning goes to Chrome's stderr here, not hub.log: log it there too.
       if (!welcomed()) log("error", { what: "lift-failed", reason: "could not lift the hub socket's message limit after the welcome (ws's Receiver has no _maxPayload): messages over 32 KiB will be refused (1009)" });
       clearTimeout(deadline);
       const { proof: _forThisHost, ...welcome } = msg;
-      port.send(JSON.stringify(typeof extensionNonce === "string" ? { ...welcome, proof: proof(config.token, "server", extensionNonce) } : welcome));
+      port.send(JSON.stringify(typeof extensionNonce === "string" ? { ...welcome, proof: proof(config.token, proofRole("server", "native"), extensionNonce) } : welcome));
       for (const f of waiting.splice(0)) if (!isHello(f)) forward(f);
     });
     ws.on("error", (err: NodeJS.ErrnoException) => {

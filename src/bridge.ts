@@ -43,11 +43,12 @@ export function proof(token: string, role: ProofRole, nonce: string): string {
 }
 
 /** The proof role for `side` on a connection of kind `via`: its socket label on the hub socket. */
-function proofRole(side: "client" | "server", via: Via): ProofRole {
+export function proofRole(side: "client" | "server", via: Via): ProofRole {
   return via === "socket" ? `${side}:socket` : side;
 }
 
-function sameProof(a: unknown, b: string): boolean {
+/** Compares a proof in constant time; false for anything but a string of the same length. */
+export function sameProof(a: unknown, b: string): boolean {
   if (typeof a !== "string") return false;
   const x = Buffer.from(a);
   const y = Buffer.from(b);
@@ -55,6 +56,25 @@ function sameProof(a: unknown, b: string): boolean {
 }
 
 const newNonce = () => randomBytes(24).toString("base64url");
+
+/**
+ * The client's half of the handshake on a connection of kind `via`, shared by a server joining a
+ * hub (join), the native host nudging an older TCP hub (nudgeTcpHub) and a relaying host (relay in
+ * src/hub.ts): its own nonce, the proof that answers the hub's challenge, and the check that the
+ * (peer-)welcome proves that nonce. Each says what it sends around these.
+ */
+export function clientHandshake(token: string, via: Via) {
+  const nonce = newNonce();
+  return {
+    nonce,
+    /** The hub's nonce when `msg` is a challenge; undefined otherwise. */
+    challengeOf: (msg: any): string | undefined => (msg?.type === "challenge" && typeof msg.nonce === "string" ? msg.nonce : undefined),
+    /** What a hello or peer-hello carries for `challenge`: the proof, and this side's nonce for the welcome to prove. */
+    answer: (challenge: string) => ({ proof: proof(token, proofRole("client", via), challenge), nonce }),
+    /** Whether a welcome or peer-welcome proves this side's nonce. */
+    proven: (msg: any): boolean => sameProof(msg?.proof, proof(token, proofRole("server", via), nonce)),
+  };
+}
 
 export interface ExtensionInfo {
   version: string;
@@ -1081,7 +1101,7 @@ export class ExtensionBridge {
     return new Promise((resolve) => {
       const { socket: ws, welcomed } = this.tcpTransport.connect();
       this.nudging = ws;
-      const nonce = newNonce();
+      const handshake = clientHandshake(this.token, "tcp");
       let challenged = false;
       let older = false;
       const timer = setTimeout(() => ws.terminate(), this.opts.joinTimeoutMs);
@@ -1092,12 +1112,13 @@ export class ExtensionBridge {
         } catch {
           return;
         }
-        if (msg?.type === "challenge" && !challenged && typeof msg.nonce === "string") {
+        const challenge = handshake.challengeOf(msg);
+        if (challenge !== undefined && !challenged) {
           challenged = true;
-          ws.send(JSON.stringify({ type: "peer-hello", proof: proof(this.token, "client", msg.nonce), nonce, version: this.serverVersion, capabilities: this.capabilities }));
+          ws.send(JSON.stringify({ type: "peer-hello", ...handshake.answer(challenge), version: this.serverVersion, capabilities: this.capabilities }));
         } else if (msg?.type === "peer-welcome" && !older) {
           clearTimeout(timer);
-          if (!challenged || !sameProof(msg.proof, proof(this.token, "server", nonce)) || !isNewer(this.serverVersion, msg.serverVersion)) return void ws.close(1000, "not now");
+          if (!challenged || !handshake.proven(msg) || !isNewer(this.serverVersion, msg.serverVersion)) return void ws.close(1000, "not now");
           // Proven: what this (idle) peer gets from now on may be large (#288). Today it only gets
           // ext-state (about 2.4 KB with eight browsers) before it hands over, so no test needs the
           // raise here; it is for a hub that sends it more, and so the two joins stay alike.
@@ -1649,7 +1670,7 @@ export class ExtensionBridge {
       let joined = false;
       let challenged = false;
       let forged = false;
-      const nonce = newNonce();
+      const handshake = clientHandshake(this.token, transport.kind);
       const timer = setTimeout(() => ws.terminate(), this.opts.joinTimeoutMs);
       // A hub that declares heartbeatMs pings that often. When its pings stop for 2 periods, never
       // under 2 s (a busy machine runs timers late), the hub is suspended or hung: its calls fail
@@ -1686,14 +1707,13 @@ export class ExtensionBridge {
           return;
         }
         if (!msg || typeof msg !== "object") return;
-        if (msg.type === "challenge" && !challenged && typeof msg.nonce === "string") {
+        const challenge = handshake.challengeOf(msg);
+        if (challenge !== undefined && !challenged) {
           challenged = true;
-          ws.send(
-            JSON.stringify({ type: "peer-hello", proof: proof(this.token, proofRole("client", transport.kind), msg.nonce), nonce, version: this.serverVersion, capabilities: this.capabilities }),
-          );
+          ws.send(JSON.stringify({ type: "peer-hello", ...handshake.answer(challenge), version: this.serverVersion, capabilities: this.capabilities }));
         } else if (msg.type === "peer-welcome" && !joined && !discarded) {
           // Only the real hub can answer our nonce; never forward calls to anything else.
-          if (!challenged || !sameProof(msg.proof, proof(this.token, proofRole("server", transport.kind), nonce))) {
+          if (!challenged || !handshake.proven(msg)) {
             forged = true;
             return void ws.terminate();
           }
