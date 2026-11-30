@@ -366,9 +366,12 @@ export const NOT_SENT = Object.freeze({
    * way to a hub that said it had answered everything it accepted (its {type:"drained"} note).
    */
   hubClosing: "The mcp-teams hub is closing (the AI session that ran it ended); this call was not sent. Try again in a few seconds.",
-  /** A send on an extension that can't close its confirmation window when the send is withdrawn. */
-  extensionTooOld: (version: unknown) =>
-    `Nothing was sent: the browser extension (${String(version)}) doesn't declare cancelSend (for one that declares no features: it is older than ${MIN_SEND_EXTENSION}), so it can't close its confirmation window when the AI stops waiting, and a late click could still post. ${UPDATE_EXTENSION} Then send again.`,
+  /**
+   * A send on an extension that can't close its confirmation window when the send is withdrawn.
+   * `browser`: the one it runs in (ExtensionInfo.browser), named when the extension said it.
+   */
+  extensionTooOld: (version: unknown, browser?: unknown) =>
+    `Nothing was sent: the ${typeof browser === "string" && browser.trim() ? browser.trim() : "browser"} extension (${String(version)}) doesn't declare cancelSend (for one that declares no features: it is older than ${MIN_SEND_EXTENSION}), so it can't close its confirmation window when the AI stops waiting, and a late click could still post. ${UPDATE_EXTENSION} Then send again.`,
   /** Any call but status and reload, on an extension below MIN_EXTENSION (#219). */
   extensionUnsupported: (version: unknown) => `Nothing was sent: ${unsupportedExtension(version)}`,
 });
@@ -383,11 +386,17 @@ export function closesSendWindow(e: Declaring | undefined): boolean {
   return featuresOfExtension(e).includes("cancelSend");
 }
 
-/** The version to name when a send is refused: of the extensions that can't close the window, the oldest (an unreadable one first). */
-function oldestTooOld(extensions: ExtensionInfo[]): string {
-  const tooOld = extensions.filter((e) => !closesSendWindow(e)).map((e) => e.version);
-  const unreadable = tooOld.find((v) => !/^\d+\.\d+\.\d+$/.test(v));
-  return unreadable ?? tooOld.reduce<string | undefined>((a, v) => (a === undefined || isNewer(a, v) ? v : a), undefined) ?? "unknown";
+/**
+ * The extension to name when a send is refused: of those that can't close the window, one whose
+ * version can't be read, else the oldest (the first of equals). Undefined when there are none.
+ */
+function oldestTooOld(extensions: ExtensionInfo[]): ExtensionInfo | undefined {
+  const tooOld = extensions.filter((e) => !closesSendWindow(e));
+  const unreadable = tooOld.find((e) => !/^\d+\.\d+\.\d+$/.test(e.version));
+  if (unreadable) return unreadable;
+  let oldest: ExtensionInfo | undefined;
+  for (const e of tooOld) if (!oldest || isNewer(oldest.version, e.version)) oldest = e;
+  return oldest;
 }
 
 /**
@@ -1849,9 +1858,10 @@ export class ExtensionBridge {
     if (method === "requestSend") {
       if (this.role === "hub") {
         const picked = this.sockets.get(target);
-        if (!closesSendWindow(picked)) throw new Error(NOT_SENT.extensionTooOld(picked?.version ?? "unknown"));
+        if (!closesSendWindow(picked)) throw new Error(NOT_SENT.extensionTooOld(picked?.version ?? "unknown", picked?.browser));
       } else if (!this.hubChecksSend && (!this.extensions.length || !this.extensions.every((e) => closesSendWindow(e)))) {
-        throw new Error(NOT_SENT.extensionTooOld(oldestTooOld(this.extensions)));
+        const oldest = oldestTooOld(this.extensions);
+        throw new Error(NOT_SENT.extensionTooOld(oldest?.version ?? "unknown", oldest?.browser));
       }
     }
     let result: T;
