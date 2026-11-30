@@ -2248,9 +2248,11 @@ async function pairingFile() {
 
 /** The native-messaging host (#123, ADR 0001), dist/hub.js, which setup registers. */
 const NATIVE_HOST = "com.mcp_teams.hub";
-/** WebSocket readyState values, which a native connection uses too. */
-const OPEN = 1;
-const CLOSED = 3;
+/**
+ * A WebSocket's readyState values (WebSocket.OPEN, WebSocket.CLOSED), which openNative's connection
+ * takes too, so connect() reads both alike. Written out: a test's WebSocket stand-in may lack them.
+ */
+const READY_STATE = Object.freeze({ OPEN: 1, CLOSED: 3 });
 
 /**
  * A connection to the native host over chrome.runtime.connectNative, shaped like the WebSocket
@@ -2268,13 +2270,13 @@ function openNative() {
   const chunks = new Reassembler();
   const conn = {
     transport: "native",
-    readyState: OPEN,
+    readyState: READY_STATE.OPEN,
     maxMessageBytes: NATIVE_MAX_MESSAGE_BYTES,
     onmessage: null,
     onclose: null,
     /** `msg`: the message `text` is, when the caller has it (saves parsing it again). */
     send(text, msg = JSON.parse(text)) {
-      if (conn.readyState !== OPEN) return;
+      if (conn.readyState !== READY_STATE.OPEN) return;
       const answer = msg?.type === "response";
       const fit = withinLimit(text, msg, conn.maxMessageBytes, "native connection");
       if (!fit) return;
@@ -2295,19 +2297,19 @@ function openNative() {
       }
     },
     close() {
-      if (conn.readyState === CLOSED) return;
+      if (conn.readyState === READY_STATE.CLOSED) return;
       port.disconnect();
       closed();
     },
   };
   // Later, as a WebSocket's close event: the caller may still be setting the connection up.
   const closed = () => {
-    conn.readyState = CLOSED;
+    conn.readyState = READY_STATE.CLOSED;
     chunks.clear();
     setTimeout(() => conn.onclose?.({ code: null }), 0);
   };
   port.onMessage.addListener((msg) => {
-    if (conn.readyState !== OPEN) return;
+    if (conn.readyState !== READY_STATE.OPEN) return;
     if (msg?.type !== "chunk") return conn.onmessage?.({ data: JSON.stringify(msg) });
     const text = chunks.add(msg);
     if (text !== null) conn.onmessage?.({ data: text });
@@ -2315,7 +2317,7 @@ function openNative() {
   port.onDisconnect.addListener(() => {
     // Read even when unused: Chrome warns about an unchecked lastError otherwise.
     void chrome.runtime.lastError;
-    if (conn.readyState !== CLOSED) closed();
+    if (conn.readyState !== READY_STATE.CLOSED) closed();
   });
   return conn;
 }
