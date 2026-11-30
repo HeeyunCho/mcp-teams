@@ -770,14 +770,24 @@ function unanswered(message) {
 }
 
 /**
- * unanswered, because of the tab: its script failed (`tabFailed: "script"`: closed, reloaded,
- * gone elsewhere, or on another origin than the request's, where pageFetch sends nothing) or its
- * fetch failed without a timeout (`"fetch"`: e.g. offline). The call's next request looks the
- * tabs up again.
+ * unanswered, because of the tab: its script failed (`tabFailed: "script"`: closed, reloaded or
+ * gone elsewhere; a page on another origin, where pageFetch sends nothing, is notSentHere) or
+ * its fetch failed without a timeout (`"fetch"`: e.g. offline). The call's next request looks
+ * the tabs up again.
  */
 function tabFailed(kind, message, ctx) {
   if (ctx) ctx.tabs = null;
   return Object.assign(unanswered(message), { tabFailed: kind });
+}
+
+/**
+ * The tab went to a page that isn't the request's origin, so pageFetch sent nothing: a tab
+ * failure (the call's next request looks the tabs up again) that is known not to have reached
+ * Teams, so a post isn't reported as maybe posted (#189).
+ */
+function notSentHere(ctx) {
+  if (ctx) ctx.tabs = null;
+  return Object.assign(new Error("The tab went to another page before the request ran there, so nothing was sent. Try again."), { tabFailed: "script" });
 }
 
 /**
@@ -817,7 +827,7 @@ async function runInTab(tab, url, method, headers, body, ctx = null) {
   }
   const res = injection?.result;
   if (!res) throw tabFailed("script", "Could not run inside the Teams tab. Reload the Teams tab and try again.", ctx);
-  if (res.notHere) throw tabFailed("script", "The tab went to another page before the request ran there, so nothing was sent. Try again.", ctx);
+  if (res.notHere) throw notSentHere(ctx);
   if (res.status === 0) {
     ctx?.check(); // the deadline passed: say that rather than "Teams did not answer"
     // A fetch that failed may have been sent already (a reset connection, no answer in time).
