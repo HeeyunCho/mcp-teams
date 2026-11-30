@@ -2,7 +2,8 @@
 // against a fake chatsvc whose meeting chats page like Teams (newest first, backwardLink to
 // the next older page) and a fake OneDrive holding each call's transcript.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BASES, createFakeChrome, loadWorker, openedSockets, reply, SHAREPOINT_ORIGIN, TEAMS_ORIGIN, type SentRequest } from "../helpers/fakeChrome.js";
+import { BASES, createFakeChrome, loadWorker, openedSockets, reply, SHAREPOINT_ORIGIN, TEAMS_ORIGIN, type SentRequest, type WorkerResponse } from "../helpers/fakeChrome.js";
+import { until } from "../helpers/timing.js";
 
 /** Meeting chat n (1 = most recent). */
 const meetingId = (n: number) => `19:meeting_contoso-${String(n).padStart(3, "0")}@thread.v2`;
@@ -463,6 +464,55 @@ describe("#179: one search_transcripts call makes a bounded number of Teams requ
     expect(r.notSearched).toBeUndefined();
     expect(r.note).toBeUndefined();
   });
+
+  it("#241: a search of one named meeting that Teams throttles past its deadline answers in time, with the matches it read and how many transcripts weren't", async () => {
+    // The clock stands still: a gate a 429 shut stays shut until the test moves the clock on.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-01T10:00:00Z"));
+    // One page holding 10 calls (callIds 101-110), each with its own transcript. Read newest
+    // first: the newest 3 (101, 102, 103) come back, then OneDrive throttles every read for 1 s.
+    const calls = Array.from({ length: 10 }, (_, i) => 101 + i);
+    const chatsvc = (req: SentRequest) =>
+      /\/conversations\/[^/]*meeting_contoso-001[^/]*\/messages/.test(req.path) ? { messages: calls.flatMap((n) => callMessages(n)), _metadata: {} } : undefined;
+    let served = 0;
+    const throttling = (req: SentRequest) => (++served <= 3 ? sharepoint(req) : reply(429, { message: "Too many requests" }, { headers: { "retry-after": "1" } }));
+    const fake = createFakeChrome({ services: { csa: csaWith(1), chatsvc, sharepoint: throttling } });
+    const worker = await loadWorker(fake);
+    const start = Date.now();
+    const deadline = start + 12_000; // as the bridge sends it: when the server stops waiting
+    const replies: WorkerResponse[] = [];
+    const sleeps = vi.spyOn(globalThis, "setTimeout");
+    try {
+      const done = worker.dispatch(
+        { type: "request", id: "s1", method: "searchTranscripts", params: { query: "budget", meeting: meetingId(1), limit: 200 }, timeoutMs: 300_000, deadline },
+        (r) => replies.push(r as WorkerResponse),
+      );
+      // The 4th read is throttled for a second, and that wait still leaves time to answer.
+      await until(() => sleeps.mock.calls.some(([, ms]) => ms === 1_000), 5_000, "the 4th read to wait at the gate");
+      expect(fake.count("sharepoint")).toBe(4);
+      // Time goes on while it waits; the read goes again and is throttled again. Another second
+      // would run into the time it needs to answer, so it stops there, well before the deadline
+      // (whose own timer, on the real clock, would only fail the call after 12 s).
+      vi.setSystemTime(start + 1_500);
+      await until(() => replies.length > 0, 5_000, "the search to answer");
+      await done;
+    } finally {
+      sleeps.mockRestore();
+    }
+    expect(Date.now()).toBeLessThan(deadline);
+    expect(replies).toEqual([expect.objectContaining({ id: "s1", ok: true })]);
+    const r = replies[0].result;
+    // The 3 transcripts read: their matches, nothing lost to a timeout.
+    expect(r.results.map((x: { callId: string }) => x.callId)).toEqual([callId(101), callId(102), callId(103)]);
+    expect(r.matches).toBe(6);
+    // The 4th (read twice, throttled both times) and the 6 older ones weren't searched, and nothing more was sent.
+    expect(fake.count("sharepoint")).toBe(5);
+    expect(r.transcriptsNotSearched).toBe(7);
+    expect(r.stoppedBy).toBe("time");
+    expect(r.note).toMatch(/7 older transcripts of "Contoso review 1" weren't searched/);
+    expect(r.note).toMatch(/throttled/);
+    expect(r.skipped).toBeUndefined();
+  }, 15_000);
 
   it("#179: a chat cut short says how many pages were read: 20 when get_meeting read it before the search, not 5", async () => {
     const fake = createFakeChrome({ services: { csa: csaWith(1), chatsvc: chatsvcWith(25), sharepoint } });
