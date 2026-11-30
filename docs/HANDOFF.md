@@ -108,7 +108,12 @@ Repo: `HeeyunCho/mcp-teams`, checkout `~/orca/mcp-teams` (git; scn is not used h
 - **The npx `teams` child 42263 (42169)** was still running at 09:51 and 12:11 CET, because session 17826 (ttys010) was still running. At 11:31Z the manager restarted `teams` because `npx mcp-teams@latest` resolved to a new release (`launch target changed name=teams reason=npm`), and stopped 42169. Its child was then **22447** (generation 5). The manager looks for a newer `mcp-teams@latest` at :31 past the hour and restarts `teams` when there is one, while a client holds it. That gave 22447 → 97907 at 13:31Z (0.3.102), → 82474 at 15:31Z (0.3.103), → **22674** at 18:31Z (0.3.104, generation 8). As of 19:43 CET it was still held by session 17826 (ttys010), which hadn't ended. That npx child is gone since the manager was replaced (see above); session 17826 was still running at 05:31 CET on 2026-11-30. `onedrive` restarted again (build changed) and is now pid 69747; `newoutlook` is still 57749. `onedrive` restarted again at 11:04Z as pid 14476 (`launch target changed`, generation 9). It should stop about 2 min after that session ends: check `ps` and `manager.log` for the stop.
 - **Branches:** the 17 local branches fully merged into `origin/main` are deleted, none with a worktree: 15 `worktree-agent-*`, `fix/156-handshake-closed-reason` and `test/210-real-heartbeat`. `origin/test/210-real-heartbeat` (PR #228, merged) is deleted too. The eight remote branches that were merged with no open PR (`docs/212-handover-reset-note`, `docs/readme-log-rotation`, `feat/219-extension-version-line`, `fix/170-hublog-async-writes`, `fix/172-send-to-closed-extension`, `fix/179-search-transcripts-requests`, `fix/180-get-version-async-reg`, `fix/193-oversized-tcp-answer`) were rechecked as merged and deleted on the user's OK. After `fetch --prune`, only `origin/main` is left on origin.
 
-The Windows PC is unchanged since 2026-11-23: its live install is built at 0.3.97. Its steps are in "Next" of the 2026-11-23 section below; on the PC, pull to whatever `main` is then (0.3.100 or later).
+### Windows PC, 2026-11-30 (after a reboot)
+
+- The checkout `C:\Orca_Project\mcp-teams` is on `main` = `origin/main` (`2c58c42`), and `dist/build.json` is **0.3.105**, build `0011e1fa0017`. `npm view mcp-teams version` is 0.3.105, so nothing newer was there to install.
+- The extension is **1.2.2** in both `extension/manifest.json` and `~/.mcp-teams/extension`, and Chrome shows the mcp-teams bridge at 1.2.2.
+- `get_version`: server 0.3.105 (same build), hub 0.3.105, `restartNeeded: false`, extension 1.2.2 with `extensionSupported: true` and no `missingFeatures`, bridge connected, all four Teams services captured.
+- So the "built at 0.3.97" notes for the PC (2026-11-23 below) are out of date, and so is step 1 of that section's "Next" (putting 0.3.98 into use). The Edge check, #241, #242 and #173 are unchanged.
 
 ### Why: Skills over MCP
 
@@ -176,7 +181,7 @@ Noted, not fixed:
 
 Repo: `HeeyunCho/mcp-teams`, checkout `C:\Orca_Project\mcp-teams`. It is the live install: every session's `teams` server runs its `dist/index.js`. `main` = `origin/main` = `c94edb6` (merge of #265 on 2026-11-26; last release still **0.3.98, extension 1.2.0**, `9c7f1e2`). See "2026-11-26" below for #264 and #265, and for the PRs that were still open.
 
-**The live install is built at 0.3.97, not 0.3.98.** It was built at `d80cb19`, and `npm run build` wasn't run after #262. All running servers were still 0.3.96 at the last check (12:02Z). See "Next" for the steps.
+**The live install is built at 0.3.97, not 0.3.98** (out of date: on 2026-11-30 it is built at 0.3.105, see "Windows PC, 2026-11-30" above). It was built at `d80cb19`, and `npm run build` wasn't run after #262. All running servers were still 0.3.96 at the last check (12:02Z). See "Next" for the steps.
 
 Steps 1–3 of "Starting on the Windows PC" below are done. Step 4, the extension live check, is done for Chrome only; Edge is left.
 
