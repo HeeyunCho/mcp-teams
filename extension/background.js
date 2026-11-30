@@ -1434,9 +1434,11 @@ const messagesTarget = (id, threadId) => (threadId ? `${id};messageid=${threadId
  * any) and `capped` (stopped after `maxPages` pages short of `limit`). Starts at the newest
  * page, or at `from` (a link from a cursor, see teams.readMessagesCursor), and takes only
  * messages older than `olderThan` ({ time, id }, see teams.compareMessageKeys) if given.
- * `meter` ({ spent }), if given, counts each page requested.
+ * `meter` ({ spent }), if given, counts each page requested. `switches`: accountSwitches when
+ * the read began, if before this (a caller that looked the conversation up first), so a switch
+ * landing in between is caught too (#77).
  */
-async function fetchMessagePages(id, { limit, olderThan, includeSystem, threadId, from, ctx = null, maxPages = MAX_PAGES, meter = null }) {
+async function fetchMessagePages(id, { limit, olderThan, includeSystem, threadId, from, ctx = null, maxPages = MAX_PAGES, meter = null, switches = accountSwitches }) {
   const target = messagesTarget(id, threadId);
   const first = from ?? `/v1/users/ME/conversations/${encodeURIComponent(target)}/messages?view=${encodeURIComponent(MESSAGES_VIEW)}&pageSize=${Math.min(200, Math.max(20, limit * 2))}&startTime=1`;
   let path = first;
@@ -1445,8 +1447,8 @@ async function fetchMessagePages(id, { limit, olderThan, includeSystem, threadId
   let counted = 0;
   let pages = 0;
   // Every page is read as one account: the user of the first page's session (its oid; a 401
-  // can bring the same user a session on another base), with no switch landing meanwhile.
-  const switches = accountSwitches;
+  // can bring the same user a session on another base), with no switch landing meanwhile
+  // (since `switches` was taken).
   let readAs; // the oid the pages are read as, from the first session used
   const sameAccount = (cap) => {
     if (readAs === undefined) readAs = cap.oid ?? null;
@@ -1454,6 +1456,7 @@ async function fetchMessagePages(id, { limit, olderThan, includeSystem, threadId
   };
   while (path) {
     if (pages === maxPages) return { raw, linkOf, first, next: path, capped: true, pages };
+    if (switches !== accountSwitches) throw new Error(MESSAGES_ACCOUNT_CHANGED);
     if (meter) meter.spent++;
     const json = await api("chatsvc", path, { ctx, onCapture: sameAccount });
     if (switches !== accountSwitches) throw new Error(MESSAGES_ACCOUNT_CHANGED);
@@ -1527,6 +1530,8 @@ export const handlers = {
 
   async readMessages({ conversation, limit = 30, before, cursor, includeSystem = false, threadId, maxLength }, ctx) {
     if (cursor && before) throw new Error("Give either cursor or before, not both (cursor already knows where to go on).");
+    // Taken before the lookup: a conversation found as one account is never read as another (#77).
+    const switches = accountSwitches;
     const conv = await resolve(conversation, ctx);
     // A cursor resumes at the page that held the oldest message returned last time, and
     // only takes what is older than that message (by time, then id).
@@ -1534,7 +1539,7 @@ export const handlers = {
     if (from) before = from.before ?? undefined;
     const mark = from ? { time: from.before, id: from.id } : { time: before ?? null, id: null };
     const olderThan = mark.time != null || mark.id != null ? mark : null;
-    const { raw, linkOf, first, next, capped, pages } = await fetchMessagePages(conv.id, { limit, olderThan, includeSystem, threadId, from: from?.path, ctx });
+    const { raw, linkOf, first, next, capped, pages } = await fetchMessagePages(conv.id, { limit, olderThan, includeSystem, threadId, from: from?.path, ctx, switches });
     const { messages, more, oldest } = teams.newestEntries(raw, { limit, includeSystem, channel: conv.kind === "channel" && !threadId });
     let olderCursor = null;
     if (oldest && (more || next)) olderCursor = teams.messagesCursor(linkOf.get(oldest.id) ?? first, oldest.time, oldest.id);
