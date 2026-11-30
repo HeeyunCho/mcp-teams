@@ -198,3 +198,28 @@ describe("a server whose peer-hello an ex-hub refuses with 1012", () => {
     expect(hub.hellos[1] - hub.hellos[0]).toBeLessThan(1_500);
   }, 10_000);
 });
+
+// #242: stopServing closes connections still at their challenge (#232); the process ending
+// (close()) must too, rather than leave them for the OS to reset once the process exits.
+describe("a connection still at its challenge when the bridge closes", () => {
+  it("is closed with the code close() gives the other connections, and handshaking is emptied", async () => {
+    h = await bridgeHarness(SLOW_AUTH);
+    const hub = await h.session("0.3.80");
+    expect(hub.role).toBe("hub");
+    const peer = await h.session("0.3.80");
+    expect(peer.role).toBe("peer");
+    let peerClosed: number | undefined;
+    (hub as any).peers.forEach((p: WebSocket) => p.once("close", (code: number) => (peerClosed = code)));
+    const late = await challenged(h.port);
+    expect((hub as any).handshaking.size).toBe(1);
+
+    // Not awaited first: the listener's close waits for every connection on it to end.
+    const closing = hub.close();
+    await until(() => late.closed !== undefined && peerClosed !== undefined, 2_000, "the bridge to close both connections");
+    await closing;
+    // close() gives no code (1005 on the wire) to peers and extensions; the one at its challenge
+    // gets the same, not the hand-over's 1012 (this hub isn't handing over, its process ends).
+    expect({ late: late.closed, handshaking: (hub as any).handshaking.size }).toEqual({ late: peerClosed, handshaking: 0 });
+    late.ws.terminate();
+  }, 10_000);
+});

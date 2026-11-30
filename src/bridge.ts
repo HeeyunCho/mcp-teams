@@ -180,6 +180,13 @@ export const MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
  * welcomes have fewer fields. preWelcomeLimit.test.ts keeps these under a sixteenth of it (a
  * quarter with eight browsers).
  */
+/**
+ * The middle of the quick retry after an ex-hub refused this server's peer-hello with 1012 (150-450
+ * ms with the role=none retry's ±50% jitter): a hand-over ends in well under a second. Each further 1012
+ * in a row doubles it, up to retryMaxMs (#242).
+ */
+const HUB_RESTART_MS = 300;
+
 export const PRE_WELCOME_MAX_BYTES = 32 * 1024;
 
 /** Sizes and timings of the bridge. Tests shorten them; the server uses the defaults. */
@@ -802,6 +809,7 @@ export class ExtensionBridge {
   private retry?: NodeJS.Timeout;
   private retryBackoffMs?: number; // the next role=none wait before jitter; unset: retryMs
   private hubRestarting = false; // the TCP hub refused our peer-hello with 1012: it just handed over (#230)
+  private restartBackoffMs?: number; // the next wait after a 1012 before jitter; unset: HUB_RESTART_MS (#242)
   private closed = false;
   private steppingDown = false;
   /** Hub: its session ended and it drains before closing (#112); it starts no new call. */
@@ -940,16 +948,29 @@ export class ExtensionBridge {
     if (await this.join(this.tcpTransport)) return (this.setRole("peer"), this.watchHost());
     this.role = "none";
     clearTimeout(this.retry);
+    let wait: number;
     if (this.hubRestarting) {
+      // An ex-hub refused our peer-hello with 1012: the first time, it is handing over and the new
+      // hub is there in a moment, so retry about as quickly as after a hub that closed (150-450 ms). If
+      // it keeps refusing (a stuck ex-hub), back off from there, as below (#242).
       this.hubRestarting = false;
-      this.retry = setTimeout(() => void this.start(), 100 + Math.random() * 400);
-      return void this.retry.unref();
+      [wait, this.restartBackoffMs] = this.backoff(this.restartBackoffMs, HUB_RESTART_MS);
+    } else {
+      this.restartBackoffMs = undefined; // a run of 1012s is over
+      [wait, this.retryBackoffMs] = this.backoff(this.retryBackoffMs, this.opts.retryMs);
     }
-    const backoff = this.retryBackoffMs ?? this.opts.retryMs;
-    this.retryBackoffMs = Math.min(backoff * 2, this.opts.retryMaxMs);
-    // ±50% jitter, so a dozen servers don't retry in step; no wait exceeds retryMaxMs (#171).
-    this.retry = setTimeout(() => void this.start(), Math.min(backoff * (0.5 + this.random()), this.opts.retryMaxMs));
+    this.retry = setTimeout(() => void this.start(), wait);
     this.retry.unref();
+  }
+
+  /**
+   * A retry's wait and the next one's before jitter: `next` (unset: `first`) with ±50% jitter, so a
+   * dozen servers don't retry in step, doubling after each failed attempt; no wait exceeds
+   * retryMaxMs (#171). setRole() starts both backoffs again.
+   */
+  private backoff(next: number | undefined, first: number): [wait: number, next: number] {
+    const base = next ?? first;
+    return [Math.min(base * (0.5 + this.random()), this.opts.retryMaxMs), Math.min(base * 2, this.opts.retryMaxMs)];
   }
 
   get connected(): boolean {
@@ -962,6 +983,7 @@ export class ExtensionBridge {
     this.role = role;
     this.listenError = undefined;
     this.retryBackoffMs = undefined;
+    this.restartBackoffMs = undefined;
   }
 
   // ------------------------------------------------------------------ hub
@@ -2079,6 +2101,10 @@ export class ExtensionBridge {
     this.hub?.close();
     for (const s of this.sockets.keys()) s.close();
     for (const peer of this.peers) peer.close();
+    // And those still at their challenge, as stopServing does (#242): closing the listener leaves
+    // them open, for the OS to reset once the process ends.
+    for (const ws of this.handshaking) ws.close();
+    this.handshaking.clear();
     const listeners = this.listeners;
     this.listeners = [];
     this.tcpListener = undefined;
