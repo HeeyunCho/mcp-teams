@@ -1,0 +1,86 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; background: #eef0f4; font-family: Inter, sans-serif; color: #1b1b1f; }
+    .send-title { position: absolute; left: 460px; top: 76px; font-size: 64px; font-weight: 900; letter-spacing: -0.02em; white-space: nowrap; }
+    .send-title b { color: #5b4dd6; font-weight: 900; }
+    #send-win { z-index: 0; position: absolute; left: 460px; top: 190px; width: 1000px; height: 816px; background: #fff; border-radius: 18px; box-shadow: 0 18px 48px rgba(20, 20, 40, .14); overflow: hidden; }
+    .send-head { position: relative; z-index: 1; height: 64px; padding: 0 28px; display: flex; align-items: center; font-size: 28px; color: #4d4f5c; border-bottom: 1px solid #e6e7ec; background: #fff; }
+    #send-body { position: absolute; left: 0; right: 0; top: 64px; padding: 28px; display: flex; flex-direction: column; }
+    .send-user { align-self: flex-end; height: 72px; padding: 0 26px; display: flex; align-items: center; background: #5b4dd6; color: #fff; border-radius: 22px 22px 6px 22px; font-size: 30px; }
+    .send-chips { margin-top: 18px; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+    .send-chip { height: 52px; padding: 0 18px; display: flex; align-items: center; gap: 12px; font: 28px "JetBrains Mono", monospace; color: #4d4f5c; background: #f3f4f7; border: 1px solid #e3e4ea; border-radius: 10px; }
+    .send-ok { color: #2b7f35; font-weight: 700; }
+    #send-wait { color: #a26000; }
+    .send-reply { margin-top: 18px; width: 880px; padding: 22px 26px; background: #f3f4f7; border-radius: 22px 22px 22px 6px; font-size: 28px; line-height: 1.4; display: flex; flex-direction: column; gap: 16px; }
+    #send-old-reply { height: 300px; }
+    .send-reply b { font-weight: 700; }
+    #send-confirm { z-index: 2; position: absolute; left: 440px; top: 190px; width: 1040px; height: 815px; border-radius: 12px; overflow: hidden; box-shadow: 0 24px 64px rgba(20, 20, 40, .28); background: #fff; }
+    #send-confirm img { display: block; width: 1040px; height: 815px; }
+    #send-ring { z-index: 3; position: absolute; left: 1352px; top: 913px; width: 80px; height: 80px; border-radius: 50%; border: 4px solid #5b4dd6; }
+    #send-cursor { z-index: 4; position: absolute; left: 0; top: 0; width: 44px; height: 44px; }
+  </style>
+  <div id="root" data-composition-id="send" data-width="1920" data-height="1080">
+    <div id="send-t1" class="send-title">It reads chats, channels and meetings</div>
+    <div id="send-t2" class="send-title">Nothing posts until <b>you</b> click Send</div>
+
+    <div id="send-win">
+      <div class="send-head">Your AI app</div>
+      <div id="send-body">
+        <!-- Where ask.html ended. -->
+        <div class="send-user">What did I miss in Teams today?</div>
+        <div class="send-chips">
+          <div class="send-chip"><span class="send-ok">✓</span> teams · list_chats</div>
+          <div class="send-chip"><span class="send-ok">✓</span> teams · read_messages</div>
+          <div class="send-chip"><span class="send-ok">✓</span> teams · read_transcript</div>
+        </div>
+        <div id="send-old-reply" class="send-reply">
+          <div><b>Needs a reply:</b> Jordan Lee asks for the final launch checklist before Friday.</div>
+          <div><b>FYI:</b> the design review moved to 14:00.</div>
+          <div><b>Weekly sync transcript:</b> 3 action items, one of them is yours.</div>
+        </div>
+        <!-- New. -->
+        <div id="send-user" class="send-user" style="margin-top: 18px"><span id="send-q">Reply to Jordan with the checklist.</span></div>
+        <div class="send-chips">
+          <div id="send-chip" class="send-chip"><span id="send-ok" class="send-ok">✓</span> teams · send_message <span id="send-wait">· waiting for your click…</span></div>
+        </div>
+        <div id="send-done" class="send-reply">Posted in Product / Launch planning.</div>
+      </div>
+    </div>
+
+    <div id="send-confirm"><img src="assets/confirm-send.png" alt="The extension's confirmation window" /></div>
+    <div id="send-ring"></div>
+    <svg id="send-cursor" viewBox="0 0 24 24"><path d="M3 2 L3 20 L8 15 L11.5 22 L14.5 20.6 L11 13.8 L18 13.8 Z" fill="#111" stroke="#fff" stroke-width="1.4" stroke-linejoin="round" /></svg>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    const q = document.querySelector("#send-q");
+    q.innerHTML = [...q.textContent].map((c) => `<span class="send-ch">${c === " " ? "&nbsp;" : c}</span>`).join("");
+    // The Send button's centre: (1098, 880) in the 1200x940 screenshot, shown at 1040 px wide from (440, 190).
+    const k = 1040 / 1200, sendX = 440 + 1098 * k, sendY = 190 + 880 * k;
+    const tipX = 5, tipY = 3; // the arrow's tip inside the 44 px cursor
+
+    tl.fromTo("#send-t1", { opacity: 1 }, { opacity: 0, duration: 0.25, ease: "power2.in" }, 2.2);
+    tl.fromTo("#send-t2", { opacity: 0, x: -24 }, { opacity: 1, x: 0, duration: 0.45, ease: "power3.out" }, 2.5);
+
+    tl.fromTo("#send-user", { opacity: 0, scale: 0.9, transformOrigin: "right center" }, { opacity: 1, scale: 1, duration: 0.3, ease: "back.out(1.6)" }, 0.3);
+    tl.fromTo(".send-ch", { opacity: 0 }, { opacity: 1, duration: 0.01, stagger: 0.045 }, 0.4);
+    tl.fromTo("#send-body", { y: 0 }, { y: -60, duration: 0.4, ease: "power2.inOut" }, 1.9);
+    tl.fromTo("#send-chip", { opacity: 0, scale: 0.9, transformOrigin: "left center" }, { opacity: 1, scale: 1, duration: 0.3, ease: "back.out(1.6)" }, 2.1);
+
+    tl.fromTo("#send-confirm", { opacity: 0, x: 80, scale: 0.96 }, { opacity: 1, x: 0, scale: 1, duration: 0.6, ease: "power3.out" }, 2.7);
+
+    tl.fromTo("#send-cursor", { x: 1720 - tipX, y: 1010 - tipY, opacity: 0 }, { opacity: 1, duration: 0.2 }, 5.4);
+    tl.to("#send-cursor", { x: sendX - tipX, y: sendY - tipY, duration: 1.2, ease: "power2.inOut" }, 5.5);
+    tl.to("#send-cursor", { scale: 0.85, duration: 0.08, yoyo: true, repeat: 1, transformOrigin: "10% 5%" }, 6.85);
+    tl.fromTo("#send-ring", { opacity: 0, scale: 0.4 }, { opacity: 1, scale: 1.3, duration: 0.25, ease: "power2.out" }, 6.9);
+    tl.to("#send-ring", { opacity: 0, duration: 0.3 }, 7.15);
+
+    tl.to(["#send-confirm", "#send-cursor"], { opacity: 0, scale: 0.97, duration: 0.3, ease: "power2.in" }, 7.3);
+    tl.to("#send-wait", { opacity: 0, duration: 0.2 }, 7.6);
+    tl.fromTo("#send-ok", { opacity: 0 }, { opacity: 1, duration: 0.15 }, 7.6);
+    tl.to("#send-body", { y: -200, duration: 0.45, ease: "power2.inOut" }, 7.6);
+    tl.fromTo("#send-done", { opacity: 0, scale: 0.96, transformOrigin: "left top" }, { opacity: 1, scale: 1, duration: 0.35, ease: "power3.out" }, 7.9);
+
+    window.__timelines["send"] = tl;
+  </script>
+</template>

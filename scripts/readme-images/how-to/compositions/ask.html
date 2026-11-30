@@ -1,0 +1,60 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; background: #eef0f4; font-family: Inter, sans-serif; color: #1b1b1f; }
+    .ask-title { position: absolute; left: 460px; top: 76px; font-size: 64px; font-weight: 900; letter-spacing: -0.02em; white-space: nowrap; }
+    #ask-win { position: absolute; left: 460px; top: 190px; width: 1000px; height: 816px; background: #fff; border-radius: 18px; box-shadow: 0 18px 48px rgba(20, 20, 40, .14); overflow: hidden; }
+    .ask-head { height: 64px; padding: 0 28px; display: flex; align-items: center; font-size: 28px; color: #4d4f5c; border-bottom: 1px solid #e6e7ec; }
+    #ask-body { position: absolute; left: 0; right: 0; top: 64px; padding: 28px; display: flex; flex-direction: column; }
+    .ask-user { align-self: flex-end; height: 72px; padding: 0 26px; display: flex; align-items: center; background: #5b4dd6; color: #fff; border-radius: 22px 22px 6px 22px; font-size: 30px; }
+    .ask-chips { margin-top: 18px; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+    .ask-chip { height: 52px; padding: 0 18px; display: flex; align-items: center; gap: 12px; font: 28px "JetBrains Mono", monospace; color: #4d4f5c; background: #f3f4f7; border: 1px solid #e3e4ea; border-radius: 10px; }
+    .ask-ok { color: #2b7f35; font-weight: 700; }
+    .ask-reply { margin-top: 18px; height: 300px; width: 880px; padding: 22px 26px; background: #f3f4f7; border-radius: 22px 22px 22px 6px; font-size: 28px; line-height: 1.4; display: flex; flex-direction: column; gap: 16px; }
+    .ask-reply b { font-weight: 700; }
+    #ask-l1 { border-radius: 10px; margin: -6px -12px; padding: 6px 12px; }
+  </style>
+  <div id="root" data-composition-id="ask" data-width="1920" data-height="1080">
+    <div id="ask-t1" class="ask-title">Then ask your AI app</div>
+    <div id="ask-t2" class="ask-title">It reads chats, channels and meetings</div>
+
+    <div id="ask-win">
+      <div class="ask-head">Your AI app</div>
+      <div id="ask-body">
+        <div id="ask-user" class="ask-user"><span id="ask-q">What did I miss in Teams today?</span></div>
+        <div class="ask-chips">
+          <div id="ask-c1" class="ask-chip"><span class="ask-ok">✓</span> teams · list_chats</div>
+          <div id="ask-c2" class="ask-chip"><span class="ask-ok">✓</span> teams · read_messages</div>
+          <div id="ask-c3" class="ask-chip"><span class="ask-ok">✓</span> teams · read_transcript</div>
+        </div>
+        <div id="ask-reply" class="ask-reply">
+          <div id="ask-l1"><b>Needs a reply:</b> Jordan Lee asks for the final launch checklist before Friday.</div>
+          <div id="ask-l2"><b>FYI:</b> the design review moved to 14:00.</div>
+          <div id="ask-l3"><b>Weekly sync transcript:</b> 3 action items, one of them is yours.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    // Typed: one span per character, shown one after another.
+    const q = document.querySelector("#ask-q");
+    q.innerHTML = [...q.textContent].map((c) => `<span class="ask-ch">${c === " " ? "&nbsp;" : c}</span>`).join("");
+
+    tl.fromTo("#ask-t1", { opacity: 0, x: -24 }, { opacity: 1, x: 0, duration: 0.45, ease: "power3.out" }, 0.1);
+    tl.fromTo("#ask-win", { opacity: 0, scale: 0.97 }, { opacity: 1, scale: 1, duration: 0.45, ease: "power3.out" }, 0.1);
+    tl.fromTo("#ask-user", { opacity: 0, scale: 0.9, transformOrigin: "right center" }, { opacity: 1, scale: 1, duration: 0.3, ease: "back.out(1.6)" }, 0.5);
+    tl.fromTo(".ask-ch", { opacity: 0 }, { opacity: 1, duration: 0.01, stagger: 0.045 }, 0.6);
+    ["#ask-c1", "#ask-c2", "#ask-c3"].forEach((id, i) => {
+      tl.fromTo(id, { opacity: 0, scale: 0.9, transformOrigin: "left center" }, { opacity: 1, scale: 1, duration: 0.3, ease: "back.out(1.6)" }, 2.3 + i * 0.5);
+      tl.fromTo(`${id} .ask-ok`, { opacity: 0 }, { opacity: 1, duration: 0.15 }, 2.65 + i * 0.5);
+    });
+    tl.to("#ask-t1", { opacity: 0, duration: 0.25, ease: "power2.in" }, 3.9);
+    tl.fromTo("#ask-t2", { opacity: 0, x: -24 }, { opacity: 1, x: 0, duration: 0.45, ease: "power3.out" }, 4.15);
+    tl.fromTo("#ask-reply", { opacity: 0, scale: 0.96, transformOrigin: "left top" }, { opacity: 1, scale: 1, duration: 0.35, ease: "power3.out" }, 4.2);
+    tl.fromTo(["#ask-l1", "#ask-l2", "#ask-l3"], { opacity: 0 }, { opacity: 1, duration: 0.3, stagger: 0.5 }, 4.4);
+
+    // The one that needs a reply is what the next scene answers.
+    tl.fromTo("#ask-l1", { backgroundColor: "rgba(91,77,214,0)" }, { backgroundColor: "rgba(91,77,214,0.14)", duration: 0.4 }, 6.6);
+    window.__timelines["ask"] = tl;
+  </script>
+</template>
