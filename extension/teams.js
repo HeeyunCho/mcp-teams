@@ -924,9 +924,9 @@ export function filterTraffic(list, { filter, limit = 100 } = {}) {
 
 /**
  * A least-recently-used cache bounded by bytes, not by entries: set() takes each value's size
- * (the caller's measure, e.g. the length of the text it was parsed from) and evicts the least
- * recently used entries until the total fits the cap. A value bigger than the cap isn't
- * cached at all, and evicts nothing.
+ * (the caller's measure; the transcript cache passes the UTF-8 bytes of what it keeps, #178)
+ * and evicts the least recently used entries until the total fits the cap. A value bigger
+ * than the cap isn't cached at all, and evicts nothing.
  */
 export class ByteCache {
   #map = new Map(); // key -> { value, bytes }, least recently used first
