@@ -1841,6 +1841,16 @@ export class ExtensionBridge {
     }
   }
 
+  /**
+   * On a peer: true when a send must be refused here. A hub that doesn't say it checks sends (one
+   * from before #22) relays them to a browser the peer can't foresee, so every browser it reported
+   * must close the window, and it must have reported one. A hub that checks is left to do so.
+   */
+  private peerMustRefuseSend(): boolean {
+    const everyOneCloses = this.extensions.length > 0 && this.extensions.every((e) => closesSendWindow(e));
+    return !this.hubChecksSend && !everyOneCloses;
+  }
+
   private async runCall<T>(session: BridgeSocket | null, method: string, params: unknown, timeoutMs: number, signal?: AbortSignal, deadline?: number): Promise<T> {
     if (method === "reloadAll" && this.role === "hub") return this.reloadAll(timeoutMs) as Promise<T>;
     const target = this.role === "hub" ? await this.pickExtension(method) : this.role === "peer" ? this.hub : undefined;
@@ -1851,21 +1861,20 @@ export class ExtensionBridge {
           : `${NOT_READ.notConnected} Open Chrome or Edge with the mcp-teams extension installed (run \`mcp-teams setup\`).`;
       throw new Error(reason);
     }
-    // The picked browser can close while the others' status is awaited (#172): take no turn for it.
-    if (this.role === "hub" && (!this.sockets.has(target) || target.readyState !== OPEN)) throw new Error(NOT_SENT.gone);
+    // The browser the hub picked (none on a peer). It can close, or be replaced by its own
+    // reconnect, while the others' status is awaited (#172, #192): take no turn for it, and say
+    // it was not sent, as nothing was.
+    const picked = this.role === "hub" ? this.sockets.get(target) : undefined;
+    if (this.role === "hub" && (!picked || target.readyState !== OPEN)) throw new Error(NOT_SENT.gone);
     // #219: an extension below the floor answers status and reload only (so it can be updated).
-    const below = this.role === "hub" && !BELOW_FLOOR_ALLOWED.has(method) ? this.sockets.get(target) : undefined;
-    if (below && !extensionSupported(below)) throw new Error(NOT_SENT.extensionUnsupported(below.version));
+    if (picked && !BELOW_FLOOR_ALLOWED.has(method) && !extensionSupported(picked)) throw new Error(NOT_SENT.extensionUnsupported(picked.version));
     // A send opens a window that must close once nobody waits for it: an extension that ignores
     // cancel would leave it open for a late click. The hub checks the extension it picked (for its
-    // own sends and its peers'). A peer behind a hub that doesn't say it checks (one from before
-    // #22) checks what that hub reported: it can't know which browser the hub will pick, so every
-    // one must close the window.
+    // own sends and its peers'); a peer behind a hub from before #22 checks them all.
     if (method === "requestSend") {
-      if (this.role === "hub") {
-        const picked = this.sockets.get(target);
-        if (!closesSendWindow(picked)) throw new Error(NOT_SENT.extensionTooOld(picked?.version ?? "unknown", picked?.browser));
-      } else if (!this.hubChecksSend && (!this.extensions.length || !this.extensions.every((e) => closesSendWindow(e)))) {
+      if (picked) {
+        if (!closesSendWindow(picked)) throw new Error(NOT_SENT.extensionTooOld(picked.version, picked.browser));
+      } else if (this.peerMustRefuseSend()) {
         const oldest = oldestTooOld(this.extensions);
         throw new Error(NOT_SENT.extensionTooOld(oldest?.version ?? "unknown", oldest?.browser));
       }
