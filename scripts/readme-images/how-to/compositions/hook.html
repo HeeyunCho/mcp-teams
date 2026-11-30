@@ -1,0 +1,50 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; background: #eef0f4; font-family: Inter, sans-serif; color: #1b1b1f; }
+    #hook-when { position: absolute; left: 150px; top: 300px; font-size: 44px; font-weight: 700; color: #4d4f5c; }
+    #hook-count { position: absolute; left: 150px; top: 380px; font-size: 104px; font-weight: 900; letter-spacing: -0.02em; line-height: 1.05; }
+    #hook-num { color: #5b4dd6; display: inline-block; min-width: 1.25em; }
+    #hook-missed { position: absolute; left: 150px; top: 520px; font-size: 64px; font-weight: 700; color: #4d4f5c; letter-spacing: -0.01em; }
+    #hook-panel { position: absolute; left: 1060px; top: 140px; width: 700px; height: 800px; background: #fff; border-radius: 18px;
+      box-shadow: 0 18px 48px rgba(20, 20, 40, .14); overflow: hidden; }
+    .hook-head { height: 84px; padding: 0 32px; display: flex; align-items: center; font-size: 32px; font-weight: 700; border-bottom: 1px solid #e6e7ec; }
+    .hook-row { height: 102px; padding: 0 32px; display: flex; align-items: center; gap: 22px; border-bottom: 1px solid #f0f1f4; }
+    .hook-av { width: 60px; height: 60px; border-radius: 50%; color: #fff; display: grid; place-items: center; font-size: 24px; font-weight: 700; flex: none; }
+    .hook-txt { flex: 1; min-width: 0; }
+    .hook-name { font-size: 28px; font-weight: 700; white-space: nowrap; }
+    .hook-prev { font-size: 26px; color: #4d4f5c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 4px; }
+    .hook-badge { min-width: 44px; height: 44px; padding: 0 12px; border-radius: 22px; background: #c4314b; color: #fff; font-size: 26px; font-weight: 700; display: grid; place-items: center; flex: none; }
+  </style>
+  <div id="root" data-composition-id="hook" data-width="1920" data-height="1080">
+    <div id="hook-when">Thursday, 09:02</div>
+    <div id="hook-count"><span id="hook-num">3</span> unread chats</div>
+    <div id="hook-missed">and a meeting you missed</div>
+
+    <div id="hook-panel">
+      <div class="hook-head">Chat</div>
+      <div class="hook-row" id="hook-r1"><div class="hook-av" style="background:#2f6f9f">JL</div><div class="hook-txt"><div class="hook-name">Product / Launch planning</div><div class="hook-prev">Jordan Lee: Can someone post the final launch checklist…</div></div><div class="hook-badge">4</div></div>
+      <div class="hook-row" id="hook-r2"><div class="hook-av" style="background:#8a5a2b">WS</div><div class="hook-txt"><div class="hook-name">Weekly sync</div><div class="hook-prev">Meeting ended · Transcript is ready</div></div><div class="hook-badge">7</div></div>
+      <div class="hook-row" id="hook-r3"><div class="hook-av" style="background:#3d7a4a">PN</div><div class="hook-txt"><div class="hook-name">Priya Nair</div><div class="hook-prev">Quick question about the rollout date</div></div><div class="hook-badge">2</div></div>
+      <div class="hook-row" id="hook-r4"><div class="hook-av" style="background:#6b4c9a">DR</div><div class="hook-txt"><div class="hook-name">Design review</div><div class="hook-prev">Moved to 14:00, same room</div></div><div class="hook-badge">3</div></div>
+      <div class="hook-row" id="hook-r5"><div class="hook-av" style="background:#9a3d5c">SO</div><div class="hook-txt"><div class="hook-name">Sam Ortiz</div><div class="hook-prev">Thanks! Looks good to me</div></div><div class="hook-badge">1</div></div>
+      <div class="hook-row" id="hook-r6"><div class="hook-av" style="background:#4d4f5c">OA</div><div class="hook-txt"><div class="hook-name">Ops alerts</div><div class="hook-prev">Nightly build passed</div></div><div class="hook-badge">5</div></div>
+      <div class="hook-row" id="hook-r7"><div class="hook-av" style="background:#2b7f75">MP</div><div class="hook-txt"><div class="hook-name">Mina Park</div><div class="hook-prev">Lunch at 12?</div></div><div class="hook-badge">1</div></div>
+    </div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    const count = { n: 0 };
+    const num = document.querySelector("#hook-num");
+
+    tl.fromTo(count, { n: 3 }, { n: 23, duration: 1.4, ease: "power2.out", onUpdate: () => { num.textContent = String(Math.round(count.n)); } }, 0.3);
+    tl.fromTo(["#hook-r1", "#hook-r3", "#hook-r4", "#hook-r5", "#hook-r6", "#hook-r7"],
+      { opacity: 0, y: -34 }, { opacity: 1, y: 0, duration: 0.35, ease: "back.out(1.6)", stagger: 0.17 }, 0);
+    // The meeting row lands last, with the line that names it.
+    tl.fromTo("#hook-r2", { opacity: 0, x: 60 }, { opacity: 1, x: 0, duration: 0.45, ease: "power3.out" }, 2.4);
+    tl.fromTo("#hook-r2", { backgroundColor: "rgba(91,77,214,0)" }, { backgroundColor: "rgba(91,77,214,0.10)", duration: 0.3 }, 2.6);
+    tl.fromTo("#hook-missed", { opacity: 0, x: -24 }, { opacity: 1, x: 0, duration: 0.45, ease: "power3.out" }, 2.5);
+    tl.to(["#hook-when", "#hook-count", "#hook-missed", "#hook-panel"], { opacity: 0, duration: 0.3, ease: "power2.in" }, 4.65);
+
+    window.__timelines["hook"] = tl;
+  </script>
+</template>

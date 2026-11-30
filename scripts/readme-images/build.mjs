@@ -1,32 +1,45 @@
 #!/usr/bin/env node
-// Rebuilds the README's images (`npm run readme-images`): the four screenshots from capture.mjs and
+// Rebuilds the README's images (`npm run readme-images`): the four screenshots from capture.mjs,
 // send-flow.gif, rendered from the HyperFrames composition in send-flow/ with the fresh
-// confirm-send.png in it, then converted to a GIF with ffmpeg. See README.md in this folder.
+// confirm-send.png in it, and how-to.gif, rendered from the one in how-to/ with the fresh
+// confirm-send.png, popup-connected.png and setup-terminal.png in its assets/. ffmpeg turns each
+// video into a GIF. See README.md in this folder.
 //
 //   npm run readme-images                      writes docs/images/*
 //   npm run readme-images -- --out <dir>       writes there instead
 //
-// Everything is made in a temporary folder. Only once all five files exist are they copied into the
-// output folder, under temporary names next to the old files, and only once all five copies are
+// Everything is made in a temporary folder. Only once all six files exist are they copied into the
+// output folder, under temporary names next to the old files, and only once all six copies are
 // there are they renamed over the old ones. So a run that fails before that last step, including a
 // failed copy, leaves the output folder as it was. The renames themselves can still stop part way
 // (e.g. a file held open by a viewer on Windows); the error then names the files already replaced.
 // Needs Google Chrome, ffmpeg on PATH and the network (npx fetches HyperFrames; the composition
 // loads GSAP from jsdelivr).
 import { spawn } from "node:child_process";
-import { cpSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
+import { cpSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { capture, PNGS } from "./capture.mjs";
 
 const HYPERFRAMES = "hyperframes@0.9.99";
-const GIF_FILTER =
-  "fps=15,scale=900:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];" +
+const gifFilter = (fps, width) =>
+  `fps=${fps},scale=${width}:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];` +
   "[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle";
+// The how-to video is 42 s at 1920x1080: 12 fps at 960 px keeps its GIF at about 2.5 MB.
+const HOW_TO_ASSETS = ["confirm-send.png", "popup-connected.png", "setup-terminal.png"];
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "..", "..");
+
+// how-to/ was made with a newer HyperFrames than send-flow/. Its package.json scripts pin the version
+// (`npx --yes hyperframes@X dev`), and the render uses the same one.
+function howToHyperframes() {
+  const file = join(here, "how-to", "package.json");
+  const pin = JSON.parse(readFileSync(file, "utf8")).scripts?.dev?.match(/\bhyperframes@[^\s]+/)?.[0];
+  if (!pin) throw new Error(`Couldn't find the hyperframes@<version> pin in the "dev" script of ${file}.`);
+  return pin;
+}
 
 function parseArgs(argv) {
   let out = join(repo, "docs", "images");
@@ -50,7 +63,7 @@ function run(label, cmd, args, opts = {}) {
   });
 }
 
-// Puts the five files in `out`: copies them all under temporary names first (a failed copy removes
+// Puts the output files in `out`: copies them all under temporary names first (a failed copy removes
 // the copies made so far and leaves the old files), then renames each over the old one.
 function publish(from, out, files) {
   mkdirSync(out, { recursive: true });
@@ -107,6 +120,7 @@ function npxCommand() {
 async function main() {
   const { out } = parseArgs(process.argv.slice(2));
   await checkFfmpeg();
+  const howToPin = howToHyperframes();
   const [npxNode, npxArgs] = npxCommand();
 
   const work = mkdtempSync(join(tmpdir(), "mcp-teams-readme-images-"));
@@ -122,9 +136,19 @@ async function main() {
     await run("hyperframes render", npxNode, [...npxArgs, "-y", HYPERFRAMES, "render", "--quality", "delivery", "--output", "out.mp4"], { cwd: comp, env });
 
     await run("ffmpeg (mp4 to gif)", "ffmpeg",
-      ["-v", "error", "-y", "-i", join(comp, "out.mp4"), "-vf", GIF_FILTER, "-loop", "0", join(shots, "send-flow.gif")]);
+      ["-v", "error", "-y", "-i", join(comp, "out.mp4"), "-vf", gifFilter(15, 900), "-loop", "0", join(shots, "send-flow.gif")]);
 
-    publish(shots, out, [...PNGS, "send-flow.gif"]);
+    const howTo = join(work, "how-to");
+    cpSync(join(here, "how-to"), howTo, {
+      recursive: true,
+      filter: (src) => !/[\\/](\.hyperframes|\.thumbnails|out\.mp4|[^\\/]*\.gif)$/.test(src),
+    });
+    for (const png of HOW_TO_ASSETS) copyFileSync(join(shots, png), join(howTo, "assets", png));
+    await run("hyperframes render (how-to)", npxNode, [...npxArgs, "-y", howToPin, "render", "--quality", "delivery", "--output", "out.mp4"], { cwd: howTo, env });
+    await run("ffmpeg (how-to mp4 to gif)", "ffmpeg",
+      ["-v", "error", "-y", "-i", join(howTo, "out.mp4"), "-vf", gifFilter(12, 960), "-loop", "0", join(shots, "how-to.gif")]);
+
+    publish(shots, out, [...PNGS, "send-flow.gif", "how-to.gif"]);
   } finally {
     // On Windows the renderer's Chrome can hold the folder for a moment after it exits (EPERM, EBUSY):
     // retry, and if it's still held, say so rather than fail a run whose images are done.

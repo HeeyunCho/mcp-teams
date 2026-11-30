@@ -4,9 +4,9 @@ An MCP server that lets AI assistants (Claude Code, Claude Desktop, Cursor and o
 
 It supports work and school (Microsoft 365) accounts. Personal Teams (teams.live.com) isn't supported.
 
-![You ask your AI app to reply in a Teams channel; mcp-teams reads the thread, then the extension's confirmation window shows the message, and it is posted only after you click Send](docs/images/send-flow.gif)
+![How to use mcp-teams in 42 seconds: with 23 unread chats and a missed meeting, run npx mcp-teams setup once and load the extension; then ask your AI app what you missed, and it reads your chats and the meeting transcript; ask it to reply to Jordan, and the extension's confirmation window shows the message, which is posted only after you click Send](docs/images/how-to.gif)
 
-*An illustration of the flow with made-up data; the confirmation window is the extension's real one.* To get started, see [Setup](#setup).
+*How it's used, in 42 seconds, with made-up data. The terminal shows setup's real output; the extension popup and the confirmation window are the real ones.* To get started, see [Setup](#setup).
 
 ```
 AI app ────stdio(MCP)──► mcp-teams server ──ws://127.0.0.1:47393──► browser extension ──► Teams tab
@@ -54,7 +54,7 @@ mcp-teams also ships skills, which are playbooks for using the tools, through MC
 | `meeting-recap` | Finds a meeting and reads its whole transcript. Writes a recap: attendees, decisions, action items with owners and open questions, each with timestamps. |
 | `troubleshoot` | Reads `get_version` and the tool errors, and says what to fix: no extension connected, no Teams session, a restart needed after an update, and other common problems. |
 
-In Claude Code, a skill's name is the server's name followed by the skill's: with the server registered as `teams`, run `/teams:meeting-recap`, or let Claude pick one when it fits. Skills need an AI app on MCP revision 2026-07-28 or later. Claude Code needs v2.1.331 or later (`/mcp` shows the protocol revision). Older AI apps get the same tools as before, without the skills. The skills live in `skills/`, one folder per skill with its `SKILL.md`.
+In Claude Code, a skill's name is the server's name followed by the skill's: with the server registered as `teams`, run `/teams:meeting-recap`, or let Claude pick one when it fits. Skills need an AI app on MCP revision 2026-07-28 or later. Claude Code needs v2.1.331 or later (`/mcp` shows the protocol revision). Older AI apps get the same tools as before, without the skills. A proxy or MCP manager on an older revision also opens mcp-teams on that revision, so an AI app behind it gets no skills. Register mcp-teams directly as a stdio server (`npx -y mcp-teams@latest`) to get them. The skills live in `skills/`, one folder per skill with its `SKILL.md`.
 
 ### Compared with Microsoft's Microsoft 365 connector for Claude
 
@@ -72,6 +72,8 @@ In Claude Code, a skill's name is the server's name followed by the skill's: wit
 ### Sending always needs your click
 
 The AI can only **request** a send. The extension then opens its own window showing where the message goes (for a new chat: who will be in it, and its title), the post it replies to and the message itself. The message is posted, and a new chat created, only if you click **Send** there. Closing the window, clicking *Don't send*, or waiting 5 minutes all mean nothing is posted.
+
+![You ask your AI app to reply in a Teams channel; mcp-teams reads the thread, then the extension's confirmation window shows the message, and it is posted only after you click Send](docs/images/send-flow.gif)
 
 <img src="docs/images/confirm-send.png" width="480" alt="The confirmation window: the channel, the post it replies to, the message, and the Don't send and Send buttons">
 
@@ -181,6 +183,17 @@ To check the connection at any time, click the mcp-teams icon in the browser's t
 
 You don't need to keep Teams open for most tools. When no Teams tab is open, the extension opens one itself (pinned, in the background) and waits up to a minute for it to sign in. The exceptions are `list_teams` and `list_chats`, which fail at once with an error saying there is no Teams tab open. With several browsers connected, these two go to a browser that has a Teams tab open, if one has.
 
+### Commands
+
+AI apps start the server with no arguments, as a stdio MCP server. In a terminal you can also run:
+
+| Command | What it does |
+|---|---|
+| `npx mcp-teams setup` | Registers the server with your AI apps, installs or updates the extension, and waits until Teams answers (see above). `--yes` skips the question. |
+| `npx mcp-teams reload-extension` | Updates the installed extension folder (if setup made one), then reloads the extension through the running bridge and prints the version before and after. |
+| `npx mcp-teams version` | Prints the server's version (`--version` works too). |
+| `npx mcp-teams token` | Prints the pairing token from `config.json`, for pasting into the extension's options. |
+
 ## How it reaches Teams
 
 Teams on the web talks to several services, each with its own sign-in token: chats and messages (`chatsvc`), the team and chat list (`csa`), people (`mt`) and search (`substrate.office.com`). The extension notes the tokens Teams sends on its own requests and replays them from inside the Teams tab. They are kept in the browser's session memory and never leave the browser. Teams calls most of these services as soon as it loads. Search may only be signed in once you have used Teams' search box; until then `search_messages` and `find_people` say so.
@@ -204,6 +217,11 @@ A server that is already running keeps its code when the copy on disk changes (`
 | `token` | — | random, generated once; the server, its peers and the extension prove to each other that they know it |
 | `port` | `TEAMS_MCP_PORT` | `47393` (also set it in the extension popup) |
 | `autoSendTo` | — | `[]`: every send shows the confirmation window |
+| `nativeHost` | — | `false`: the extension reaches the server over the TCP port only |
+
+The folder itself is `~/.mcp-teams` unless `TEAMS_MCP_HOME` names another one.
+
+`"nativeHost": true` turns on the native host ([ADR 0001](docs/adr/0001-where-the-hub-lives.md)). It is still being rolled out, so it is off by default. With it on, `npx mcp-teams setup` registers a native messaging host (`com.mcp_teams.hub`) with Chrome and Edge, and the browser starts the hub for the extension itself, so the hub no longer lives in one AI session. Servers then join that hub over `~/.mcp-teams/hub.sock` (on Windows, a named pipe `\\.\pipe\mcp-teams-<user>-<hash>`), and the host logs to `~/.mcp-teams/hub.log`. The TCP port stays as the fallback, and `"nativeHost": false` goes back to TCP only. Run setup again after changing it, then restart the AI sessions.
 
 `autoSendTo` is a list of your own email addresses (or UPNs), compared without regard to case or surrounding spaces, e.g. `"autoSendTo": ["you@example.com"]`. With it, `send_message` posts without the confirmation window when the message goes to you alone: your notes-to-self chat, a chat whose only member is you, or `to` with just your own address. The extension decides this itself after resolving the target: it looks up your profile and posts without asking only if one of your own addresses is on the list. Anything else (other people, group chats you are in, meetings, channels, a chat or profile it can't look up) shows the window as usual. The result then says `autoSent: true`. A send that began before Teams had shown who is signed in never goes without the window. A `to` send then first waits for Teams' session, as any lookup does, and so learns who is signed in. Every send in that case shows the window only when its lookups reveal the account, and the window is for that account. Otherwise it is refused ("Teams hasn't shown who is signed in yet"): reload the Teams tab and send again. A send whose lookups spanned a switch of the signed-in account (even a switch back) posts nothing and opens no window ("changed while this send was being prepared"): check who is signed in and send again. A value that isn't a list of email addresses stops the server with an error. Restart the AI session after changing it.
 
@@ -233,7 +251,7 @@ node dist/index.js setup   # registers this copy (node dist/index.js) instead of
 npm test                   # builds, then runs unit, integration and system tests (see docs/testing.md)
 npm run probe -- status    # calls one extension method through the bridge (see scripts/probe.mjs)
 npm run package-extension  # the zip for the Chrome Web Store and Edge Add-ons (see docs/extension-ids.md)
-npm run readme-images      # rebuilds the screenshots and GIF in docs/images (see scripts/readme-images)
+npm run readme-images      # rebuilds the screenshots and GIFs in docs/images (see scripts/readme-images)
 ```
 
 Two development aids:

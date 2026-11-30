@@ -1,0 +1,32 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; background: #eef0f4; font-family: Inter, sans-serif; color: #1b1b1f; }
+    .end-line { position: absolute; left: 240px; font-size: 112px; font-weight: 900; letter-spacing: -0.02em; line-height: 1.05; }
+    #end-l1 { top: 250px; }
+    #end-l2 { top: 380px; }
+    #end-cmd { position: absolute; left: 240px; top: 600px; width: 1000px; height: 128px; padding: 0 44px; display: flex; align-items: center; gap: 24px;
+      background: #1f2024; border-radius: 18px; box-shadow: 0 18px 48px rgba(20, 20, 40, .18); font: 56px "JetBrains Mono", monospace; color: #fff; }
+    .end-prompt { color: #a99ff0; font-weight: 700; }
+    #end-name { position: absolute; left: 240px; top: 780px; font-size: 36px; color: #4d4f5c; }
+    #end-name b { color: #1b1b1f; }
+  </style>
+  <div id="root" data-composition-id="end" data-width="1920" data-height="1080">
+    <div id="end-l1" class="end-line">Ask about Teams.</div>
+    <div id="end-l2" class="end-line">Approve every send.</div>
+    <div id="end-cmd"><span class="end-prompt">&gt;</span><span id="end-typed">npx mcp-teams setup</span></div>
+    <div id="end-name"><b>mcp-teams</b> · an MCP server for Microsoft Teams on the web</div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    const typed = document.querySelector("#end-typed");
+    typed.innerHTML = [...typed.textContent].map((c) => `<span class="end-ch">${c === " " ? "&nbsp;" : c}</span>`).join("");
+
+    tl.fromTo("#end-l1", { opacity: 0, x: -30 }, { opacity: 1, x: 0, duration: 0.45, ease: "power3.out" }, 0.2);
+    tl.fromTo("#end-l2", { opacity: 0, x: -30 }, { opacity: 1, x: 0, duration: 0.45, ease: "power3.out" }, 1.1);
+    tl.fromTo("#end-cmd", { opacity: 0, scale: 0.96, transformOrigin: "left center" }, { opacity: 1, scale: 1, duration: 0.4, ease: "back.out(1.4)" }, 2.3);
+    tl.fromTo(".end-ch", { opacity: 0 }, { opacity: 1, duration: 0.01, stagger: 0.05 }, 2.6);
+    tl.fromTo("#end-name", { opacity: 0 }, { opacity: 1, duration: 0.4 }, 3.8);
+
+    window.__timelines["end"] = tl;
+  </script>
+</template>
