@@ -1,5 +1,24 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-11-30 on the Windows PC
 
+## Resume here (session of 2026-11-30, Windows PC, later: #295 and 0.3.106)
+
+Repo `HeeyunCho/mcp-teams`, checkout `C:\Orca_Project\mcp-teams` (the PC's live install; git). `main` = `origin/main` = `a2b2198` (`chore(release): v0.3.106`). The last release is **0.3.106**; the extension stays **1.2.2**. Nothing in `src/` or `extension/` changed.
+
+- **#295** (`docs/readme-how-to-video`) merged as `4a68af6` (merge commit, `--match-head-commit c2582dc…`; CI green: `test`, `test-windows`, `gitleaks`; `closingIssuesReferences` empty). It covers:
+  - **How-to video:** `docs/images/how-to.gif`, 42 s, silent, about 3.7 MB, at the top of the README. It's rendered from the new HyperFrames project `scripts/readme-images/how-to/`, which pins hyperframes 0.10.2 in its `package.json`; `build.mjs` reads the pin from there. `npm run readme-images` now writes six files.
+  - **README:** a Commands section (`setup [--yes]`, `reload-extension`, `version`, `token`), the `nativeHost` key and `TEAMS_MCP_HOME`, and why an AI app behind a proxy on an older MCP revision gets no skills.
+  - **Review:** a `/code-review` (Standards and Spec, as fresh subagents) found no blockers. Its nits are fixed in `bfa9a7a` and `c2582dc`.
+- **Release:** `version.yml` run 46423633913 cut **v0.3.106** (`a2b2198`, tag `v0.3.106`; `+ mcp-teams@0.3.106`). The release happened because `scripts/` changed; `version.yml` ignores only `**.md` and `docs/images/**`. `npm view mcp-teams dist-tags.latest` showed 0.3.105 for a few minutes after the publish, then 0.3.106.
+- **Cleanup:** branch `docs/readme-how-to-video` is deleted, locally and on origin, and the HyperFrames preview is stopped.
+  - The scratchpad worktree `wt-howto` is removed. `git worktree remove` failed with "Filename too long" (its `node_modules`) after it had unregistered the worktree, so the rest of the folder was deleted with PowerShell `Remove-Item -LiteralPath "\\?\<path>"`.
+- **Live install:** `main` was pulled to `a2b2198`, then rebuilt with `npm run build` (`dist/build.json` 0.3.106, `0011e1fa0017`).
+  - **Restart needed:** the running hub (pid 48036, `launch.cjs connect teams`) still runs 0.3.105 and logged `restart-needed … onDisk=0.3.106` to `server.log`. Reconnect `teams` (`/mcp`) to run 0.3.106.
+  - **Extension:** 1.2.2, connected, with a Teams session (`npm run probe -- status`).
+- **`teams` in this Claude Code session:** it is the HTTP entry `http://127.0.0.1:47313/mcp/teams` (mcp-local-manager), and nothing listened on 47313, so `get_version` failed with ECONNREFUSED. The manager processes running then came from an `mcp-servers` agent worktree (another session's work); they were left alone.
+- **Worktrees and branches:** only the main checkout and this note's branch (`docs/handoff-2026-11-30d`, in a scratchpad worktree) are left.
+
+**Next:** unchanged; see the next section and the 2026-11-27 and 2026-11-23 "Next".
+
 ## Resume here (session of 2026-11-30, Windows PC)
 
 Repo `HeeyunCho/mcp-teams`, checkout `C:\Orca_Project\mcp-teams` (the PC's live install; git). `main` = `origin/main` = `d3c6e74` (merge of #293). The last release is still **0.3.105**, extension **1.2.2**. Nothing in `src/` or `extension/` changed this session.
