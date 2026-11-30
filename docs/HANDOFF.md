@@ -1,5 +1,44 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-11-30 on the Mac
 
+## Resume here (session of 2026-11-30, Mac, late night: batch 2 merged as 0.3.108)
+
+`main` = `origin/main` = `db5c315` (`chore(release): v0.3.108 (extension 1.2.4)`). The last release is **0.3.108**, with extension **1.2.4**. No Teams calls were made this session.
+
+- **#301** (the section below) merged as `70d7bb6` (`--match-head-commit 37ba45b…`, CI green). No release. Its branch and worktree are removed.
+- **0.3.107** (`6fd95c1`, extension 1.2.3) was cut by #299's merge, as the section below says. The Mac ran it as `teams` child **9695** from 19:11:54Z until 0.3.108 replaced it.
+- **#302, batch 2 of the plan:** two `/tdd` worktree subagents worked from `b86b0d8`. Their branches were merged into `fix/batch2-186-77`.
+  - **#186 leftovers ("Part of #186"):**
+    - `scripts/test-load.mjs` sends its signal on to its vitest copies, force-kills them after 5 s, and exits 143 or 130. A failing test came first: `test/system/testLoad.test.ts`, skipped on Windows.
+    - `until()` takes an async condition, so `untilNothingRuns` and `measureMemory.test.ts` wait for conditions, not sleeps. The process helpers are in `test/helpers/processes.ts`.
+    - A test for `list_teams({openTab: true})` whose only tab closes mid-call.
+    - #195's leftover: `restartNeeded.test.ts` uses `readVersion`, split out of `getVersion()`.
+    - **Still open:** the tests that reach into private state (`closeSlowPeer()`, `turns`, `restartHub()`) wait on #35.
+  - **#77 account switch ("Part of #77"):**
+    - `read_messages` takes its `accountSwitches` snapshot before `resolve`, and `fetchMessagePages` checks it before each page. A switch during the lookup now fails with `MESSAGES_ACCOUNT_CHANGED`, with no page requested.
+    - The three test nits: tests 7 and 7c use a frozen clock, 2b accepts a wait of 900–1000 ms, and `requestWithTurn` sends a `deadline`.
+    - **Still open:** the cursor item waits on #183.
+  - **Review:** a `/code-review` per branch (Standards and Spec as fresh subagents) found no blockers.
+    - The one should-fix was applied as `e934e8c`: the test-load test checks that vitest copies are running as the signal goes out.
+    - **Below the bar, not changed:** a duplicated account check in `fetchMessagePages`, and the same lookup gap may exist in `get_meeting`'s `readSessions`.
+  - **Tests:**
+    - #186 branch: `npm test` and Node 20 passed 1217 each.
+    - #77 branch: `npm test` and Node 20 passed 1215 each.
+    - Combined branch: the changed files passed (51/51), and `testLoad` passed on Node 20. CI was green.
+  - **Title:** the PR title avoids "fix: #N", because the merge commit carries it and would close the issue.
+  - **Merge:** merged as `4e241ea` (`--match-head-commit e934e8c…`; `closingIssuesReferences` empty). `version.yml` run 46498291769 cut **v0.3.108** (`db5c315`). npm showed 0.3.108 at 19:50:24Z.
+- **The Mac runs 0.3.108.** `npm i -g mcp-teams@latest` finished at 19:50:42Z. Manager 66328 logged `launch target changed name=teams reason=local` at 19:50:54Z, and child 9695 was replaced by **69790**, which logged `start v=0.3.108`.
+- **Plan page** ([mcp-teams: plan for the open issues](https://claude.ai/artifact/QXUe8YVbUny9n62UdHkZ3a)), updated:
+  - #241, #242, #195 and #189/#190/#192 are closed by #299 (0.3.107).
+  - #188 is closed.
+  - #186 and #77 are mostly done in #302 (0.3.108), with what each still leaves open.
+  - The #299 decision is ticked.
+- **What's left on the plan page:**
+  - **Your decisions:** #183 (5 items), #103 (2 rules), #22, #35, #23 (a Node 22 CI leg), #21, #217, #111/#96/#142, and the Mac's skills question.
+  - **Your live checks:** #123 native (Windows and Mac), #122, Edge, #23's ids and channels, #173 on 0.3.108.
+  - **Then the rest of batch 2:** W2 (#103) and W4 (#22, #35), and #77's cursor item after #183. 0.4.0 (#217, then #123) comes after that.
+
+**Next:** the decisions and live checks above. On the Windows PC: pull, `npm run build` and reconnect to run 0.3.108, and restart Claude Desktop once more.
+
 ## Resume here (session of 2026-11-30, Mac, night: #299 merged as 0.3.107, issues closed, plan page)
 
 `main` = `origin/main` = `6fd95c1` (`chore(release): v0.3.107 (extension 1.2.3)`). The last release is **0.3.107**, with extension **1.2.3**. No Teams calls were made this session.
