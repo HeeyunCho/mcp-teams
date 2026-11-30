@@ -2536,6 +2536,8 @@ async function connectTo(fallback) {
   const welcomeTimer = setTimeout(() => {
     if (authed || ws !== socket) return;
     failure = `${who} didn't welcome the extension in time (${WELCOME_TIMEOUT_MS / 1000} s).`;
+    // It didn't even send a challenge: possibly a server of 0.2.0 or before, which waits for a token hello.
+    if (!challenged) failure += " If the mcp-teams server is older than this extension (0.2.0 or before), restart your AI app, in Claude Code with /mcp.";
     setError(failure);
     socket.close();
   }, WELCOME_TIMEOUT_MS);
@@ -2641,7 +2643,8 @@ async function connectTo(fallback) {
     }
   };
   socket.onerror = () => {
-    setError("MCP server not reachable (is your AI client running mcp-teams?)");
+    // A close by refuse() or the welcome deadline can come as an error: keep what they said.
+    if (!failure) setError("MCP server not reachable (is your AI client running mcp-teams?)");
   };
   if (native) {
     // Chrome vouches for this extension to its native host (allowed_origins): hello goes at once,

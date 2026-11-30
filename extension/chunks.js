@@ -37,7 +37,7 @@ export class Reassembler {
   constructor({ maxChars = CHUNK_MAX_CHARS, ttlMs = CHUNK_TTL_MS, maxSets = MAX_CHUNK_SETS } = {}) {
     this.#maxChars = maxChars;
     this.#ttlMs = ttlMs;
-    this.#maxSets = maxSets;
+    this.#maxSets = Math.max(1, maxSets);
   }
 
   /** Adds one chunk; returns the whole message's text when this slice completes it, else null. */
