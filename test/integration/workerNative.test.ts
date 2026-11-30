@@ -2,6 +2,7 @@
 // fake chrome whose connectNative hands each port to a scripted native host, and a scripted TCP
 // hub, so the test decides what each side does. pairing.json (a stubbed fetch) says whether
 // config.json turns the native host on.
+import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
 import { proof } from "../../src/bridge.js";
@@ -26,15 +27,26 @@ class RecordedWebSocket extends NativeWebSocket {
 }
 
 afterEach(async () => {
+  vi.useRealTimers();
   // No retry may run after the test (#99), and no socket may still be closing when chrome goes:
   // its close handler would run without the fake chrome.
   stopWorkers();
   for (const h of fake?.nativePorts ?? []) h.disconnect();
   fake = undefined;
-  for (const c of wss?.clients ?? []) c.terminate();
+  // Closed while the server still answers: a socket still connecting when the server's side is
+  // terminated may never get its close event (Node 22's WebSocket), so each wait is bounded too.
   await Promise.all(
-    workerSockets.splice(0).map((s) => (s.readyState === NativeWebSocket.CLOSED ? undefined : new Promise<void>((r) => (s.addEventListener("close", () => r()), s.close())))),
+    workerSockets.splice(0).map((s) =>
+      s.readyState === NativeWebSocket.CLOSED
+        ? undefined
+        : new Promise<void>((r) => {
+            const bound = setTimeout(r, 2_000);
+            s.addEventListener("close", () => (clearTimeout(bound), r()));
+            s.close();
+          }),
+    ),
   );
+  for (const c of wss?.clients ?? []) c.terminate();
   await new Promise<void>((r) => (wss ? wss.close(() => r()) : r()));
   wss = undefined;
   // The native ports' disconnects (queued) are delivered by now; a macrotask more for any close they cause.
@@ -297,5 +309,91 @@ describe("#123: the worker connects to the native host first, and falls back to 
       expect(used).toEqual([]);
       vi.stubGlobal("chrome", f.chrome);
     }
+  });
+});
+
+/** A native host that never says anything: hung, or still starting. */
+const hungHost = () => {};
+
+/** Lets real I/O and promises run while setTimeout is faked (until() polls on setTimeout). */
+async function settle(cond: () => boolean, what: string, rounds = 2_000) {
+  for (let i = 0; i < rounds && !cond(); i++) await new Promise((r) => setImmediate(r));
+  if (!cond()) throw new Error(`never happened: ${what}`);
+}
+
+describe("#195: the worker's native attempt", () => {
+  it("#195: a popup Reconnect during a native attempt connects by native messaging again, not over TCP", async () => {
+    pairing({ token: TOKEN, nativeHost: true });
+    const hub = await tcpHub();
+    const f = createFakeChrome({ local: { port: hub.port }, nativeHost: hungHost });
+    await start(f);
+    await until(() => f.connectNative!.mock.calls.length === 1, 3_000, "the native attempt");
+    // The abandoned attempt's close must not send the Reconnect's own attempt to TCP.
+    await f.pageMessage("popup.html", { type: "popup:reconnect" });
+    await until(() => f.connectNative!.mock.calls.length === 2, 3_000, "the Reconnect's native attempt");
+    await new Promise((r) => setTimeout(r, 300));
+    expect(hub.received.filter((m) => m.type === "hello")).toEqual([]);
+    expect(f.connectNative).toHaveBeenCalledTimes(2);
+    expect(f.nativePorts[1].open).toBe(true);
+  });
+
+  it("#195: a native host that never welcomes is given up after WELCOME_TIMEOUT_MS, and the worker falls back to TCP", { timeout: 15_000 }, async () => {
+    pairing({ token: TOKEN, nativeHost: true });
+    const hub = await tcpHub();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const f = createFakeChrome({ local: { port: hub.port }, nativeHost: hungHost });
+    const worker = await start(f);
+    const deadline = worker.WELCOME_TIMEOUT_MS;
+    // Long enough for a host whose Node starts slowly on a busy machine (#250).
+    expect(deadline).toBeGreaterThanOrEqual(10_000);
+    await settle(() => f.connectNative!.mock.calls.length === 1, "the native attempt");
+    await vi.advanceTimersByTimeAsync(deadline - 1_000);
+    expect(f.nativePorts[0].open).toBe(true);
+    expect((await status(f)).state).toBe("connecting");
+    // Past the deadline, and the port's close (delivered later, as a WebSocket's close event) with it.
+    await vi.advanceTimersByTimeAsync(1_010);
+    vi.useRealTimers();
+    await until(() => hub.received.some((m) => m.type === "hello"), 3_000, "the TCP fallback's hello");
+    expect(f.nativePorts[0].open).toBe(false);
+    await connected(f);
+  });
+
+  it("#195: a program on the TCP port that never welcomes is given up after WELCOME_TIMEOUT_MS, and the worker tries again", { timeout: 15_000 }, async () => {
+    pairing({ token: TOKEN });
+    const opened: number[] = [];
+    const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    wss = server;
+    server.on("connection", () => opened.push(Date.now()));
+    await new Promise<void>((r) => server.once("listening", () => r()));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const f = createFakeChrome({ local: { token: TOKEN, port: (server.address() as AddressInfo).port } });
+    const worker = await start(f);
+    await settle(() => opened.length === 1, "the first connection");
+    await vi.advanceTimersByTimeAsync(worker.WELCOME_TIMEOUT_MS - 1_000);
+    expect(opened).toHaveLength(1);
+    expect((await status(f)).state).toBe("connecting");
+    await vi.advanceTimersByTimeAsync(1_000);
+    vi.useRealTimers();
+    await until(() => opened.length >= 2, 5_000, "the next attempt");
+    expect((await status(f)).lastError).toMatch(/didn't welcome the extension in time/);
+    // It sent no challenge either: the note names a server of 0.2.0 or before as one cause.
+    expect((await status(f)).lastError).toMatch(/older than this extension/);
+  });
+
+  it("#195: a native welcome that fails its proof stays in the popup's error when the TCP fallback fails too", async () => {
+    pairing({ token: TOKEN, nativeHost: true });
+    // The fallback fails too: the program on the port refuses the extension's token.
+    const hub = await tcpHub({ refuseWith: 4401 });
+    const f = createFakeChrome({
+      local: { port: hub.port },
+      nativeHost: (host) => {
+        host.onPost = (msg) => msg.type === "hello" && host.send({ type: "welcome", serverVersion: "0.0.0", proof: proof("not-the-token", "server", msg.nonce) });
+      },
+    });
+    await start(f);
+    await until(() => workerSockets[0]?.readyState === NativeWebSocket.CLOSED, 3_000, "the TCP fallback failing");
+    const { lastError } = await status(f);
+    expect(lastError).toMatch(/The native host could not prove it is your mcp-teams server/);
+    expect(lastError).toMatch(/refused this extension/);
   });
 });

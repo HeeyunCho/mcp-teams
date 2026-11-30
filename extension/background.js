@@ -14,6 +14,7 @@ const CONFIRM_TIMEOUT_MS = 5 * 60_000;
 const REQUEST_TIMEOUT_MS = 60_000;
 
 const TEAMS_URLS = ["https://teams.cloud.microsoft/*", "https://teams.microsoft.com/*"];
+const TEAMS_ORIGINS = TEAMS_URLS.map((u) => new URL(u).origin);
 const DEFAULT_TEAMS_URL = "https://teams.cloud.microsoft/";
 
 let ws = null;
@@ -389,8 +390,10 @@ function waitForCapture(service, since, timeoutMs, rejected = null, signal = nul
     };
     const onAbort = () => finish(null);
     signal?.addEventListener("abort", onAbort);
+    // Run from listeners, with nobody to hear a failure: a storage read that fails is like no
+    // session yet (the next capture, or the timeout, ends the wait).
     const check = async () => {
-      const cap = await getCapture(service);
+      const cap = await getCapture(service).catch(() => null);
       if (cap && cap.at > since && !(rejected && sameHeaders(cap.headers, rejected))) finish(cap);
     };
     const onChanged = (changes, area) => area === "session" && changes[key]?.newValue && check();
@@ -733,8 +736,12 @@ export const SERVICE_HELP = {
  * Runs inside the Teams page (MAIN world) so cookies and origin are the page's own.
  * status 0: no answer (network error, or the deadline passed). `deadline` is absolute
  * (ms since 1970): a tab that runs this only later (frozen or discarded) sends nothing after it.
+ * `origins`: the pages it may send from (Teams', or the SharePoint origin it reads): a tab that
+ * went elsewhere since it was looked up sends nothing, so the headers never reach another
+ * page (`notHere`, #189).
  */
-async function pageFetch(url, method, headers, body, deadline) {
+async function pageFetch(url, method, headers, body, deadline, origins) {
+  if (!origins.includes(location.origin)) return { status: 0, text: "", notHere: true };
   const timeoutMs = deadline - Date.now();
   if (timeoutMs <= 0) return { status: 0, text: "", error: "timeout" };
   try {
@@ -763,13 +770,24 @@ function unanswered(message) {
 }
 
 /**
- * unanswered, because of the tab: its script failed (`tabFailed: "script"`: closed, reloaded,
- * gone elsewhere) or its fetch failed without a timeout (`"fetch"`: e.g. a page that isn't Teams
- * any more). The call's next request looks the tabs up again.
+ * unanswered, because of the tab: its script failed (`tabFailed: "script"`: closed, reloaded or
+ * gone elsewhere; a page on another origin, where pageFetch sends nothing, is notSentHere) or
+ * its fetch failed without a timeout (`"fetch"`: e.g. offline). The call's next request looks
+ * the tabs up again.
  */
 function tabFailed(kind, message, ctx) {
   if (ctx) ctx.tabs = null;
   return Object.assign(unanswered(message), { tabFailed: kind });
+}
+
+/**
+ * The tab went to a page that isn't the request's origin, so pageFetch sent nothing: a tab
+ * failure (the call's next request looks the tabs up again) that is known not to have reached
+ * Teams, so a post isn't reported as maybe posted (#189).
+ */
+function notSentHere(ctx) {
+  if (ctx) ctx.tabs = null;
+  return Object.assign(new Error("The tab went to another page before the request ran there, so nothing was sent. Try again."), { tabFailed: "script" });
 }
 
 /**
@@ -795,7 +813,7 @@ async function runInTab(tab, url, method, headers, body, ctx = null) {
       world: "MAIN",
       func: pageFetch,
       // executeScript can't pass undefined.
-      args: [url, method, headers, body ?? null, deadline],
+      args: [url, method, headers, body ?? null, deadline, SHAREPOINT_URL.test(url) ? [new URL(url).origin] : TEAMS_ORIGINS],
     })
     // E.g. the tab closed or reloaded while the request ran: it may have reached Teams.
     .catch((err) => {
@@ -809,6 +827,7 @@ async function runInTab(tab, url, method, headers, body, ctx = null) {
   }
   const res = injection?.result;
   if (!res) throw tabFailed("script", "Could not run inside the Teams tab. Reload the Teams tab and try again.", ctx);
+  if (res.notHere) throw notSentHere(ctx);
   if (res.status === 0) {
     ctx?.check(); // the deadline passed: say that rather than "Teams did not answer"
     // A fetch that failed may have been sent already (a reset connection, no answer in time).
@@ -849,9 +868,10 @@ const GATE_MARGIN_MS = 250;
 /**
  * Before anything goes to a throttled service: waits until Teams' Retry-After is over when
  * `wait` and that fits before the request's deadline, else fails at once as busy. A request
- * that holds one of the hub's turns gives it back while it waits, and goes on once it has one
- * again (35), so calls to services that aren't throttled run meanwhile. Resolves with whether
- * it waited (for the gate or for a turn back).
+ * that holds one of the hub's turns gives it back while it waits (#35), so calls to services
+ * that aren't throttled run meanwhile, and takes one again once the gate is open. With its turn
+ * back it goes on only if the gate is still open; if a 429 shut it again meanwhile, it waits at
+ * the gate again, the same way. Resolves with whether it waited (for the gate or for a turn back).
  */
 async function passGate(key, ctx, wait) {
   let gaveBack = false;
@@ -887,6 +907,13 @@ const originOf = (tab) => (tab?.url ? new URL(tab.url).origin : null);
  * by the same deadline. A fetch that failed in the same tab, still on the same page (e.g.
  * offline), isn't sent again. A post never is: it may have reached Teams.
  *
+ * The two budgets are separate (one look-up again, one retry after a 429), so "once more" is
+ * per budget: one read may be sent up to three times, e.g. in the first tab (which failed), in
+ * the tab found again (answered 429), and there again after the wait.
+ *
+ * Returns pageFetch's answer with `tab`: the tab it ran in, which is not `tab` when the read
+ * moved to another one (api refreshes a session refused there for that tab, #189).
+ *
  * `oid`: whose headers they are. Before they go after a wait (for the gate, also on the first
  * attempt, since another request's 429 may have shut it) or again (in the other tab), that user
  * must still be the signed-in one; otherwise the call fails as account changed (#77) and the
@@ -916,7 +943,7 @@ async function sendTo(key, tab, findTab, url, method, headers, body, ctx, wait, 
       tab = found;
       continue;
     }
-    if (res.status !== 429) return res;
+    if (res.status !== 429) return { ...res, tab };
     const until = Math.max(gates.get(key) ?? 0, Date.now() + teams.retryAfterMs(res.retryAfter));
     gates.set(key, until);
     if (!repeatable || attempt++ > 0) throw busy(until);
@@ -951,7 +978,8 @@ async function api(service, path, { method = "GET", body, raw = false, withLocat
     // The session (maybe the account) is changing: lists read with it are read again. What
     // only one user may see goes when a capture shows another user (forgetAccount).
     dropSessionLists();
-    cap = await refreshSession(service, tab, { quickWaitMs: 0, rejected: cap.headers }, ctx);
+    // In the tab the request ran in: sendTo may have moved it to another one (#189).
+    cap = await refreshSession(service, res.tab, { quickWaitMs: 0, rejected: cap.headers }, ctx);
     if (!cap) throw new Error(SERVICE_HELP[service]);
     // The tab may have been closed meanwhile: look the tabs up again.
     if (ctx) ctx.tabs = null;
@@ -1050,7 +1078,7 @@ async function teamsAndChats(fresh = false, ctx = null) {
   const organizers = await lookupNames(data.meetings.map((m) => m.organizer), ctx);
   for (const m of data.meetings) {
     m.organizerName = names.get(m.organizer) ?? null;
-    if (!m.organizerName && organizers?.mris.has(m.organizer)) m.organizerNameMissing = organizers;
+    if (!m.organizerName && organizers?.mris.has(m.organizer)) m.organizerNameMissing = organizers.mris.get(m.organizer);
   }
   data.namesMissing = { chats, organizers };
   const missing = [chats, organizers].filter(Boolean);
@@ -1086,17 +1114,23 @@ const NAMES_MAX = 5000;
 /**
  * Looks up display names for MRIs not seen yet (mt short profiles, 100 at a time). Returns
  * null when it could ask for all of them, else why some were left out (the caller says so):
- * { throttled: true, until } while Teams throttles mt, or { error } for another failure, with
- * `mris`: those it couldn't ask for (the failed batches, and the ones a throttle left out).
- * Names are a nicety, so it doesn't wait out a throttle unless `wait`.
+ * { throttled: true, until } while Teams throttles mt, or { error } for another failure (an
+ * error wins over a throttle: the list isn't kept then, see teamsAndChats), with `mris`: a Map
+ * of those it couldn't ask for (the failed batches, and the ones a throttle left out) to their
+ * own batch's reason (#189). Names are a nicety, so it doesn't wait out a throttle unless `wait`.
  */
 async function lookupNames(mris, ctx = null, { wait = false } = {}) {
   const unknown = [...new Set(mris)].filter((m) => m && !names.has(m) && /^8:/.test(m));
-  let missing = null;
-  const notAsked = new Set();
+  let error = null; // the first reason that wasn't a throttle
+  let throttle = null;
+  const notAsked = new Map(); // mri -> its batch's reason
+  const leaveOut = (list, reason) => {
+    for (const m of list) notAsked.set(m, reason);
+  };
+  const fetched = new Map(); // this call's names, kept when the cache starts over (#189)
   for (let i = 0; i < unknown.length; i += 100) {
-    if (missing?.throttled) {
-      for (const m of unknown.slice(i)) notAsked.add(m);
+    if (throttle) {
+      leaveOut(unknown.slice(i), throttle);
       break;
     }
     // Names that can't be looked up are left out, but a withdrawn request ends here (and isn't cached).
@@ -1112,20 +1146,30 @@ async function lookupNames(mris, ctx = null, { wait = false } = {}) {
       onCapture: (c) => (readAs = c),
     }).catch((err) => {
       ctx?.check(); // a withdrawn request ends here (and isn't cached)
-      missing = err?.throttled ? { throttled: true, until: err.until } : (missing ?? { error: err?.message ?? String(err) });
-      for (const m of batch) notAsked.add(m);
+      const reason = err?.throttled ? (throttle = { throttled: true, until: err.until }) : { error: err?.message ?? String(err) };
+      if (!reason.throttled) error ??= reason;
+      leaveOut(batch, reason);
       return null;
     });
     // Names looked up as an account that is no longer signed in aren't kept.
     if (json && accountKey(readAs) !== accountKey(await getCapture("mt"))) {
-      missing ??= { error: ACCOUNT_CHANGED_WHILE("names were looked up", "looks them up as that account") };
-      for (const m of batch) notAsked.add(m);
+      const reason = { error: ACCOUNT_CHANGED_WHILE("names were looked up", "looks them up as that account") };
+      error ??= reason;
+      leaveOut(batch, reason);
       continue;
     }
-    if (names.size > NAMES_MAX) names.clear();
-    for (const p of teams.parseProfiles(json)) if (p.mri && p.name) names.set(p.mri, p.name);
+    if (names.size > NAMES_MAX) {
+      names.clear();
+      for (const [m, name] of fetched) names.set(m, name);
+    }
+    for (const p of teams.parseProfiles(json)) {
+      if (!p.mri || !p.name) continue;
+      names.set(p.mri, p.name);
+      fetched.set(p.mri, p.name);
+    }
   }
   ctx?.check();
+  const missing = error ?? throttle;
   return missing && { ...missing, mris: notAsked };
 }
 
@@ -1371,10 +1415,14 @@ const MAX_PAGES = 20;
 // search_transcripts (#179): at most this many meetings, the newest pages of each meeting chat
 // (where the latest calls are), and this many Teams requests (chat pages and transcripts not
 // cached) per search across meetings. Worst case before: 50 meetings × 20 pages plus
-// transcripts, about 1,000. A search of one named meeting has no budget: all of it is read.
+// transcripts, about 1,000. A search of one named meeting has no request budget but a time
+// limit (#241): it starts no transcript read, and waits out no throttle, that wouldn't end
+// SEARCH_ANSWER_MARGIN_MS before the request's deadline (the server's 300 s), so a meeting that
+// Teams throttles answers with what was read instead of timing out.
 const SEARCH_MAX_MEETINGS = 20;
 const SEARCH_CHAT_PAGES = 5;
 const SEARCH_REQUEST_BUDGET = 100;
+const SEARCH_ANSWER_MARGIN_MS = 10_000;
 const MESSAGES_ACCOUNT_CHANGED = ACCOUNT_CHANGED_WHILE("messages were read", "reads them as that account");
 
 /** The conversation id chatsvc pages: the conversation, or one channel post's thread. */
@@ -1604,9 +1652,14 @@ export const handlers = {
     // One named meeting's chat is read as far as get_meeting reads it; across meetings, only
     // the newest pages of each, where the latest calls are.
     const maxPages = meeting ? MAX_PAGES : SEARCH_CHAT_PAGES;
-    // The request budget limits only the search across meetings: all of one named meeting's
-    // transcripts are read.
+    // The request budget limits only the search across meetings: one named meeting's
+    // transcripts are read until SEARCH_ANSWER_MARGIN_MS before the request's deadline (#241).
+    // Its transcript reads see that earlier deadline, so a throttle wait or a fetch that would
+    // run past it isn't started (passGate, runInTab).
     const budget = meeting ? Infinity : SEARCH_REQUEST_BUDGET;
+    const stopAt = meeting && ctx?.deadline ? ctx.deadline - SEARCH_ANSWER_MARGIN_MS : Infinity;
+    const readCtx = stopAt < Infinity ? withDeadline(ctx, stopAt) : ctx;
+    const outOfTime = (err = null) => Date.now() >= stopAt || (err?.throttled === true && err.until + GATE_MARGIN_MS > stopAt);
     const meter = { spent: 0 }; // Teams requests for meeting chats and transcripts (cached ones are free)
     const left = () => budget - meter.spent;
     const results = [];
@@ -1644,16 +1697,23 @@ export const handlers = {
         continue;
       }
       for (const [i, s] of sessions.reverse().entries()) {
-        if (left() < 1 && !transcripts.get(await transcriptKey(s))) {
-          stoppedBy = "budget";
+        if ((left() < 1 || outOfTime()) && !transcripts.get(await transcriptKey(s))) {
+          stoppedBy = left() < 1 ? "budget" : "time";
           transcriptsNotSearched = sessions.length - i;
           break;
         }
         let json;
         try {
-          json = await transcriptOf(info, s, ctx, meter);
+          json = await transcriptOf(info, s, readCtx, meter);
         } catch (err) {
           ctx?.check();
+          // Throttled (or slowed) past the time this search may take: this transcript and the
+          // older ones aren't searched.
+          if (outOfTime(err)) {
+            stoppedBy = "time";
+            transcriptsNotSearched = sessions.length - i;
+            break;
+          }
           skipped.push({ meeting: info.title, session: s.start, reason: err.message });
           continue;
         }
@@ -1670,10 +1730,16 @@ export const handlers = {
     const notSearched = list.length - searched;
     const notes = [];
     if (stoppedBy === "limit") notes.push(`Stopped at limit: ${notSearched} older meetings with a transcript weren't searched. Raise limit to search them.`);
+    const olderTranscripts = () => `${transcriptsNotSearched} older transcript${transcriptsNotSearched === 1 ? "" : "s"} of "${list[searched - 1].title}"`;
+    if (stoppedBy === "time") {
+      notes.push(
+        `Stopped before the request's time limit, as Teams throttled (or slowed) the reads: ${olderTranscripts()} weren't searched. To search them, search again within a minute: what this search read is cached until then, so the next one gets further.`,
+      );
+    }
     if (stoppedBy === "budget") {
       const parts = [
         ...(notSearched ? [`${notSearched} older meeting${notSearched === 1 ? "" : "s"} with a transcript`] : []),
-        ...(transcriptsNotSearched ? [`${transcriptsNotSearched} older transcript${transcriptsNotSearched === 1 ? "" : "s"} of "${list[searched - 1].title}"`] : []),
+        ...(transcriptsNotSearched ? [olderTranscripts()] : []),
       ];
       notes.push(
         `Stopped at ${SEARCH_REQUEST_BUDGET} Teams requests, the most one search across meetings makes: ${parts.join(" and ")} weren't searched. To search them, search one meeting with \`meeting\` (list_meetings lists them), or search again within a minute: what this search read is cached until then, so the next one gets further.`,
@@ -2092,7 +2158,7 @@ function sendFailure(err) {
       ? CHAT_CREATED_ACCOUNT_CHANGED
       : ACCOUNT_CHANGED
     : err.chatMayExist
-    ? `Creating the chat did not finish: ${cause} The chat may have been created, without the message: check with list_chats before trying again.`
+    ? `Creating the chat did not finish: ${cause} The chat may have been created, without the message: check with list_chats with refresh: true before trying again.`
     : err.outcomeUnknown
       ? `Sending did not finish: ${cause} The message may have been posted: check with read_messages before sending again.`
       : `Sending failed: ${err.message}`;
@@ -2248,9 +2314,11 @@ async function pairingFile() {
 
 /** The native-messaging host (#123, ADR 0001), dist/hub.js, which setup registers. */
 const NATIVE_HOST = "com.mcp_teams.hub";
-/** WebSocket readyState values, which a native connection uses too. */
-const OPEN = 1;
-const CLOSED = 3;
+/**
+ * A WebSocket's readyState values (WebSocket.OPEN, WebSocket.CLOSED), which openNative's connection
+ * takes too, so connect() reads both alike. Written out: a test's WebSocket stand-in may lack them.
+ */
+const READY_STATE = Object.freeze({ OPEN: 1, CLOSED: 3 });
 
 /**
  * A connection to the native host over chrome.runtime.connectNative, shaped like the WebSocket
@@ -2268,13 +2336,13 @@ function openNative() {
   const chunks = new Reassembler();
   const conn = {
     transport: "native",
-    readyState: OPEN,
+    readyState: READY_STATE.OPEN,
     maxMessageBytes: NATIVE_MAX_MESSAGE_BYTES,
     onmessage: null,
     onclose: null,
     /** `msg`: the message `text` is, when the caller has it (saves parsing it again). */
     send(text, msg = JSON.parse(text)) {
-      if (conn.readyState !== OPEN) return;
+      if (conn.readyState !== READY_STATE.OPEN) return;
       const answer = msg?.type === "response";
       const fit = withinLimit(text, msg, conn.maxMessageBytes, "native connection");
       if (!fit) return;
@@ -2295,19 +2363,19 @@ function openNative() {
       }
     },
     close() {
-      if (conn.readyState === CLOSED) return;
+      if (conn.readyState === READY_STATE.CLOSED) return;
       port.disconnect();
       closed();
     },
   };
   // Later, as a WebSocket's close event: the caller may still be setting the connection up.
   const closed = () => {
-    conn.readyState = CLOSED;
+    conn.readyState = READY_STATE.CLOSED;
     chunks.clear();
     setTimeout(() => conn.onclose?.({ code: null }), 0);
   };
   port.onMessage.addListener((msg) => {
-    if (conn.readyState !== OPEN) return;
+    if (conn.readyState !== READY_STATE.OPEN) return;
     if (msg?.type !== "chunk") return conn.onmessage?.({ data: JSON.stringify(msg) });
     const text = chunks.add(msg);
     if (text !== null) conn.onmessage?.({ data: text });
@@ -2315,25 +2383,32 @@ function openNative() {
   port.onDisconnect.addListener(() => {
     // Read even when unused: Chrome warns about an unchecked lastError otherwise.
     void chrome.runtime.lastError;
-    if (conn.readyState !== CLOSED) closed();
+    if (conn.readyState !== READY_STATE.CLOSED) closed();
   });
   return conn;
 }
 
 let tcpRefused = false; // a TCP hub said 4403 (use native messaging), until a TCP hub welcomes us
-let skipNative = false; // native just failed before its welcome: the next connect() uses TCP
 
 /**
  * Whether connect() goes to the native host: pairing.json says config.json turns it on, or a TCP
  * hub refused this extension with 4403 (only the native host does: ADR decision 4, #123 decision
- * 9). Not right after native failed before its welcome (that connect goes to TCP), and never
- * without connectNative (no nativeMessaging permission). Off, everything stays on TCP.
+ * 9). Never without connectNative (no nativeMessaging permission). Off, everything stays on TCP.
+ * The TCP attempt that follows a native one that failed before its welcome doesn't ask (see
+ * connectTo): it belongs to that attempt alone (#195).
  */
 function nativeFirst(pairing, canNative) {
-  const skip = skipNative;
-  skipNative = false;
-  return !skip && (pairing?.nativeHost === true || tcpRefused) && canNative;
+  return (pairing?.nativeHost === true || tcpRefused) && canNative;
 }
+
+/**
+ * How long a connection attempt waits for its welcome (#195): a native host or a program on the
+ * port that never sends one would otherwise leave the worker "connecting" for good, since the
+ * heartbeat watchdog starts only with the welcome. Long enough for a native host whose Node starts
+ * slowly on a busy machine (#250) and relays to the serving host (its own deadlines are 5 s each).
+ * When it ends, the attempt closes and fails as any other: native falls back to TCP, TCP retries.
+ */
+export const WELCOME_TIMEOUT_MS = 20_000;
 
 /**
  * This copy's profile value (#253): HMAC-SHA-256 of "profile:<oid>" keyed with the pairing token, so
@@ -2375,7 +2450,18 @@ async function tellProfile() {
  * no proof, and the welcome still has to prove the nonce. A native port that closes before its
  * welcome (no host registered, the host off or failing) falls back to the TCP port at once.
  */
-async function connect() {
+function connect() {
+  return connectTo(null);
+}
+
+/**
+ * connect(), or with `fallback` ({ nativeFailure }) the TCP attempt that a native attempt which
+ * failed before its welcome starts at once (#195): that choice belongs to the failed attempt, so a
+ * connect() of anyone else (a popup Reconnect meanwhile) still goes native first. nativeFailure:
+ * why that attempt failed (a proof that didn't check out, no welcome in time), or null; when the
+ * TCP attempt fails too, the popup's error names both, not only the TCP one.
+ */
+async function connectTo(fallback) {
   if (!reconnecting || starting || (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING))) return;
   clearTimeout(retryTimer);
   retryTimer = null;
@@ -2404,7 +2490,7 @@ async function connect() {
   // it while a connection may still be closing).
   const canNative = typeof chrome.runtime.connectNative === "function";
   let socket = null;
-  if (nativeFirst(pairing, canNative)) {
+  if (!fallback && nativeFirst(pairing, canNative)) {
     try {
       socket = openNative();
     } catch {
@@ -2418,9 +2504,15 @@ async function connect() {
   // What both hellos (TCP and native) say besides their proof.
   const helloFields = () => ({ nonce, version: VERSION, browser: browserName(), instance, ...(profile ? { profile } : {}), capabilities: CAPABILITIES });
   const noPairing = "This copy of the extension has no pairing file. Run `npx mcp-teams setup` and load the extension from the folder it shows.";
+  const who = native ? "The native host" : `The program on port ${port || DEFAULT_PORT}`;
   let challenged = false;
   let authed = false;
   let opened = false;
+  // Why this attempt gave up before its welcome (refuse(), the welcome deadline); null otherwise.
+  let failure = null;
+  // The popup's error. After a native attempt that failed, a TCP error keeps that failure in front (#195).
+  const nativeFailure = fallback?.nativeFailure ?? null;
+  const setError = (error) => (lastError = nativeFailure && error !== nativeFailure ? `${nativeFailure} Over the local port then: ${error}` : error);
   // The welcome's proof is checked asynchronously, and the server may send requests right behind
   // it: they wait for the check (in the order they came) instead of being dropped.
   let checking = null;
@@ -2435,9 +2527,20 @@ async function connect() {
   const refuse = (error) => {
     socket.close();
     if (ws !== socket) return; // replaced meanwhile: the newer connection's state stays
+    failure = error;
     state = "unauthorized";
-    lastError = error;
+    setError(error);
   };
+  // No welcome in time (#195): close, and the close fails it as any attempt before its welcome.
+  // A native port's close is at once; a WebSocket's waits for its closing handshake.
+  const welcomeTimer = setTimeout(() => {
+    if (authed || ws !== socket) return;
+    failure = `${who} didn't welcome the extension in time (${WELCOME_TIMEOUT_MS / 1000} s).`;
+    // It didn't even send a challenge: possibly a server of 0.2.0 or before, which waits for a token hello.
+    if (!challenged) failure += " If the mcp-teams server is older than this extension (0.2.0 or before), restart your AI app, in Claude Code with /mcp.";
+    setError(failure);
+    socket.close();
+  }, WELCOME_TIMEOUT_MS);
   socket.onmessage = async (ev) => {
     let msg;
     try {
@@ -2457,12 +2560,12 @@ async function connect() {
         if (ws !== socket || socket.readyState !== WebSocket.OPEN) return; // closed or replaced meanwhile: nobody to say hello to
         socket.send(JSON.stringify({ type: "hello", proof, ...helloFields() }));
       } else if (msg.type === "welcome" && !checking) {
-        const who = native ? "The native host" : `The program on port ${port || DEFAULT_PORT}`;
         const notProven = () => refuse(`${who} could not prove it is your mcp-teams server, so the extension doesn't answer it.`);
         checking = (async () => {
           if (!secret || msg.proof !== (await teams.pairingProof(secret, "server", nonce))) return notProven();
           if (ws !== socket || socket.readyState !== WebSocket.OPEN) return; // a newer connection's state stays
           authed = true;
+          clearTimeout(welcomeTimer);
           // #253: an oid seen since the hello was sent goes now; later ones as they come.
           profileLink = { socket, secret, sent: profile };
           void tellProfile();
@@ -2496,15 +2599,20 @@ async function connect() {
     // (an open confirmation window closes; nothing is sent).
     withdrawAll(socket);
     stopWatchdog(socket);
+    clearTimeout(welcomeTimer);
     if (ws && ws !== socket) return; // replaced by a newer connection (reconnectNow)
+    // Dropped by reconnectNow (a popup Reconnect, the watchdog), whose caller connects again.
+    const dropped = ws === null;
     ws = null;
     if (native && !authed) {
+      // Dropped: no fallback of its own; the attempt that dropped it decides (#195). Its connect()
+      // is usually under way already, which makes this one do nothing.
+      if (dropped) return void connect();
       // No native host here, or it failed before its welcome: the TCP port, at once (native is
       // tried again on the next connect).
-      skipNative = true;
       clearTimeout(retryTimer);
       retryTimer = null;
-      return void connect();
+      return void connectTo({ nativeFailure: failure });
     }
     // When a server session ends, another one takes over the port within a second:
     // retry soon, backing off to the alarm's pace.
@@ -2516,24 +2624,27 @@ async function connect() {
       // decision 9): the retry goes there, backing off as above.
       tcpRefused = true;
       state = "disconnected";
-      lastError =
+      setError(
         canNative
           ? "The mcp-teams native host holds the port and refuses extensions there; connecting to it by native messaging."
-          : "The mcp-teams native host holds the port and refuses extensions there, and this copy of the extension can't use native messaging (no nativeMessaging permission).";
-    } else if (state === "unauthorized" && !authed && lastError) {
-      // refuse() said why.
+          : "The mcp-teams native host holds the port and refuses extensions there, and this copy of the extension can't use native messaging (no nativeMessaging permission).",
+      );
+    } else if (failure && !authed) {
+      // refuse() or the welcome deadline said why.
+      if (state !== "unauthorized") state = "disconnected";
     } else if (opened && !challenged) {
       state = "unauthorized";
-      lastError = "The mcp-teams server is older than this extension (0.2.0 or before). Restart your AI app, in Claude Code with /mcp.";
+      setError("The mcp-teams server is older than this extension (0.2.0 or before). Restart your AI app, in Claude Code with /mcp.");
     } else if (ev.code === 4401) {
       state = "unauthorized";
-      lastError = "The MCP server refused this extension. Run `npx mcp-teams setup` and load the extension from the folder it shows.";
+      setError("The MCP server refused this extension. Run `npx mcp-teams setup` and load the extension from the folder it shows.");
     } else {
       state = "disconnected";
     }
   };
   socket.onerror = () => {
-    lastError = "MCP server not reachable (is your AI client running mcp-teams?)";
+    // A close by refuse() or the welcome deadline can come as an error: keep what they said.
+    if (!failure) setError("MCP server not reachable (is your AI client running mcp-teams?)");
   };
   if (native) {
     // Chrome vouches for this extension to its native host (allowed_origins): hello goes at once,
@@ -2606,8 +2717,10 @@ function requestContext(conn, timeoutMs, sentDeadline) {
   let timer = null;
   // The server's own deadline when it sends one (newer servers): it stopped waiting then, and the
   // request may have taken a moment to arrive.
-  const deadline = timeoutMs > 0 ? Math.min(Date.now() + timeoutMs, sentDeadline > 0 ? sentDeadline : Infinity) : null;
-  const limitReached = () => `The request's time limit (${secondsOf(timeoutMs)} s) passed before Teams answered.`;
+  const arrived = Date.now();
+  const deadline = timeoutMs > 0 ? Math.min(arrived + timeoutMs, sentDeadline > 0 ? sentDeadline : Infinity) : null;
+  // The time it was allowed here (#188): less than timeoutMs when the server waited first (for a turn).
+  const limitReached = () => `The request's time limit (${secondsOf(Math.max(0, deadline - arrived))} s) passed before Teams answered.`;
   const ctx = {
     conn,
     cancelled: false,
@@ -2636,6 +2749,18 @@ function requestContext(conn, timeoutMs, sentDeadline) {
   };
   if (deadline) timer = setTimeout(() => ctx.cancel(limitReached()), Math.max(0, deadline - Date.now()));
   return ctx;
+}
+
+/**
+ * A view of ctx with an earlier `deadline`, for the calls it is passed to: they start no throttle
+ * wait (passGate) or fetch (runInTab) that wouldn't end by then. Everything else is read through
+ * to ctx: withdrawal, check() (which still goes by the request's own deadline, so the request
+ * can answer after this one) and the hub's turn. Writes stay on the view: what a call sets on it
+ * (e.g. `tabs = null` in tabFailed, notSentHere, the knownTab update) shadows ctx's own value
+ * for the calls given the view, and ctx itself doesn't see it.
+ */
+function withDeadline(ctx, deadline) {
+  return Object.create(ctx, { deadline: { value: Math.min(deadline, ctx.deadline ?? Infinity), enumerable: true } });
 }
 
 /** `promise`, unless the request (ctx) is withdrawn first: then its reason. The promise itself goes on (others may share it). */

@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket, { WebSocketServer } from "ws";
-import { LOST_CALL, NOT_SENT, isLostCall, proof } from "../../src/bridge.js";
+import { LOST_CALL, MIN_SEND_EXTENSION, NOT_SENT, isLostCall, proof } from "../../src/bridge.js";
 import { TOKEN, bridgeHarness, type BridgeHarness } from "../helpers/bridgeHarness.js";
 import { until } from "../helpers/timing.js";
 
@@ -64,7 +64,7 @@ async function scriptedHub({ note }: { note: boolean }) {
     ws.on("message", (data) => {
       const msg = JSON.parse(data.toString());
       if (msg.type === "peer-hello") {
-        ws.send(JSON.stringify({ type: "peer-welcome", serverVersion: "1.0.0", extension: { version: "0.2.13" }, extensions: [{ version: "0.2.13" }], proof: proof(TOKEN, "server", msg.nonce) }));
+        ws.send(JSON.stringify({ type: "peer-welcome", serverVersion: "1.0.0", extension: { version: MIN_SEND_EXTENSION }, extensions: [{ version: MIN_SEND_EXTENSION }], proof: proof(TOKEN, "server", msg.nonce) }));
       } else if (msg.type === "request") {
         if (note) ws.send(JSON.stringify({ type: "drained" }));
         ws.close(1001, "going away");
@@ -142,7 +142,7 @@ describe("#112: the hub drains when its session ends", { timeout: 15_000 }, () =
     const hub = await h.session();
     const peer = await h.session();
     // A confirmation window nobody clicks.
-    const ext = await h.extension({ version: "0.2.13", handle: (req) => (req.method === "requestSend" ? never() : {}) });
+    const ext = await h.extension({ version: MIN_SEND_EXTENSION, handle: (req) => (req.method === "requestSend" ? never() : {}) });
     await until(() => hub.connected && peer.connected, 3_000, "hub and peer connected");
     const firstSocket = ext.ws;
 

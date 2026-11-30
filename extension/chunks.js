@@ -2,7 +2,7 @@
 // Chrome passes at most 1 MB per message from a host, so the host sends a larger one as
 // {type:"chunk", id, seq, last, data}, `data` being a slice of the message's JSON text and `seq`
 // counting from 0. A set that is incomplete after CHUNK_TTL_MS, arrives out of order or grows
-// past CHUNK_MAX_CHARS is dropped.
+// past CHUNK_MAX_CHARS is dropped, as is the oldest set when MAX_CHUNK_SETS are already in progress.
 //
 // Ported from mcp-newoutlook extension/chunks.js (Reassembler; commit df54b52). The limit is the
 // largest message this extension takes (its hello's maxMessageBytes).
@@ -20,16 +20,24 @@ export const MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
 export const CHUNK_MAX_CHARS = MAX_MESSAGE_BYTES;
 /** How long a set may take to arrive completely. */
 export const CHUNK_TTL_MS = 60_000;
+/**
+ * The most sets in progress at once (#195). The host sends one message's slices one after the
+ * other, so one set at a time is the rule; a set started beyond this drops the oldest, which
+ * would otherwise hold its slices (up to CHUNK_MAX_CHARS each) until its CHUNK_TTL_MS ends.
+ */
+export const MAX_CHUNK_SETS = 8;
 
 export class Reassembler {
-  /** id -> { parts, next, size, timer, dropped } */
+  /** id -> { parts, next, size, timer, dropped }, oldest first */
   #sets = new Map();
   #maxChars;
   #ttlMs;
+  #maxSets;
 
-  constructor({ maxChars = CHUNK_MAX_CHARS, ttlMs = CHUNK_TTL_MS } = {}) {
+  constructor({ maxChars = CHUNK_MAX_CHARS, ttlMs = CHUNK_TTL_MS, maxSets = MAX_CHUNK_SETS } = {}) {
     this.#maxChars = maxChars;
     this.#ttlMs = ttlMs;
+    this.#maxSets = Math.max(1, maxSets);
   }
 
   /** Adds one chunk; returns the whole message's text when this slice completes it, else null. */
@@ -39,6 +47,11 @@ export class Reassembler {
     let set = this.#sets.get(id);
     if (!set) {
       if (seq !== 0) return null; // the start of this set is missing (or it was dropped and forgotten)
+      // At the cap: the oldest set goes (Map keeps insertion order), and its later slices are ignored.
+      while (this.#sets.size >= this.#maxSets) {
+        const [oldId, oldSet] = this.#sets.entries().next().value;
+        this.#forget(oldId, oldSet);
+      }
       set = { parts: [], next: 0, size: 0, dropped: false, timer: setTimeout(() => this.#forget(id, set), this.#ttlMs) };
       this.#sets.set(id, set);
     }

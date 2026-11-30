@@ -187,8 +187,13 @@ function fakeChrome(answer) {
       onRemoved: event(),
     },
     windows: { create: async () => ({ id: 1, tabs: [] }), remove: async () => {}, onRemoved: event() },
-    // As Chrome: the function runs from its source in the page, with the page's fetch.
-    scripting: { executeScript: async ({ func, args: a }) => [{ result: await new Function("fetch", `return (${func.toString()})`)(fetch)(...a) }] },
+    // As Chrome: the function runs from its source in the page, with the page's fetch and location (#189).
+    scripting: {
+      executeScript: async ({ target, func, args: a }) => {
+        const location = new URL(tabs.find((t) => t.id === target.tabId).url);
+        return [{ result: await new Function("fetch", "location", `return (${func.toString()})`)(fetch, location)(...a) }];
+      },
+    },
     alarms: { create() {}, onAlarm: event() },
   };
 }

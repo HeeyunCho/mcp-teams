@@ -43,11 +43,12 @@ export function proof(token: string, role: ProofRole, nonce: string): string {
 }
 
 /** The proof role for `side` on a connection of kind `via`: its socket label on the hub socket. */
-function proofRole(side: "client" | "server", via: Via): ProofRole {
+export function proofRole(side: "client" | "server", via: Via): ProofRole {
   return via === "socket" ? `${side}:socket` : side;
 }
 
-function sameProof(a: unknown, b: string): boolean {
+/** Compares a proof in constant time; false for anything but a string of the same length. */
+export function sameProof(a: unknown, b: string): boolean {
   if (typeof a !== "string") return false;
   const x = Buffer.from(a);
   const y = Buffer.from(b);
@@ -55,6 +56,25 @@ function sameProof(a: unknown, b: string): boolean {
 }
 
 const newNonce = () => randomBytes(24).toString("base64url");
+
+/**
+ * The client's half of the handshake on a connection of kind `via`, shared by a server joining a
+ * hub (join), the native host nudging an older TCP hub (nudgeTcpHub) and a relaying host (relay in
+ * src/hub.ts): its own nonce, the proof that answers the hub's challenge, and the check that the
+ * (peer-)welcome proves that nonce. Each says what it sends around these.
+ */
+export function clientHandshake(token: string, via: Via) {
+  const nonce = newNonce();
+  return {
+    nonce,
+    /** The hub's nonce when `msg` is a challenge; undefined otherwise. */
+    challengeOf: (msg: any): string | undefined => (msg?.type === "challenge" && typeof msg.nonce === "string" ? msg.nonce : undefined),
+    /** What a hello or peer-hello carries for `challenge`: the proof, and this side's nonce for the welcome to prove. */
+    answer: (challenge: string) => ({ proof: proof(token, proofRole("client", via), challenge), nonce }),
+    /** Whether a welcome or peer-welcome proves this side's nonce. */
+    proven: (msg: any): boolean => sameProof(msg?.proof, proof(token, proofRole("server", via), nonce)),
+  };
+}
 
 export interface ExtensionInfo {
   version: string;
@@ -76,6 +96,22 @@ export interface ExtensionInfo {
    */
   transport?: "native" | "websocket";
 }
+
+/**
+ * The native host's refusals of an extension on its TCP port (#195): how many since it started,
+ * and when the last one was (ISO time). Sent to peers in peer-welcome and ext-state as
+ * `refusedOnPort`; peers from before #195 ignore it.
+ */
+export interface PortRefusals {
+  count: number;
+  last: string;
+}
+
+/** A peer-welcome's or ext-state's refusedOnPort, when it has that shape. */
+const portRefusalsOf = (msg: any): PortRefusals | undefined => {
+  const r = msg?.refusedOnPort;
+  return Number.isInteger(r?.count) && r.count > 0 && typeof r.last === "string" ? { count: r.count, last: r.last } : undefined;
+};
 
 /**
  * What one side of the bridge tells the other it can do (#115), in hello, peer-hello, welcome and
@@ -181,6 +217,13 @@ export const MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
  * quarter with eight browsers).
  */
 export const PRE_WELCOME_MAX_BYTES = 32 * 1024;
+
+/**
+ * The middle of the quick retry after an ex-hub refused this server's peer-hello with 1012 (150-450
+ * ms with the role=none retry's ±50% jitter): a hand-over ends in well under a second. Each further 1012
+ * in a row doubles it, up to retryMaxMs (#242).
+ */
+const HUB_RESTART_MS = 300;
 
 /** Sizes and timings of the bridge. Tests shorten them; the server uses the defaults. */
 export interface BridgeTimings {
@@ -323,7 +366,13 @@ export const MIN_SEND_EXTENSION = EXTENSION_FEATURES.cancelSend;
  */
 export const MIN_EXTENSION = "0.1.0";
 
-const isVersion = (v: unknown): v is string => typeof v === "string" && /^\d+\.\d+\.\d+$/.test(v);
+/**
+ * True for a version the bridge can compare: exactly three dot-separated whole numbers (x.y.z,
+ * as every mcp-teams release and extension has). Chrome allows a manifest version of 1 to 4 parts
+ * ("1", "1.2", "1.2.3.4"): those, and anything else (a dev build's "dev", "1.2.3-beta"), are
+ * unreadable, so isNewer never counts them newer or older and they have no features by version.
+ */
+export const isReadableVersion = (v: unknown): v is string => typeof v === "string" && /^\d+\.\d+\.\d+$/.test(v);
 
 type Declaring = Pick<ExtensionInfo, "version" | "capabilities">;
 
@@ -335,7 +384,7 @@ export function featuresOfExtension(e: Declaring | undefined): string[] {
   const declared = e?.capabilities?.features ?? [];
   if (declared.length) return declared;
   const version = e?.version;
-  return isVersion(version) ? Object.keys(EXTENSION_FEATURES).filter((f) => !isNewer(EXTENSION_FEATURES[f], version)) : [];
+  return isReadableVersion(version) ? Object.keys(EXTENSION_FEATURES).filter((f) => !isNewer(EXTENSION_FEATURES[f], version)) : [];
 }
 
 /** The checked features (EXTENSION_FEATURES) an extension lacks. */
@@ -360,15 +409,23 @@ export const NOT_SENT = Object.freeze({
   cancelled: "Cancelled while it waited for its turn; it was not sent.",
   waitedOut: (running: number) =>
     `Busy: this call waited its whole time limit for a turn (${running} calls at once run on the Teams tab, shared between AI sessions) and was not sent; try again shortly.`,
-  gone: "The connection to the browser extension closed before this call's turn came; it was not sent. Try again.",
+  /**
+   * The connection the call was to go out on was gone before it was sent: the browser extension's
+   * (closed or replaced) or a peer's to its hub, or the hub restarted or shut down (dropTurns, #172's
+   * checks). #188: worded so it is true for each.
+   */
+  gone: "The connection this call was to go out on (to the browser extension, or to the mcp-teams hub) closed or restarted before it was sent; it was not sent. Try again.",
   /**
    * A call that came while the hub drains before it closes (#112), or one a peer still had on its
    * way to a hub that said it had answered everything it accepted (its {type:"drained"} note).
    */
   hubClosing: "The mcp-teams hub is closing (the AI session that ran it ended); this call was not sent. Try again in a few seconds.",
-  /** A send on an extension that can't close its confirmation window when the send is withdrawn. */
-  extensionTooOld: (version: unknown) =>
-    `Nothing was sent: the browser extension (${String(version)}) doesn't declare cancelSend (for one that declares no features: it is older than ${MIN_SEND_EXTENSION}), so it can't close its confirmation window when the AI stops waiting, and a late click could still post. ${UPDATE_EXTENSION} Then send again.`,
+  /**
+   * A send on an extension that can't close its confirmation window when the send is withdrawn.
+   * `browser`: the one it runs in (ExtensionInfo.browser), named when the extension said it.
+   */
+  extensionTooOld: (version: unknown, browser?: unknown) =>
+    `Nothing was sent: the ${typeof browser === "string" && browser.trim() ? browser.trim() : "browser"} extension (${String(version)}) doesn't declare cancelSend (for one that declares no features: it is older than ${MIN_SEND_EXTENSION}), so it can't close its confirmation window when the AI stops waiting, and a late click could still post. ${UPDATE_EXTENSION} Then send again.`,
   /** Any call but status and reload, on an extension below MIN_EXTENSION (#219). */
   extensionUnsupported: (version: unknown) => `Nothing was sent: ${unsupportedExtension(version)}`,
 });
@@ -383,11 +440,17 @@ export function closesSendWindow(e: Declaring | undefined): boolean {
   return featuresOfExtension(e).includes("cancelSend");
 }
 
-/** The version to name when a send is refused: of the extensions that can't close the window, the oldest (an unreadable one first). */
-function oldestTooOld(extensions: ExtensionInfo[]): string {
-  const tooOld = extensions.filter((e) => !closesSendWindow(e)).map((e) => e.version);
-  const unreadable = tooOld.find((v) => !/^\d+\.\d+\.\d+$/.test(v));
-  return unreadable ?? tooOld.reduce<string | undefined>((a, v) => (a === undefined || isNewer(a, v) ? v : a), undefined) ?? "unknown";
+/**
+ * The extension to name when a send is refused: of those that can't close the window, one whose
+ * version can't be read, else the oldest (the first of equals). Undefined when there are none.
+ */
+function oldestTooOld(extensions: ExtensionInfo[]): ExtensionInfo | undefined {
+  const tooOld = extensions.filter((e) => !closesSendWindow(e));
+  const unreadable = tooOld.find((e) => !isReadableVersion(e.version));
+  if (unreadable) return unreadable;
+  let oldest: ExtensionInfo | undefined;
+  for (const e of tooOld) if (!oldest || isNewer(oldest.version, e.version)) oldest = e;
+  return oldest;
 }
 
 /**
@@ -491,9 +554,9 @@ export function isLostCall(message: string): boolean {
 
 const cancelledError = () => new Error(LOST_CALL.withdrawn);
 
-/** True when version a is newer than b (x.y.z; anything else never counts as newer). */
+/** True when version a is newer than b; a version isReadableVersion refuses never counts as newer or older. */
 export function isNewer(a: unknown, b: unknown): boolean {
-  const parse = (v: unknown) => (typeof v === "string" && /^\d+\.\d+\.\d+$/.test(v) ? v.split(".").map(Number) : null);
+  const parse = (v: unknown) => (isReadableVersion(v) ? v.split(".").map(Number) : null);
   const x = parse(a);
   const y = parse(b);
   if (!x || !y) return false;
@@ -774,6 +837,16 @@ export class ExtensionBridge {
   /** Peer only: what that hub declared in peer-welcome (#115); no features for a hub from before #115. */
   hubCapabilities?: Capabilities;
   /**
+   * The native host refusing an extension on its TCP port (4403, #123 decision 9, #195): how many
+   * times since it started, and when last (ISO). The host's own count; a peer's is its hub's, from
+   * peer-welcome and ext-state. Undefined before any refusal, and on a hub that isn't the host.
+   */
+  get refusedOnPort(): PortRefusals | undefined {
+    return this.role === "peer" ? this.hubRefusals : this.isHost ? this.refusals : undefined;
+  }
+  private refusals?: PortRefusals; // the native host: its own
+  private hubRefusals?: PortRefusals; // peer: its hub's
+  /**
    * Peer only: whether that hub checks the browser it picks for a send (#22); hubs before it don't.
    * Its "checksSend" feature, or the bare checksSend: true of hubs before #115.
    */
@@ -802,6 +875,7 @@ export class ExtensionBridge {
   private retry?: NodeJS.Timeout;
   private retryBackoffMs?: number; // the next role=none wait before jitter; unset: retryMs
   private hubRestarting = false; // the TCP hub refused our peer-hello with 1012: it just handed over (#230)
+  private restartBackoffMs?: number; // the next wait after a 1012 before jitter; unset: HUB_RESTART_MS (#242)
   private closed = false;
   private steppingDown = false;
   /** Hub: its session ended and it drains before closing (#112); it starts no new call. */
@@ -940,16 +1014,29 @@ export class ExtensionBridge {
     if (await this.join(this.tcpTransport)) return (this.setRole("peer"), this.watchHost());
     this.role = "none";
     clearTimeout(this.retry);
+    let wait: number;
     if (this.hubRestarting) {
+      // An ex-hub refused our peer-hello with 1012: the first time, it is handing over and the new
+      // hub is there in a moment, so retry about as quickly as after a hub that closed (150-450 ms). If
+      // it keeps refusing (a stuck ex-hub), back off from there, as below (#242).
       this.hubRestarting = false;
-      this.retry = setTimeout(() => void this.start(), 100 + Math.random() * 400);
-      return void this.retry.unref();
+      [wait, this.restartBackoffMs] = this.backoff(this.restartBackoffMs, HUB_RESTART_MS);
+    } else {
+      this.restartBackoffMs = undefined; // a run of 1012s is over
+      [wait, this.retryBackoffMs] = this.backoff(this.retryBackoffMs, this.opts.retryMs);
     }
-    const backoff = this.retryBackoffMs ?? this.opts.retryMs;
-    this.retryBackoffMs = Math.min(backoff * 2, this.opts.retryMaxMs);
-    // ±50% jitter, so a dozen servers don't retry in step; no wait exceeds retryMaxMs (#171).
-    this.retry = setTimeout(() => void this.start(), Math.min(backoff * (0.5 + this.random()), this.opts.retryMaxMs));
+    this.retry = setTimeout(() => void this.start(), wait);
     this.retry.unref();
+  }
+
+  /**
+   * A retry's wait and the next one's before jitter: `next` (unset: `first`) with ±50% jitter, so a
+   * dozen servers don't retry in step, doubling after each failed attempt; no wait exceeds
+   * retryMaxMs (#171). setRole() starts both backoffs again.
+   */
+  private backoff(next: number | undefined, first: number): [wait: number, next: number] {
+    const base = next ?? first;
+    return [Math.min(base * (0.5 + this.random()), this.opts.retryMaxMs), Math.min(base * 2, this.opts.retryMaxMs)];
   }
 
   get connected(): boolean {
@@ -962,6 +1049,7 @@ export class ExtensionBridge {
     this.role = role;
     this.listenError = undefined;
     this.retryBackoffMs = undefined;
+    this.restartBackoffMs = undefined;
   }
 
   // ------------------------------------------------------------------ hub
@@ -1055,7 +1143,7 @@ export class ExtensionBridge {
     return new Promise((resolve) => {
       const { socket: ws, welcomed } = this.tcpTransport.connect();
       this.nudging = ws;
-      const nonce = newNonce();
+      const handshake = clientHandshake(this.token, "tcp");
       let challenged = false;
       let older = false;
       const timer = setTimeout(() => ws.terminate(), this.opts.joinTimeoutMs);
@@ -1066,12 +1154,13 @@ export class ExtensionBridge {
         } catch {
           return;
         }
-        if (msg?.type === "challenge" && !challenged && typeof msg.nonce === "string") {
+        const challenge = handshake.challengeOf(msg);
+        if (challenge !== undefined && !challenged) {
           challenged = true;
-          ws.send(JSON.stringify({ type: "peer-hello", proof: proof(this.token, "client", msg.nonce), nonce, version: this.serverVersion, capabilities: this.capabilities }));
+          ws.send(JSON.stringify({ type: "peer-hello", ...handshake.answer(challenge), version: this.serverVersion, capabilities: this.capabilities }));
         } else if (msg?.type === "peer-welcome" && !older) {
           clearTimeout(timer);
-          if (!challenged || !sameProof(msg.proof, proof(this.token, "server", nonce)) || !isNewer(this.serverVersion, msg.serverVersion)) return void ws.close(1000, "not now");
+          if (!challenged || !handshake.proven(msg) || !isNewer(this.serverVersion, msg.serverVersion)) return void ws.close(1000, "not now");
           // Proven: what this (idle) peer gets from now on may be large (#288). Today it only gets
           // ext-state (about 2.4 KB with eight browsers) before it hands over, so no test needs the
           // raise here; it is for a hub that sends it more, and so the two joins stay alike.
@@ -1131,6 +1220,9 @@ export class ExtensionBridge {
         // its TCP port it serves peers only (ADR decision 4, #123 decision 9).
         if (via === "tcp" && this.isHost && msg.type === "hello") {
           this.native.onEvent?.("refused", { reason: "extension on the TCP port" });
+          // Its peers' get_version says so too (#195): hub.log alone reaches nobody.
+          this.refusals = { count: (this.refusals?.count ?? 0) + 1, last: new Date().toISOString() };
+          this.broadcastState();
           return void this.refuse(ws, 4403, "extensions connect to the native host by native messaging");
         }
         if (via === "native" && msg.type !== "hello") return void this.refuse(ws, 4401, "bad token");
@@ -1347,6 +1439,7 @@ export class ExtensionBridge {
         capabilities: this.capabilities,
         // Peers from before #115 read this instead of the "checksSend" feature.
         checksSend: true,
+        ...this.refusalsField,
         ...welcome,
       }),
     );
@@ -1472,8 +1565,13 @@ export class ExtensionBridge {
       .finally(() => calls.delete(msg.id));
   }
 
+  /** The native host's refusals for peer-welcome and ext-state (#195); nothing before the first. */
+  private get refusalsField(): { refusedOnPort?: PortRefusals } {
+    return this.refusals ? { refusedOnPort: this.refusals } : {};
+  }
+
   private broadcastState() {
-    const state = JSON.stringify({ type: "ext-state", extension: this.extension ?? null, extensions: this.extensions });
+    const state = JSON.stringify({ type: "ext-state", extension: this.extension ?? null, extensions: this.extensions, ...this.refusalsField });
     for (const peer of this.peers) this.sendToPeer(peer, state);
   }
 
@@ -1614,7 +1712,7 @@ export class ExtensionBridge {
       let joined = false;
       let challenged = false;
       let forged = false;
-      const nonce = newNonce();
+      const handshake = clientHandshake(this.token, transport.kind);
       const timer = setTimeout(() => ws.terminate(), this.opts.joinTimeoutMs);
       // A hub that declares heartbeatMs pings that often. When its pings stop for 2 periods, never
       // under 2 s (a busy machine runs timers late), the hub is suspended or hung: its calls fail
@@ -1651,14 +1749,13 @@ export class ExtensionBridge {
           return;
         }
         if (!msg || typeof msg !== "object") return;
-        if (msg.type === "challenge" && !challenged && typeof msg.nonce === "string") {
+        const challenge = handshake.challengeOf(msg);
+        if (challenge !== undefined && !challenged) {
           challenged = true;
-          ws.send(
-            JSON.stringify({ type: "peer-hello", proof: proof(this.token, proofRole("client", transport.kind), msg.nonce), nonce, version: this.serverVersion, capabilities: this.capabilities }),
-          );
+          ws.send(JSON.stringify({ type: "peer-hello", ...handshake.answer(challenge), version: this.serverVersion, capabilities: this.capabilities }));
         } else if (msg.type === "peer-welcome" && !joined && !discarded) {
           // Only the real hub can answer our nonce; never forward calls to anything else.
-          if (!challenged || !sameProof(msg.proof, proof(this.token, proofRole("server", transport.kind), nonce))) {
+          if (!challenged || !handshake.proven(msg)) {
             forged = true;
             return void ws.terminate();
           }
@@ -1682,8 +1779,9 @@ export class ExtensionBridge {
           this.hubChecksSend = this.hubCapabilities.features.includes("checksSend") || msg.checksSend === true;
           this.extension = msg.extension ?? undefined;
           this.extensions = msg.extensions ?? (msg.extension ? [msg.extension] : []);
+          this.hubRefusals = portRefusalsOf(msg);
           this.reportExtensions();
-          heartbeatMs = Number(msg.heartbeatMs) > 0 ? Number(msg.heartbeatMs) : 0;
+          heartbeatMs =Number(msg.heartbeatMs) > 0 ? Number(msg.heartbeatMs) : 0;
           if (heartbeatMs) watch();
           resolve(true);
         } else if (msg.type === "drained" && joined && this.hub === ws) {
@@ -1691,6 +1789,7 @@ export class ExtensionBridge {
         } else if (msg.type === "ext-state") {
           this.extension = msg.extension ?? undefined;
           this.extensions = msg.extensions ?? (msg.extension ? [msg.extension] : []);
+          this.hubRefusals = portRefusalsOf(msg);
           this.reportExtensions();
         } else if (msg.type === "response" && typeof msg.id === "string") {
           this.settle(msg);
@@ -1730,6 +1829,7 @@ export class ExtensionBridge {
         this.hubVersion = undefined;
         this.hubCapabilities = undefined;
         this.hubChecksSend = false;
+        this.hubRefusals = undefined;
         this.extension = undefined;
         this.extensions = [];
         this.report("hub-closed", { code, reason: silent ? "hub-silent" : undefined });
@@ -1826,8 +1926,18 @@ export class ExtensionBridge {
     }
   }
 
+  /**
+   * On a peer: true when a send must be refused here. A hub that doesn't say it checks sends (one
+   * from before #22) relays them to a browser the peer can't foresee, so every browser it reported
+   * must close the window, and it must have reported one. A hub that checks is left to do so.
+   */
+  private peerMustRefuseSend(): boolean {
+    const everyOneCloses = this.extensions.length > 0 && this.extensions.every((e) => closesSendWindow(e));
+    return !this.hubChecksSend && !everyOneCloses;
+  }
+
   private async runCall<T>(session: BridgeSocket | null, method: string, params: unknown, timeoutMs: number, signal?: AbortSignal, deadline?: number): Promise<T> {
-    if (method === "reloadAll" && this.role === "hub") return this.reloadAll(timeoutMs) as Promise<T>;
+    if (method === "reloadAll" && this.role === "hub") return this.reloadAll(timeoutMs, signal) as Promise<T>;
     const target = this.role === "hub" ? await this.pickExtension(method) : this.role === "peer" ? this.hub : undefined;
     if (!this.connected || !target) {
       const reason =
@@ -1836,22 +1946,22 @@ export class ExtensionBridge {
           : `${NOT_READ.notConnected} Open Chrome or Edge with the mcp-teams extension installed (run \`mcp-teams setup\`).`;
       throw new Error(reason);
     }
-    // The picked browser can close while the others' status is awaited (#172): take no turn for it.
-    if (this.role === "hub" && (!this.sockets.has(target) || target.readyState !== OPEN)) throw new Error(NOT_SENT.gone);
+    // The browser the hub picked (none on a peer). It can close, or be replaced by its own
+    // reconnect, while the others' status is awaited (#172, #192): take no turn for it, and say
+    // it was not sent, as nothing was.
+    const picked = this.role === "hub" ? this.sockets.get(target) : undefined;
+    if (this.role === "hub" && (!picked || target.readyState !== OPEN)) throw new Error(NOT_SENT.gone);
     // #219: an extension below the floor answers status and reload only (so it can be updated).
-    const below = this.role === "hub" && !BELOW_FLOOR_ALLOWED.has(method) ? this.sockets.get(target) : undefined;
-    if (below && !extensionSupported(below)) throw new Error(NOT_SENT.extensionUnsupported(below.version));
+    if (picked && !BELOW_FLOOR_ALLOWED.has(method) && !extensionSupported(picked)) throw new Error(NOT_SENT.extensionUnsupported(picked.version));
     // A send opens a window that must close once nobody waits for it: an extension that ignores
     // cancel would leave it open for a late click. The hub checks the extension it picked (for its
-    // own sends and its peers'). A peer behind a hub that doesn't say it checks (one from before
-    // #22) checks what that hub reported: it can't know which browser the hub will pick, so every
-    // one must close the window.
+    // own sends and its peers'); a peer behind a hub from before #22 checks them all.
     if (method === "requestSend") {
-      if (this.role === "hub") {
-        const picked = this.sockets.get(target);
-        if (!closesSendWindow(picked)) throw new Error(NOT_SENT.extensionTooOld(picked?.version ?? "unknown"));
-      } else if (!this.hubChecksSend && (!this.extensions.length || !this.extensions.every((e) => closesSendWindow(e)))) {
-        throw new Error(NOT_SENT.extensionTooOld(oldestTooOld(this.extensions)));
+      if (picked) {
+        if (!closesSendWindow(picked)) throw new Error(NOT_SENT.extensionTooOld(picked.version, picked.browser));
+      } else if (this.peerMustRefuseSend()) {
+        const oldest = oldestTooOld(this.extensions);
+        throw new Error(NOT_SENT.extensionTooOld(oldest?.version ?? "unknown", oldest?.browser));
       }
     }
     let result: T;
@@ -1861,6 +1971,9 @@ export class ExtensionBridge {
       const turn: Turn = { queue: await this.takeTurn(target, session, end, signal), session, end, held: true };
       try {
         if (signal?.aborted) throw new Error(NOT_SENT.cancelled);
+        // A turn that came at (or after) the call's time limit: sending now would only wait 0 ms
+        // and report a lost call for a request nobody waited for (#188).
+        if (end <= Date.now()) throw new Error(NOT_SENT.waitedOut(turn.queue.max));
         result = await this.send<T>(target, method, params, timeoutMs, signal, end, turn);
       } finally {
         turn.done = true;
@@ -1918,10 +2031,10 @@ export class ExtensionBridge {
   }
 
   /** Hub: asks every connected browser's extension to reload itself. */
-  private async reloadAll(timeoutMs: number) {
+  private async reloadAll(timeoutMs: number, signal?: AbortSignal) {
     const open = [...this.sockets.keys()].filter((s) => s.readyState === OPEN);
     if (!open.length) throw new Error(NOT_READ.notConnected);
-    const results = await Promise.allSettled(open.map((s) => this.send(s, "reload", {}, timeoutMs)));
+    const results = await Promise.allSettled(open.map((s) => this.send(s, "reload", {}, timeoutMs, signal)));
     const failed = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
     if (failed.length === results.length) throw failed[0].reason;
     return { reloading: results.length - failed.length };
@@ -1987,17 +2100,32 @@ export class ExtensionBridge {
 
   /**
    * Has the extension reload itself from disk, then waits until it is connected again.
-   * Returns its version before and after.
+   * Returns its version before and after. `signal` (the tool's MCP cancellation) withdraws the
+   * reload request while it is unanswered, and once it is answered ends the wait for the
+   * reconnect; either way the call fails as cancelled.
    */
-  async reloadExtension(timeoutMs = 30_000): Promise<{ before: string | null; after: string }> {
+  async reloadExtension(timeoutMs = 30_000, signal?: AbortSignal): Promise<{ before: string | null; after: string }> {
     const before = this.extension?.version ?? null;
-    await this.call("reloadAll");
+    await this.call("reloadAll", {}, undefined, signal);
     // The extensions reload 250 ms after answering; wait for the old connections to go,
     // then for every browser to be back. Copies with another id are turned away (4409)
     // once ours is back, so only ours count when ours is connected.
     const ours = this.extensions.filter((e) => this.isOurs(e.origin)).length;
     const count = Math.max(1, ours || this.extensions.length);
-    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    // Waits `ms`, or fails as cancelled as soon as `signal` aborts (clearing its timer).
+    const sleep = (ms: number) =>
+      new Promise<void>((resolve, reject) => {
+        if (signal?.aborted) return reject(cancelledError());
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(cancelledError());
+        };
+        const timer = setTimeout(() => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve();
+        }, ms);
+        signal?.addEventListener("abort", onAbort, { once: true });
+      });
     await sleep(1_000);
     const end = Date.now() + timeoutMs;
     for (; Date.now() < end; await sleep(250)) {
@@ -2079,6 +2207,10 @@ export class ExtensionBridge {
     this.hub?.close();
     for (const s of this.sockets.keys()) s.close();
     for (const peer of this.peers) peer.close();
+    // And those still at their challenge, as stopServing does (#242): closing the listener leaves
+    // them open, for the OS to reset once the process ends.
+    for (const ws of this.handshaking) ws.close();
+    this.handshaking.clear();
     const listeners = this.listeners;
     this.listeners = [];
     this.tcpListener = undefined;

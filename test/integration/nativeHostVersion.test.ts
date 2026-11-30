@@ -2,19 +2,19 @@
 // exists (nvm, fnm moved it), so the browser can't start the host: run setup again. Only with
 // "nativeHost": true; off, get_version is as before. The tools against a scripted bridge, the
 // registrations in a temporary home.
-import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
-import { Client } from "@modelcontextprotocol/client";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ExtensionBridge } from "../../src/bridge.js";
 import { installNativeHost } from "../../src/nativehost.js";
-import { registerTools } from "../../src/tools.js";
-import { TOKEN } from "../helpers/bridgeHarness.js";
+import type { registerTools } from "../../src/tools.js";
+import { FAST, fakeExtension, TOKEN } from "../helpers/bridgeHarness.js";
+import { getVersion } from "../helpers/getVersion.js";
+import { until } from "../helpers/timing.js";
 
 let home: string;
 let hub: string;
-let client: Client | undefined;
 // The macOS layout on every host: it reads back the same anywhere (a .bat's paths need Windows).
 const where = () => ({ home, platform: "darwin" as const });
 const CHROME = ["Library", "Application Support", "Google", "Chrome"];
@@ -28,8 +28,6 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await client?.close();
-  client = undefined;
   rmSync(home, { recursive: true, force: true, maxRetries: 5 });
 });
 
@@ -44,14 +42,7 @@ const bridge = {
   call: () => Promise.reject(new Error("No Teams tab is open.")),
 } as unknown as Parameters<typeof registerTools>[1];
 
-async function version(nativeHost: boolean, read: Parameters<typeof installNativeHost>[0] = where()) {
-  const server = new McpServer({ name: "mcp-teams", version: "0.0.0" });
-  registerTools(server, bridge, { port: 0, token: TOKEN, nativeHost }, { nativeHost: read });
-  client = new Client({ name: "test", version: "0.0.0" });
-  const [a, b] = InMemoryTransport.createLinkedPair();
-  await Promise.all([server.connect(a), client.connect(b)]);
-  return JSON.parse(((await client.callTool({ name: "get_version", arguments: {} })) as { content: { text: string }[] }).content[0].text);
-}
+const version = (nativeHost: boolean, read: Parameters<typeof installNativeHost>[0] = where()) => getVersion(bridge, { port: 0, token: TOKEN, nativeHost }, { nativeHost: read });
 
 const fakeNode = () => {
   const node = join(home, "nvm", "v20", "bin", "node");
@@ -102,5 +93,62 @@ describe("#123: get_version and the native host's registration", () => {
       registered: [],
       hint: "The native host isn't registered with any browser, so the extension uses the local port. Run `npx mcp-teams setup` to register it.",
     });
+  });
+});
+
+// #195: with no extension connected, `transport` says so ("none") rather than null, and
+// configuredTransport says which one the config asks for, so "not connected" can be told apart
+// from "connected by an unknown transport".
+describe("#195: get_version's transport with no extension connected", () => {
+  it("#195: nativeHost off: transport none, configured websocket", async () => {
+    const v = await version(false);
+    expect([v.transport, v.configuredTransport]).toEqual(["none", "websocket"]);
+  });
+
+  it("#195: nativeHost on: transport none, configured native", async () => {
+    const v = await version(true);
+    expect([v.transport, v.configuredTransport]).toEqual(["none", "native"]);
+  });
+});
+
+// #195 (#123 decision 9): the native host refuses an extension on its TCP port (4403); until now
+// only hub.log said so. A server of the host shows the last refusal and how many there were in
+// get_version's native-host report. In-process: the host's bridge on a hub socket, a server joined
+// to it there, a fake extension on the host's TCP port.
+describe("#195: get_version reports the native host refusing an extension on the TCP port", () => {
+  const cleanups: (() => unknown)[] = [];
+  afterEach(async () => {
+    for (const c of cleanups.splice(0).reverse()) await c();
+  });
+
+  const tempSocket = () => {
+    const dir = mkdtempSync(join(tmpdir(), "mt-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    return process.platform === "win32" ? `\\\\.\\pipe\\${basename(dir)}` : join(dir, "hub.sock");
+  };
+  const started = async (b: ExtensionBridge) => (cleanups.push(() => b.close()), await b.start(), b);
+
+  it("#195: none before a refusal; then the count and the last one's time, on a server joined on the hub socket and on the host's TCP port", async () => {
+    const path = tempSocket();
+    const host = await started(new ExtensionBridge(0, TOKEN, "1.0.0", { ...FAST, hostSocket: path, features: ["native"], socketNeedsProof: false }));
+    await until(() => host.port > 0, 3_000, "the host's TCP listener");
+    const server = await started(new ExtensionBridge(host.port, TOKEN, "1.0.0", { ...FAST, hubSocket: path }));
+    expect(server.hubIsHost).toBe(true);
+    const nativeOn = (b: ExtensionBridge) => getVersion(b, { port: b.port, token: TOKEN, nativeHost: true }, { nativeHost: where() });
+    expect((await nativeOn(server)).nativeHost).not.toHaveProperty("refusedOnPort");
+
+    const before = Date.now();
+    await expect(fakeExtension(host.port, { reconnect: false })).rejects.toThrow(/extension refused \(4403\)/);
+    await expect(fakeExtension(host.port, { reconnect: false })).rejects.toThrow(/extension refused \(4403\)/);
+    await until(() => server.refusedOnPort?.count === 2, 3_000, "the server hearing of both refusals");
+    const { nativeHost } = await nativeOn(server);
+    expect(nativeHost.refusedOnPort).toEqual({ count: 2, last: expect.any(String), hint: expect.stringMatching(/native messaging/) });
+    expect(Date.parse(nativeHost.refusedOnPort.last)).toBeGreaterThanOrEqual(before - 1_000);
+    expect(Date.parse(nativeHost.refusedOnPort.last)).toBeLessThanOrEqual(Date.now());
+
+    // A server that joins later (here: one from before the host, on its TCP port) hears of them in its peer-welcome.
+    const late = await started(new ExtensionBridge(host.port, TOKEN, "1.0.0", FAST));
+    expect(late.role).toBe("peer");
+    expect((await nativeOn(late)).nativeHost.refusedOnPort).toMatchObject({ count: 2, last: nativeHost.refusedOnPort.last });
   });
 });

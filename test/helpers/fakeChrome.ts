@@ -364,8 +364,11 @@ export function createFakeChrome({
       if (!tabs.some((t) => t.id === target.tabId)) throw new Error(`No tab with id: ${target.tabId}.`);
       const waiting = frozen.get(target.tabId);
       if (waiting) await new Promise<void>((wake) => waiting.push(wake));
-      // Chrome runs the function from its source in the page, so it can use nothing of the worker.
-      const script = new Function("fetch", `return (${func.toString()})`)(fakeFetch(target.tabId));
+      // Chrome runs the function from its source in the page, so it can use nothing of the worker:
+      // only the page's fetch and its location (from the tab's URL as it is when the script runs).
+      const url = tabs.find((t) => t.id === target.tabId)?.url;
+      const location = url ? new URL(url) : undefined;
+      const script = new Function("fetch", "location", `return (${func.toString()})`)(fakeFetch(target.tabId), location);
       const scripts = runningScripts.get(target.tabId) ?? new Set();
       runningScripts.set(target.tabId, scripts);
       return new Promise((resolve, reject) => {
@@ -528,6 +531,8 @@ export interface Worker {
   pendingSendCount: () => number;
   /** How long the worker waits for a ping from a hub whose welcome declares no heartbeatMs. */
   HEARTBEAT_TIMEOUT_MS: number;
+  /** How long a connection attempt waits for its welcome before it counts as failed (#195). */
+  WELCOME_TIMEOUT_MS: number;
   /** The worker never connects again and leaves no retry waiting (tests only; see stopWorkers). */
   stopReconnecting: () => void;
   /**

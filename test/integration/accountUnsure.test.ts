@@ -3,20 +3,14 @@
 // Teams shows; while that can't be known, it doesn't go out: it is refused at once, with a time to
 // retry. Reads keep working, with a note. The real worker (extension/background.js) under a fake
 // chrome, the account showing through Teams' own requests; get_version through the real tools.
-import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
-import { Client } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { registerTools } from "../../src/tools.js";
-import { TOKEN } from "../helpers/bridgeHarness.js";
+import type { registerTools } from "../../src/tools.js";
 import { BASES, createFakeChrome, loadWorker, openedSockets, reply, TEAMS_ORIGIN, type FakeChrome, type SentRequest } from "../helpers/fakeChrome.js";
+import { getVersion as getVersionOf } from "../helpers/getVersion.js";
 import { fakeJwt } from "../helpers/jwt.js";
 import { until } from "../helpers/timing.js";
 
-let client: Client | undefined;
-
 afterEach(async () => {
-  await client?.close();
-  client = undefined;
   vi.useRealTimers();
   vi.unstubAllGlobals();
   openedSockets.length = 0;
@@ -141,12 +135,7 @@ async function getVersion(status: () => Promise<unknown>) {
     hubVersion: null,
     call: async (method: string) => (method === "status" ? status() : Promise.reject(new Error(`unexpected ${method}`))),
   } as unknown as Parameters<typeof registerTools>[1];
-  const server = new McpServer({ name: "mcp-teams", version: "0.0.0" });
-  registerTools(server, bridge, { port: 0, token: TOKEN });
-  client = new Client({ name: "test", version: "0.0.0" });
-  const [a, b] = InMemoryTransport.createLinkedPair();
-  await Promise.all([server.connect(a), client.connect(b)]);
-  return JSON.parse(((await client.callTool({ name: "get_version", arguments: {} })) as { content: { text: string }[] }).content[0].text);
+  return getVersionOf(bridge);
 }
 
 describe("#77: sends are refused while the account is unsure", () => {

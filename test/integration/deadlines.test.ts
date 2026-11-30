@@ -74,6 +74,16 @@ describe("deadlines", () => {
     expect(fake.sent).toHaveLength(0);
   });
 
+  it("#188: the time limit a request names is the time it was allowed (to the server's deadline), not its full timeoutMs", async () => {
+    const fake = createFakeChrome({ services: { csa: () => never() } });
+    const worker = await loadWorker(fake);
+    const replies: any[] = [];
+    // The server waited elsewhere first (for a turn): 400 ms of the call's 60 s are left.
+    await worker.dispatch({ type: "request", id: "r1", method: "listChats", params: {}, timeoutMs: 60_000, deadline: Date.now() + 400 }, (r) => replies.push(r));
+    expect(replies).toEqual([expect.objectContaining({ ok: false, error: expect.stringMatching(/time limit \(0\.[34] s\)/) })]);
+    expect(replies[0].error).not.toMatch(/60 s/);
+  });
+
   it("2.1: the hub passes a peer's deadline on to the extension, not a later one of its own", async () => {
     h = await bridgeHarness();
     await h.session();
@@ -121,6 +131,7 @@ describe("cancellation from the AI app", () => {
     ["search_transcripts", "searchTranscripts", { query: "budget" }],
     ["search_messages", "searchMessages", { query: "budget" }],
     ["find_people", "findPeople", { query: "Alex" }],
+    ["reload_extension", "reload", {}],
   ];
 
   it.each(TOOLS)("2.1: cancelling %s withdraws its extension call (%s)", async (tool, method, args) => {
@@ -143,4 +154,27 @@ describe("cancellation from the AI app", () => {
     expect(hub.inFlight.pending).toBe(0);
     await client.close();
   });
+
+  // The extension answered the reload and went away; the call now waits (up to 30 s) for it to be
+  // back. A cancel then ends that wait: in the first second, and in the polling after it (#188).
+  it.each([
+    ["in the first second", 0],
+    ["while it polls", 1_300],
+  ])("#188: cancelling reload_extension after the extension answered ends its wait for the reconnect (%s)", async (_, after) => {
+    h = await bridgeHarness();
+    const hub = await h.session();
+    let ext: Awaited<ReturnType<BridgeHarness["extension"]>> | undefined;
+    // Like chrome.runtime.reload(): it answers, then goes away (and doesn't come back here).
+    ext = await h.extension({ reconnect: false, handle: () => (setTimeout(() => void ext!.close(), 50), { reloading: true }) });
+    await until(() => hub.connected, 3_000, "the hub sees the extension");
+    const abort = new AbortController();
+    const reload = hub.reloadExtension(30_000, abort.signal);
+    reload.catch(() => {});
+    await until(() => !hub.connected, 3_000, "the extension answered and went away");
+    await sleep(after);
+    const start = Date.now();
+    abort.abort();
+    await expect(Promise.race([reload, sleep(3_000).then(() => "still waiting")])).rejects.toThrow(/Cancelled/);
+    expect(Date.now() - start).toBeLessThan(1_000);
+  }, 10_000);
 });
