@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { registerTools } from "../../src/tools.js";
 import { TOKEN } from "../helpers/bridgeHarness.js";
+import { readVersion } from "../helpers/getVersion.js";
 
 let root: string;
 let dist: string;
@@ -52,7 +53,7 @@ async function start(clock = { now: 0 }) {
   const c = client;
   return {
     clock,
-    version: async () => JSON.parse(((await c.callTool({ name: "get_version", arguments: {} })) as { content: { text: string }[] }).content[0].text),
+    version: () => readVersion(c),
     failing: async () => (await c.callTool({ name: "list_teams", arguments: {} })) as { isError?: boolean; content: { text: string }[] },
   };
 }

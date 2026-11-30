@@ -385,6 +385,32 @@ describe("77.1: read_messages never returns pages read as two accounts", () => {
     expect(fake.sent.map(tenantOf)).not.toContain("b");
   });
 
+  it("77.1: Teams switches to tenant b while the conversation is looked up, before page 1: the read is refused and no page is read", async () => {
+    let switched = false;
+    const services = pagedServices();
+    const fake = createFakeChrome({
+      captured: [],
+      services: {
+        ...services,
+        // The chat list (which looks the id up) is read as a; Teams switches to b before it answers.
+        csa: async (req: SentRequest) => {
+          if (!switched && tenantOf(req) === "a") {
+            switched = true;
+            await switchTo(fake, "b");
+          }
+          return services.csa(req);
+        },
+      },
+    });
+    const worker = await loadWorker(fake);
+    worker.registerListeners();
+    for (const s of ["csa", "chatsvc", "mt"] as const) await teamsRequest(fake, s, "a");
+
+    await expect(worker.handlers.readMessages({ conversation: CHAT, limit: 25 })).rejects.toThrow(CHANGED);
+    expect(switched).toBe(true);
+    expect(pageRequests(fake)).toEqual([]);
+  });
+
   it("77.1: a switch that lands while the last page's answer is still on its way: the read is refused", async () => {
     let release = () => {};
     const held = new Promise<void>((r) => (release = r));

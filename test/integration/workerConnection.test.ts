@@ -361,13 +361,7 @@ describe("#41: a request waiting for its turn back when its connection drops (#1
   }
 
   /** Waits until the worker runs no request: it then reloads into the newer version on disk. */
-  async function untilNothingRuns(worker: Worker, timeoutMs = 3_000) {
-    const t0 = performance.now();
-    while (!(await worker.reloadIfUpdatedOnDisk())) {
-      if (performance.now() - t0 > timeoutMs) throw new Error("timed out waiting for the request to end (it still holds off the reload)");
-      await new Promise((r) => setTimeout(r, 10));
-    }
-  }
+  const untilNothingRuns = (worker: Worker) => until(() => worker.reloadIfUpdatedOnDisk(), 3_000, "the request to end (it still holds off the reload)");
 
   /**
    * A worker on a scripted hub that sends list_chats with a turn (`turn: true`, #35); csa answers

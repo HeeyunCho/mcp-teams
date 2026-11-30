@@ -16,7 +16,7 @@
 // whose path is printed (removed when every run passed). Exits 1 if any run failed.
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { constants, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -47,6 +47,9 @@ export function parseArgs(argv) {
   return { ...opts, files };
 }
 
+/** The vitest copies running now, so a signal can end them before the script exits. */
+const copies = new Set();
+
 /** One `vitest run` of the files: per file passed or failed, and its output. */
 function runOnce(files, report) {
   return new Promise((done) => {
@@ -54,6 +57,8 @@ function runOnce(files, report) {
       cwd: root,
       stdio: ["ignore", "pipe", "pipe"],
     });
+    copies.add(c);
+    c.on("exit", () => copies.delete(c));
     let output = "";
     c.stdout.on("data", (d) => (output += d));
     c.stderr.on("data", (d) => (output += d));
@@ -75,7 +80,23 @@ async function main() {
   const out = mkdtempSync(join(tmpdir(), "mcp-teams-load-"));
   const busyLoops = Array.from({ length: busy }, () => spawn(process.execPath, ["-e", "for(;;){}"], { stdio: "ignore" }));
   const stopBusy = () => busyLoops.forEach((b) => b.kill());
-  for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => (stopBusy(), process.exit(130)));
+  // On a signal, end the busy loops and the vitest copies (SIGKILL after 5 s), wait for the
+  // copies to exit, then exit as the signal would have: 128 + its number (130, 143).
+  let stopping = false;
+  for (const sig of ["SIGINT", "SIGTERM"]) {
+    process.on(sig, async () => {
+      if (stopping) return;
+      stopping = true;
+      stopBusy();
+      const running = [...copies];
+      const ended = running.map((c) => new Promise((r) => (c.exitCode !== null || c.signalCode !== null ? r() : c.once("exit", r))));
+      running.forEach((c) => c.kill(sig));
+      const force = setTimeout(() => running.forEach((c) => c.kill("SIGKILL")), 5_000);
+      await Promise.all(ended);
+      clearTimeout(force);
+      process.exit(128 + constants.signals[sig]);
+    });
+  }
 
   console.log(`node ${process.version}; ${parallel} in parallel × ${rounds} rounds, ${busy} busy loops; ${names.join(", ")}`);
   const failures = new Map(names.map((n) => [n, 0]));

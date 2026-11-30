@@ -191,6 +191,8 @@ describe("77.2: a request is never sent again with the headers of an account tha
       },
     });
     fake.session.delete("oid");
+    // The clock stands still, so the gate the 429 shuts stays shut until the test moves the clock on.
+    vi.useFakeTimers({ toFake: ["Date"] });
     const worker = await loadWorker(fake);
     worker.registerListeners();
     await teamsSends(fake, bearer("alex", OLD));
@@ -198,6 +200,7 @@ describe("77.2: a request is never sent again with the headers of an account tha
     await read.atGate; // throttled, it waits out the 429 before sending again
 
     await teamsSends(fake, bearer("sam", SWITCHING));
+    vi.setSystemTime(Date.now() + 1_000); // the gate opens
 
     await expect(read.response).resolves.toMatchObject({ ok: false, error: expect.stringMatching(WAITED) });
     expect(fake.sent.map(accountOf)).toEqual(["alex"]); // the throttled one, never again
@@ -269,6 +272,8 @@ describe("77.2: a request is never sent again with the headers of an account tha
       },
     });
     fake.session.delete("oid");
+    // The clock stands still, so the gate the 429 shuts stays shut until the test moves the clock on.
+    vi.useFakeTimers({ toFake: ["Date"] });
     const worker = await loadWorker(fake);
     worker.registerListeners();
     await teamsSends(fake, bearer("alex", OLD));
@@ -281,6 +286,7 @@ describe("77.2: a request is never sent again with the headers of an account tha
     expect(csaReads(fake)).toBe(1);
 
     await teamsSends(fake, bearer("sam", SWITCHING));
+    vi.setSystemTime(Date.now() + 1_000); // the gate opens
 
     await expect(second.response).resolves.toMatchObject({ ok: false, error: expect.stringMatching(WAITED) });
     await expect(first.response).resolves.toMatchObject({ ok: false, error: expect.stringMatching(WAITED) });
