@@ -178,8 +178,9 @@ describe("#115: get_version shows both sides' capabilities and the transport", (
     const hub = await h.session();
     const v = await getVersion(hub);
     expect(v.capabilities).toEqual({ server: SERVER });
-    // #123: no extension, so no transport it connected by.
-    expect(v.transport).toBeNull();
+    // #123: no extension, so no transport it connected by; #195: said as "none", with the configured one.
+    expect(v.transport).toBe("none");
+    expect(v.configuredTransport).toBe("websocket");
   });
 });
 
