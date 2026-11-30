@@ -4,14 +4,12 @@
 // Ported from mcp-newoutlook test/system/nativehost.test.ts (commit c18139c).
 import { statSync } from "node:fs";
 import type { Socket } from "node:net";
-import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
-import { Client } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it } from "vitest";
-import { PRE_WELCOME_MAX_BYTES, proof, socketTransport, type BridgeSocket, type ExtensionBridge } from "../../src/bridge.js";
+import { PRE_WELCOME_MAX_BYTES, proof, socketTransport, type BridgeSocket } from "../../src/bridge.js";
 import { SERVER_VERSION } from "../../src/config.js";
 import { SIDELOADED_ORIGIN, trustedOrigins } from "../../src/extension.js";
-import { registerTools } from "../../src/tools.js";
 import { fakeExtension, TOKEN } from "../helpers/bridgeHarness.js";
+import { getVersion } from "../helpers/getVersion.js";
 import { nativeHarness, REAL_HEARTBEAT } from "../helpers/nativeHost.js";
 import { keyedProfile } from "../helpers/profile.js";
 import { stall, until } from "../helpers/timing.js";
@@ -21,18 +19,6 @@ afterEach(async () => {
   await h?.cleanup();
   h = undefined;
 });
-
-/** get_version through `bridge`'s tools, parsed. */
-async function getVersion(bridge: ExtensionBridge) {
-  const server = new McpServer({ name: "mcp-teams", version: "0.0.0" });
-  registerTools(server, bridge, { port: bridge.port, token: TOKEN });
-  const client = new Client({ name: "test", version: "0.0.0" });
-  const [a, b] = InMemoryTransport.createLinkedPair();
-  await Promise.all([server.connect(a), client.connect(b)]);
-  const r = (await client.callTool({ name: "get_version", arguments: {} })) as { content: { text: string }[] };
-  await client.close();
-  return JSON.parse(r.content[0].text);
-}
 
 const unixOnly = it.skipIf(process.platform === "win32");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

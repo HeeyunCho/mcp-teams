@@ -2,19 +2,17 @@
 // exists (nvm, fnm moved it), so the browser can't start the host: run setup again. Only with
 // "nativeHost": true; off, get_version is as before. The tools against a scripted bridge, the
 // registrations in a temporary home.
-import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
-import { Client } from "@modelcontextprotocol/client";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { installNativeHost } from "../../src/nativehost.js";
-import { registerTools } from "../../src/tools.js";
+import type { registerTools } from "../../src/tools.js";
 import { TOKEN } from "../helpers/bridgeHarness.js";
+import { getVersion } from "../helpers/getVersion.js";
 
 let home: string;
 let hub: string;
-let client: Client | undefined;
 // The macOS layout on every host: it reads back the same anywhere (a .bat's paths need Windows).
 const where = () => ({ home, platform: "darwin" as const });
 const CHROME = ["Library", "Application Support", "Google", "Chrome"];
@@ -28,8 +26,6 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await client?.close();
-  client = undefined;
   rmSync(home, { recursive: true, force: true, maxRetries: 5 });
 });
 
@@ -44,14 +40,7 @@ const bridge = {
   call: () => Promise.reject(new Error("No Teams tab is open.")),
 } as unknown as Parameters<typeof registerTools>[1];
 
-async function version(nativeHost: boolean, read: Parameters<typeof installNativeHost>[0] = where()) {
-  const server = new McpServer({ name: "mcp-teams", version: "0.0.0" });
-  registerTools(server, bridge, { port: 0, token: TOKEN, nativeHost }, { nativeHost: read });
-  client = new Client({ name: "test", version: "0.0.0" });
-  const [a, b] = InMemoryTransport.createLinkedPair();
-  await Promise.all([server.connect(a), client.connect(b)]);
-  return JSON.parse(((await client.callTool({ name: "get_version", arguments: {} })) as { content: { text: string }[] }).content[0].text);
-}
+const version = (nativeHost: boolean, read: Parameters<typeof installNativeHost>[0] = where()) => getVersion(bridge, { port: 0, token: TOKEN, nativeHost }, { nativeHost: read });
 
 const fakeNode = () => {
   const node = join(home, "nvm", "v20", "bin", "node");

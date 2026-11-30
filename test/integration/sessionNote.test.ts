@@ -1,17 +1,11 @@
 // #103: with a Teams tab open but no chat session captured, get_version says which case it looks like
 // (stuck at sign-in, asleep, or a call the capture missed), from the extension's last calls. The tools
 // against a scripted bridge whose extension answers status with the given object.
-import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
-import { Client } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { registerTools } from "../../src/tools.js";
-import { TOKEN } from "../helpers/bridgeHarness.js";
-
-let client: Client | undefined;
+import type { registerTools } from "../../src/tools.js";
+import { getVersion as getVersionOf } from "../helpers/getVersion.js";
 
 afterEach(async () => {
-  await client?.close();
-  client = undefined;
   vi.useRealTimers();
 });
 
@@ -29,12 +23,7 @@ async function getVersion(status: object, now: string) {
     hubVersion: null,
     call: async (method: string) => (method === "status" ? status : Promise.reject(new Error(`unexpected ${method}`))),
   } as unknown as Parameters<typeof registerTools>[1];
-  const server = new McpServer({ name: "mcp-teams", version: "0.0.0" });
-  registerTools(server, bridge, { port: 0, token: TOKEN });
-  client = new Client({ name: "test", version: "0.0.0" });
-  const [a, b] = InMemoryTransport.createLinkedPair();
-  await Promise.all([server.connect(a), client.connect(b)]);
-  return JSON.parse(((await client.callTool({ name: "get_version", arguments: {} })) as { content: { text: string }[] }).content[0].text);
+  return getVersionOf(bridge);
 }
 
 const noServices = { chatsvc: null, csa: null, mt: null, substrate: null };
@@ -126,10 +115,8 @@ describe("#103: get_version names why there is no session", () => {
       sessions: [{ sessionCaptured: true }],
     };
     expect(await getVersion(captured, "2026-10-01T10:00:10Z")).not.toHaveProperty("note");
-    await client?.close();
     const noTab = { ...uncaptured({ lastTeamsCall: null, lastSignedInCall: null }), teamsTabs: 0 };
     expect(await getVersion(noTab, "2026-10-01T10:00:10Z")).not.toHaveProperty("note");
-    await client?.close();
     expect(await getVersion({ extensionVersion: "0.3.43", teamsTabs: 1, sessions: [{ sessionCaptured: false }], services: noServices }, "2026-10-01T10:00:10Z")).not.toHaveProperty(
       "note",
     );
