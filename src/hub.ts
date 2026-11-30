@@ -50,9 +50,10 @@ const AUTH_TIMEOUT_MS = envMs("TEAMS_MCP_HUB_AUTH_TIMEOUT_MS") ?? DEFAULT_BRIDGE
  * host exits rather than grow its memory, and the extension connects again. Dropping instead would
  * lose answers without a word. 1 MB is Chrome's own limit for one message to the extension.
  *
- * After a takeover (the holder it relayed to went away) the extension still answers that holder's
- * requests, and one answer may be up to MAX_FROM_EXTENSION_BYTES: then it holds up to that much
- * more than MAX_HELD_BYTES (#195), and the deadline bounds how long they are held.
+ * After a relaying host moves to another holder (the one it relayed to went away) the extension
+ * still answers the old holder's requests, and one answer may be up to MAX_FROM_EXTENSION_BYTES:
+ * then the host holds up to that much more than MAX_HELD_BYTES (#195), and the deadline bounds how
+ * long they are held.
  */
 const MAX_HELD_FRAMES = 64;
 const MAX_HELD_BYTES = 1024 * 1024;
@@ -236,10 +237,10 @@ let relaySocket: BridgeSocket | undefined;
  * program of the same user could read the token anyway. Nothing else reaches the holder, and
  * nothing of its reaches the extension, until its welcome proves this host's own nonce.
  *
- * takeover: the host relayed (or served) before, so the extension may still send answers to
+ * relayedBefore: the host relayed before, so the extension may still send answers to
  * requests from then: it may hold one such answer (MAX_FROM_EXTENSION_BYTES) beyond MAX_HELD_BYTES (#195).
  */
-function relay(pending: Buffer[], takeover: boolean): Promise<number> {
+function relay(pending: Buffer[], relayedBefore: boolean): Promise<number> {
   return new Promise((resolve) => {
     // At most PRE_WELCOME_MAX_BYTES from the holder until its welcome is proven (#288).
     const { socket: ws, welcomed } = socketTransport({ path: socketPath, maxMessageBytes: MAX_MESSAGE_BYTES }).connect();
@@ -279,7 +280,7 @@ function relay(pending: Buffer[], takeover: boolean): Promise<number> {
       waiting.push(f);
       held += f.length;
       // Not one buffer more for a holder that never proves itself (see MAX_HELD_FRAMES).
-      if (waiting.length > MAX_HELD_FRAMES || held > (takeover ? MAX_FROM_EXTENSION_BYTES : 0) + MAX_HELD_BYTES) refuse("the extension sent too much before the hub socket's holder proved itself");
+      if (waiting.length > MAX_HELD_FRAMES || held > (relayedBefore ? MAX_FROM_EXTENSION_BYTES : 0) + MAX_HELD_BYTES) refuse("the extension sent too much before the hub socket's holder proved itself");
     };
     const refuse = (reason = "the hub socket's holder failed its proof") => {
       log("exit", { reason });

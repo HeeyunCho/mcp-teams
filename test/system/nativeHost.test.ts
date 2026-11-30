@@ -507,13 +507,13 @@ describe("#123: the native host", { timeout: 30_000 }, () => {
       expect(ext.welcome).toMatchObject({ type: "welcome" });
       await until(() => second !== undefined, 8_000, "the hello again, at the second holder");
       // An answer to a request of the holder that went away, then a small one, before the welcome.
-      ext.send(bigAnswer("across-takeover"));
+      ext.send(bigAnswer("from-the-first-holder"));
       ext.send({ type: "response", id: "small", ok: true, result: {} });
       await sleep(500);
       expect(ext.exitCode, h.logText()).toBeUndefined();
       second!.conn.send(JSON.stringify({ type: "welcome", serverVersion: SERVER_VERSION, proof: proof(TOKEN, "server:socket", second!.nonce) }));
       await until(() => squatter.got.some((m) => m.id === "small"), 8_000, "the held answers, passed on");
-      expect(squatter.got.filter((m) => m.type === "response").map((m) => m.id)).toEqual(["across-takeover", "small"]);
+      expect(squatter.got.filter((m) => m.type === "response").map((m) => m.id)).toEqual(["from-the-first-holder", "small"]);
       expect(ext.exitCode).toBeUndefined();
     } finally {
       // The relaying host still runs (and would relay to the holder again): end it first, so the
@@ -523,7 +523,7 @@ describe("#123: the native host", { timeout: 30_000 }, () => {
     }
   });
 
-  it("#195 review: across a takeover a relaying host still holds at most one answer of MAX_FROM_EXTENSION_BYTES (plus 1 MB), then exits", { timeout: 60_000 }, async () => {
+  it("#195 review: once it moves to another holder a relaying host still holds at most one answer of MAX_FROM_EXTENSION_BYTES (plus 1 MB), then exits", { timeout: 60_000 }, async () => {
     h = await nativeHarness();
     // As above: welcomed by the first holder, then a second one that never sends its welcome.
     let connections = 0;
