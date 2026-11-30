@@ -4,7 +4,7 @@
 import { createServer, type Server, type Socket } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
-import { DEFAULT_BRIDGE_OPTIONS, ExtensionBridge } from "../../src/bridge.js";
+import { DEFAULT_BRIDGE_OPTIONS, ExtensionBridge, proof } from "../../src/bridge.js";
 import { FAST } from "../helpers/bridgeHarness.js";
 import { until } from "../helpers/timing.js";
 
@@ -182,5 +182,75 @@ describe("the role=none retry", () => {
     await vi.advanceTimersByTimeAsync(500); // a peer whose hub closed tries again within 0.1-0.5 s
     await settle(() => again === 1 && scheduled() === before + 1, "the bridge to try the port again and fail");
     await nextAfter(1_000); // not 8 s
+  });
+
+  // #242: an ex-hub refuses a peer-hello with 1012 while it hands over (#230, #232), and the peer
+  // retries at once. Something that kept answering 1012 (a stuck ex-hub, or a hub left listening
+  // with role !== "hub") would draw 2-10 attempts a second from every peer, for as long as it lasted.
+  describe("after 1012 refusals in a row", () => {
+    /**
+     * A scripted hub that refuses every peer-hello with 1012 "restarting" while `refusing`, and
+     * welcomes it otherwise. `hellos` counts the peer-hellos; `drop()` closes the welcomed peers.
+     */
+    async function refusingHub() {
+      const wss = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+      servers.push({ close: (cb) => (wss.clients.forEach((c) => c.terminate()), wss.close(() => cb())) });
+      await new Promise((r) => wss.once("listening", r));
+      const hub = { port: (wss.address() as { port: number }).port, hellos: 0, refusing: true, drop: () => wss.clients.forEach((c) => c.close(1000)) };
+      wss.on("connection", (ws) => {
+        ws.send(JSON.stringify({ type: "challenge", nonce: "n" }));
+        ws.on("message", (raw) => {
+          const msg = JSON.parse(raw.toString());
+          if (msg.type !== "peer-hello") return;
+          hub.hellos++;
+          if (hub.refusing) return void ws.close(1012, "restarting");
+          ws.send(JSON.stringify({ type: "peer-welcome", serverVersion: "0.3.80", extension: null, extensions: [], proof: proof("secret", "server", msg.nonce) }));
+        });
+      });
+      return hub;
+    }
+
+    it("retries quickly once, then doubles its wait up to retryMaxMs, and starts quick again after a welcome", async () => {
+      const hub = await refusingHub();
+      let scheduled = 0;
+      let scheduledAt = 0;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const now = () => vi.getMockedSystemTime()!.valueOf();
+      const b = new ExtensionBridge(hub.port, "secret", "0.3.80", {
+        retryMs: 1_000,
+        retryMaxMs: 8_000,
+        random: () => ((scheduledAt = now()), scheduled++, 0.5), // 0.5: no jitter
+      });
+      bridges.push(b);
+      await b.start();
+      expect({ role: b.role, hellos: hub.hellos, scheduled, listenError: b.listenError }).toEqual({ role: "none", hellos: 1, scheduled: 1, listenError: undefined });
+      /** The next peer-hello comes exactly `ms` after the last retry was scheduled, and is refused again. */
+      const nextAfter = async (ms: number) => {
+        const [n, s] = [hub.hellos, scheduled];
+        await vi.advanceTimersByTimeAsync(scheduledAt + ms - 1 - now());
+        await new Promise((r) => setImmediate(r));
+        expect(hub.hellos, `no peer-hello before ${ms} ms`).toBe(n);
+        await vi.advanceTimersByTimeAsync(1);
+        await settle(() => scheduled === s + 1, `the retry after ${ms} ms to be refused and the next one scheduled`);
+        expect(hub.hellos).toBe(n + 1);
+        expect(b.role).toBe("none");
+      };
+      // The first wait is the hand-over's quick one (150-450 ms; 300 ms in its middle), then it
+      // doubles from there up to retryMaxMs.
+      for (const ms of [300, 600, 1_200, 2_400, 4_800, 8_000, 8_000]) await nextAfter(ms);
+
+      // A welcome ends the run of refusals: the next 1012 is retried quickly again.
+      hub.refusing = false;
+      await vi.advanceTimersByTimeAsync(scheduledAt + 8_000 - now());
+      await settle(() => b.role === "peer", "the bridge to be welcomed");
+      hub.refusing = true;
+      const s = scheduled;
+      hub.drop(); // the hub went: a peer tries again within 0.1-0.5 s, and is refused
+      await settle(() => b.role === "none", "the bridge to see its hub close");
+      await vi.advanceTimersByTimeAsync(500);
+      await settle(() => scheduled === s + 1, "the bridge's peer-hello to be refused");
+      await nextAfter(300); // not 8 s
+      await nextAfter(600);
+    });
   });
 });
