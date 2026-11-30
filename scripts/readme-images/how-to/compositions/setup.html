@@ -1,9 +1,12 @@
 <template>
   <style>
     #root { position: absolute; inset: 0; background: #eef0f4; font-family: Inter, sans-serif; color: #1b1b1f; }
-    .setup-title { position: absolute; left: 240px; top: 76px; font-size: 64px; font-weight: 900; letter-spacing: -0.02em; }
+    .setup-title { position: absolute; z-index: 2; left: 240px; top: 76px; font-size: 64px; font-weight: 900; letter-spacing: -0.02em; }
     .setup-title b { color: #5b4dd6; font-weight: 900; }
-    #setup-term { position: absolute; left: 240px; top: 196px; width: 1440px; height: 811px; border-radius: 22px; box-shadow: 0 18px 48px rgba(20, 20, 40, .18); }
+    /* Camera: the viewport clips the push-in below the title; GSAP scales and pans #setup-cam. */
+    #setup-view { position: absolute; z-index: 1; left: 0; top: 160px; width: 1920px; height: 920px; overflow: hidden; }
+    #setup-cam { position: absolute; left: 0; top: 0; width: 1920px; height: 920px; }
+    #setup-term { position: absolute; left: 240px; top: 36px; width: 1440px; height: 811px; border-radius: 22px; box-shadow: 0 18px 48px rgba(20, 20, 40, .18); }
     #setup-print { position: absolute; inset: 0; }
     #setup-print img { display: block; width: 1440px; height: 811px; }
     .setup-hl { position: absolute; left: 14px; width: 1300px; height: 42px; border-radius: 8px; border: 3px solid #5b4dd6; background: rgba(91, 77, 214, .16); }
@@ -15,12 +18,14 @@
     <div id="setup-t1" class="setup-title">Set it up once: <b>npx mcp-teams setup</b></div>
     <div id="setup-t2" class="setup-title">Load the extension once. It connects by itself</div>
 
+    <div id="setup-view"><div id="setup-cam" data-layout-allow-overflow>
     <div id="setup-term">
       <div id="setup-print"><img src="assets/setup-terminal.png" alt="npx mcp-teams setup output" /></div>
       <div id="setup-hl1" class="setup-hl" style="top: 317px"></div>
       <div id="setup-hl2" class="setup-hl" style="top: 379px"></div>
       <div id="setup-hl3" class="setup-hl" style="top: 753px"></div>
     </div>
+    </div></div>
 
     <div id="setup-pop">
       <img src="assets/popup-connected.png" alt="Extension popup: Connected to MCP server" />
@@ -34,14 +39,22 @@
     tl.fromTo("#setup-term", { opacity: 0, scale: 0.97 }, { opacity: 1, scale: 1, duration: 0.45, ease: "power3.out" }, 0.1);
     // The output prints top to bottom, in steps like a terminal.
     tl.fromTo("#setup-print", { clipPath: "inset(0 0 89% 0)" }, { clipPath: "inset(0 0 0% 0)", duration: 2.4, ease: "steps(14)" }, 0.5);
-    tl.fromTo("#setup-hl1", { opacity: 0, scaleX: 0.6, transformOrigin: "left center" }, { opacity: 1, scaleX: 1, duration: 0.35, ease: "power3.out" }, 3.0);
-    tl.fromTo("#setup-hl2", { opacity: 0, scaleX: 0.6, transformOrigin: "left center" }, { opacity: 1, scaleX: 1, duration: 0.35, ease: "power3.out" }, 3.6);
-    tl.fromTo("#setup-hl3", { opacity: 0, scaleX: 0.6, transformOrigin: "left center" }, { opacity: 1, scaleX: 1, duration: 0.35, ease: "power3.out" }, 4.3);
+    // Camera: push in 2x on each highlighted line in turn (line centre at y 600, bar left at x 120).
+    // y = 440 - 2 * (36 + line centre in the terminal); x = 120 - 2 * 254.
+    const camA = { x: -388, y: -308, scale: 2 };  // "Registered with ..."
+    const camB = { x: -388, y: -432, scale: 2 };  // "Extension 1.2.0 installed"
+    const camC = { x: -388, y: -1180, scale: 2 }; // "Ready."
+    tl.fromTo("#setup-cam", { x: 0, y: 0, scale: 1, transformOrigin: "0 0" }, { ...camA, duration: 0.7, ease: "power2.inOut" }, 1.5);
+    tl.fromTo("#setup-hl1", { opacity: 0, scaleX: 0.6, transformOrigin: "left center" }, { opacity: 1, scaleX: 1, duration: 0.35, ease: "power3.out" }, 2.0);
+    tl.fromTo("#setup-cam", { ...camA }, { ...camB, duration: 0.6, ease: "power2.inOut", immediateRender: false }, 3.9);
+    tl.fromTo("#setup-hl2", { opacity: 0, scaleX: 0.6, transformOrigin: "left center" }, { opacity: 1, scaleX: 1, duration: 0.35, ease: "power3.out" }, 3.85);
+    tl.fromTo("#setup-cam", { ...camB }, { ...camC, duration: 0.6, ease: "power2.inOut", immediateRender: false }, 5.35);
+    tl.fromTo("#setup-hl3", { opacity: 0, scaleX: 0.6, transformOrigin: "left center" }, { opacity: 1, scaleX: 1, duration: 0.35, ease: "power3.out" }, 5.85);
 
-    tl.to(["#setup-t1", "#setup-term"], { opacity: 0, duration: 0.3, ease: "power2.in" }, 5.6);
-    tl.fromTo("#setup-t2", { opacity: 0, x: -24 }, { opacity: 1, x: 0, duration: 0.45, ease: "power3.out" }, 5.95);
-    tl.fromTo("#setup-pop", { opacity: 0, y: -40, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.5, ease: "back.out(1.4)" }, 6.0);
-    tl.fromTo("#setup-ring", { opacity: 0, scale: 1.08 }, { opacity: 1, scale: 1, duration: 0.35, ease: "power3.out" }, 7.0);
+    tl.to(["#setup-t1", "#setup-term"], { opacity: 0, duration: 0.3, ease: "power2.in" }, 6.6);
+    tl.fromTo("#setup-t2", { opacity: 0, x: -24 }, { opacity: 1, x: 0, duration: 0.45, ease: "power3.out" }, 6.95);
+    tl.fromTo("#setup-pop", { opacity: 0, y: -40, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.5, ease: "back.out(1.4)" }, 7.0);
+    tl.fromTo("#setup-ring", { opacity: 0, scale: 1.08 }, { opacity: 1, scale: 1, duration: 0.35, ease: "power3.out" }, 8.0);
     tl.to(["#setup-t2", "#setup-pop"], { opacity: 0, duration: 0.3, ease: "power2.in" }, 9.65);
 
     window.__timelines["setup"] = tl;
