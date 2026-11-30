@@ -4,13 +4,11 @@
 // for it. Real sockets: hubs and peers (ExtensionBridge), fake extensions, and old-format peers
 // and hubs scripted by hand.
 import { randomUUID } from "node:crypto";
-import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
-import { Client } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket, { WebSocketServer } from "ws";
-import { MAX_MESSAGE_BYTES, proof, type ExtensionBridge } from "../../src/bridge.js";
-import { registerTools } from "../../src/tools.js";
+import { MAX_MESSAGE_BYTES, proof } from "../../src/bridge.js";
 import { TOKEN, bridgeHarness, type BridgeHarness } from "../helpers/bridgeHarness.js";
+import { getVersion } from "../helpers/getVersion.js";
 import { until } from "../helpers/timing.js";
 
 let h: BridgeHarness | undefined;
@@ -137,18 +135,6 @@ describe("#115: a peer and its hub's capabilities", () => {
   });
 });
 
-/** get_version through `bridge`'s tools, parsed. */
-async function getVersion(bridge: ExtensionBridge) {
-  const server = new McpServer({ name: "mcp-teams", version: "0.0.0" });
-  registerTools(server, bridge, { port: bridge.port, token: TOKEN });
-  const client = new Client({ name: "test", version: "0.0.0" });
-  const [a, b] = InMemoryTransport.createLinkedPair();
-  await Promise.all([server.connect(a), client.connect(b)]);
-  const r = (await client.callTool({ name: "get_version", arguments: {} })) as { content: { text: string }[] };
-  await client.close();
-  return JSON.parse(r.content[0].text);
-}
-
 describe("#115: get_version shows both sides' capabilities and the transport", () => {
   const SERVER = { features: ["checksSend"], maxMessageBytes: MAX_MESSAGE_BYTES };
   const CHROME = { features: ["someFeature"], maxMessageBytes: 1024 };
@@ -192,8 +178,9 @@ describe("#115: get_version shows both sides' capabilities and the transport", (
     const hub = await h.session();
     const v = await getVersion(hub);
     expect(v.capabilities).toEqual({ server: SERVER });
-    // #123: no extension, so no transport it connected by.
-    expect(v.transport).toBeNull();
+    // #123: no extension, so no transport it connected by; #195: said as "none", with the configured one.
+    expect(v.transport).toBe("none");
+    expect(v.configuredTransport).toBe("websocket");
   });
 });
 

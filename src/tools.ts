@@ -156,6 +156,21 @@ const declaredBy = (e: ExtensionInfo): Capabilities => e.capabilities ?? { featu
 const supportOf = (e: ExtensionInfo | undefined) =>
   e ? { extensionSupported: extensionSupported(e), missingFeatures: missingFeatures(e) } : { extensionSupported: null };
 
+/**
+ * #195 (#123 decision 9): the native host refused an extension on its TCP port: how often, when
+ * last, and what that means. Nothing before the first refusal, or with a hub that isn't the host.
+ */
+const refusedOnPort = (bridge: ExtensionBridge) => {
+  const r = bridge.refusedOnPort;
+  if (!r) return {};
+  return {
+    refusedOnPort: {
+      ...r,
+      hint: "The native host holds the local port and refused the extension there: extensions connect to it by native messaging. The extension goes back to native messaging on its own; if it keeps coming back to the port, its native connection fails (see hub.log), or this copy can't use native messaging.",
+    },
+  };
+};
+
 export function registerTools(server: McpServer, bridge: ExtensionBridge, config: ToolsConfig, options: ToolsOptions = {}) {
   const running = options.build ? readBuildInfo(options.build.dir) : RUNNING_BUILD;
   // The version of the code that runs (its build.json), not package.json's.
@@ -197,7 +212,7 @@ export function registerTools(server: McpServer, bridge: ExtensionBridge, config
     {
       title: "Version and connection status",
       description:
-        "Shows the mcp-teams server version and build, the browser extension version (it has its own version line) and whether this server works with it (extensionSupported, and the missingFeatures it lacks), and whether Teams is reachable (which of its services have a session). restartNeeded: true means mcp-teams was updated on disk while this server still runs the old code: the user should reconnect it (in Claude Code: /mcp), and reload the extension if it changed too.",
+        "Shows the mcp-teams server version and build, the browser extension version (it has its own version line) and whether this server works with it (extensionSupported, and the missingFeatures it lacks), and whether Teams is reachable (which of its services have a session). transport: how that extension reaches the server (native or websocket), or none when no extension is connected; configuredTransport: the one the config asks for (native or websocket). restartNeeded: true means mcp-teams was updated on disk while this server still runs the old code: the user should reconnect it (in Claude Code: /mcp), and reload the extension if it changed too.",
       inputSchema: z.object({}),
     },
     safe(async (_, extra) => {
@@ -241,12 +256,14 @@ export function registerTools(server: McpServer, bridge: ExtensionBridge, config
           ...(bridge.extension ? { extension: declaredBy(bridge.extension) } : {}),
         },
         // How the extension shown above (the one calls go to) reaches the hub (#123): native messaging
-        // or the WebSocket; null with no extension. A hub from before #123 doesn't say, and had only
-        // the WebSocket.
-        transport: bridge.extension ? (bridge.extension.transport ?? "websocket") : null,
+        // or the WebSocket; "none" with no extension (#195). A hub from before #123 doesn't say, and
+        // had only the WebSocket. configuredTransport: what config.json asks for, connected or not.
+        transport: bridge.extension ? (bridge.extension.transport ?? "websocket") : "none",
+        configuredTransport: config.nativeHost ? "native" : "websocket",
         // #123 decision 11: with "nativeHost": true, which browsers have the host registered, and
-        // whether the Node its launcher starts has gone (nvm, fnm): then setup must run again.
-        ...(config.nativeHost ? { nativeHost: await nativeHostReport(options.nativeHost) } : {}),
+        // whether the Node its launcher starts has gone (nvm, fnm): then setup must run again; and
+        // (#195, decision 9) whether the host refused an extension on the TCP port.
+        ...(config.nativeHost ? { nativeHost: { ...(await nativeHostReport(options.nativeHost)), ...refusedOnPort(bridge) } } : {}),
         // The port the bridge uses (with port 0 configured, the free one it got).
         port: bridge.port,
         teams,
