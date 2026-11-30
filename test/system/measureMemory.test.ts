@@ -1,8 +1,10 @@
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { alive, childrenOf } from "../helpers/processes.js";
+import { until } from "../helpers/timing.js";
 
 // 3.5: scripts/measure-memory.mjs is run by hand (`npm run measure-memory`), not in CI. This
 // runs it with small sizes, so it stays quick, and checks that it does the reads and prints
@@ -24,23 +26,6 @@ const tempHome = () => {
 afterEach(() => {
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
 });
-
-/** The pids of `pid`'s child processes (pgrep -P; Unix only). */
-const childrenOf = (pid: number): number[] => {
-  try {
-    return execFileSync("pgrep", ["-P", String(pid)], { encoding: "utf8" }).split("\n").filter(Boolean).map(Number);
-  } catch {
-    return []; // pgrep exits 1 when there are none
-  }
-};
-const alive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
 
 describe("3.5: measure-memory script", () => {
   it("3.5: reads a long transcript and a paged history through hub, peer and extension processes and prints their peaks", async () => {
@@ -83,14 +68,15 @@ describe("3.5: measure-memory script", () => {
     const script = spawn(process.execPath, ["scripts/measure-memory.mjs"], { env: { ...process.env, HOME: home, USERPROFILE: home }, stdio: "ignore" });
     const exited = new Promise((r) => script.once("exit", r));
     let kids: number[] = [];
-    for (const t0 = Date.now(); kids.length < 2 && Date.now() - t0 < 20_000; ) {
-      await new Promise((r) => setTimeout(r, 50));
-      kids = childrenOf(script.pid!);
+    try {
+      await until(() => (kids = childrenOf(script.pid!)).length >= 2, 20_000, "the script's hub and extension processes, at least");
+    } catch (err) {
+      script.kill("SIGKILL");
+      throw err;
     }
-    expect(kids.length).toBeGreaterThanOrEqual(2); // the hub and the extension, at least
     script.kill("SIGKILL"); // no handler of its own runs: the children must notice by themselves
     await exited;
-    for (const t0 = Date.now(); kids.some(alive) && Date.now() - t0 < 5_000; ) await new Promise((r) => setTimeout(r, 50));
+    await until(() => !kids.some(alive), 5_000, "the children to end").catch(() => {}); // those left are named below
     const left = kids.filter(alive);
     for (const pid of left) process.kill(pid, "SIGKILL");
     expect(left).toEqual([]);
