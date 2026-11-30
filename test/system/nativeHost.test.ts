@@ -523,6 +523,37 @@ describe("#123: the native host", { timeout: 30_000 }, () => {
     }
   });
 
+  it("#195 review: across a takeover a relaying host still holds at most one answer of MAX_FROM_EXTENSION_BYTES (plus 1 MB), then exits", { timeout: 60_000 }, async () => {
+    h = await nativeHarness();
+    // As above: welcomed by the first holder, then a second one that never sends its welcome.
+    let connections = 0;
+    let second = false;
+    const squatter = await squatOn(h.socket, (conn) => {
+      const n = ++connections;
+      conn.send(JSON.stringify({ type: "challenge", nonce: `squat-${n}` }));
+      conn.on("message", (raw: Buffer) => {
+        const msg = JSON.parse(raw.toString());
+        if (msg.type !== "hello") return;
+        if (n > 1) return void (second = true);
+        conn.send(JSON.stringify({ type: "welcome", serverVersion: SERVER_VERSION, proof: proof(TOKEN, "server:socket", msg.nonce) }));
+        setTimeout(() => conn.close(1001, "going away"), 100);
+      });
+    });
+    let ext: Awaited<ReturnType<NonNullable<typeof h>["host"]>> | undefined;
+    try {
+      ext = await h.host({ env: { TEAMS_MCP_HUB_AUTH_TIMEOUT_MS: "60000" } });
+      await until(() => second, 8_000, "the hello again, at the second holder");
+      // Nine answers of 8 MiB each (72 MiB, 9 frames): past 64 MiB + 1 MB, far under the frame cap.
+      const eight = { type: "response", id: "big", ok: true, result: { text: "x".repeat(8 * 1024 * 1024) } };
+      for (let i = 0; i < 9 && ext.exitCode === undefined; i++) ext.send({ ...eight, id: `big-${i}` });
+      expect(await ext.exited).toBe(1);
+      expect(h.logText()).toMatch(/ exit reason=the extension sent too much before the hub socket's holder proved itself/);
+    } finally {
+      await ext?.kill();
+      await squatter.close();
+    }
+  });
+
   it("#123: a relaying host whose hub socket holder starts with anything but a challenge exits", async () => {
     h = await nativeHarness();
     const squatter = await squatOn(h.socket, (conn) => conn.send(JSON.stringify({ type: "welcome", serverVersion: "9.9.9" })));
