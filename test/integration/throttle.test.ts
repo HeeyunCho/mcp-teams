@@ -32,6 +32,7 @@ const throttled = (seconds: string) => reply(429, { message: "Too many requests"
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   openedSockets.length = 0;
 });
@@ -261,9 +262,12 @@ describe("throttling (429 with Retry-After)", () => {
         members: [],
       })),
     });
+    vi.useFakeTimers({ toFake: ["Date"] });
     // The first batch fails (HTTP 500), the second (organizer 101) is throttled.
     const mt = (req: { body: string[] }) => (req.body.includes(organizer(101)) ? throttled("5") : reply(500, { message: "Internal error" }));
-    const fake = createFakeChrome({ services: { csa: many, mt } });
+    // Each read of the list comes after the last throttle is over, so it asks mt for every batch again.
+    const csa = () => (vi.setSystemTime(Date.now() + 6_000), many());
+    const fake = createFakeChrome({ services: { csa, mt, chatsvc: () => ({ messages: [] }) } });
     const worker = await loadWorker(fake);
     const first = (await request(worker, "listMeetings", { limit: 200 }, 10_000)).reply;
     expect(fake.count("mt")).toBe(2);
@@ -272,6 +276,13 @@ describe("throttling (429 with Retry-After)", () => {
     // A list missing names for a reason other than a throttle isn't kept: the next call reads it again.
     await request(worker, "listMeetings", { limit: 200 }, 10_000);
     expect(fake.count("csa")).toBe(2);
+    // Each meeting's own note gives its own batch's reason (get_meeting reads the list again).
+    const one = (await request(worker, "getMeeting", { meeting: "19:meeting_contoso-001@thread.v2" }, 60_000)).reply;
+    expect(one).toMatchObject({ ok: true });
+    expect(one.result.note).toMatch(/Organizer name missing: .*HTTP 500/);
+    expect(one.result.note).not.toMatch(/throttled/);
+    const last = (await request(worker, "getMeeting", { meeting: "19:meeting_contoso-101@thread.v2" }, 60_000)).reply;
+    expect(last.result.note).toMatch(/Organizer name missing \(throttled\)/);
   });
 });
 
