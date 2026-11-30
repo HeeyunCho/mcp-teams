@@ -16,15 +16,13 @@
 // Needs Google Chrome, ffmpeg on PATH and the network (npx fetches HyperFrames; the composition
 // loads GSAP from jsdelivr).
 import { spawn } from "node:child_process";
-import { cpSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
+import { cpSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { capture, PNGS } from "./capture.mjs";
 
 const HYPERFRAMES = "hyperframes@0.9.99";
-// how-to/ was made with a newer HyperFrames; its package.json pins the same version.
-const HYPERFRAMES_HOW_TO = "hyperframes@0.10.2";
 const gifFilter = (fps, width) =>
   `fps=${fps},scale=${width}:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];` +
   "[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle";
@@ -33,6 +31,15 @@ const HOW_TO_ASSETS = ["confirm-send.png", "popup-connected.png", "setup-termina
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "..", "..");
+
+// how-to/ was made with a newer HyperFrames than send-flow/. Its package.json scripts pin the version
+// (`npx --yes hyperframes@X dev`), and the render uses the same one.
+function howToHyperframes() {
+  const file = join(here, "how-to", "package.json");
+  const pin = JSON.parse(readFileSync(file, "utf8")).scripts?.dev?.match(/\bhyperframes@[^\s]+/)?.[0];
+  if (!pin) throw new Error(`Couldn't find the hyperframes@<version> pin in the "dev" script of ${file}.`);
+  return pin;
+}
 
 function parseArgs(argv) {
   let out = join(repo, "docs", "images");
@@ -113,6 +120,7 @@ function npxCommand() {
 async function main() {
   const { out } = parseArgs(process.argv.slice(2));
   await checkFfmpeg();
+  const howToPin = howToHyperframes();
   const [npxNode, npxArgs] = npxCommand();
 
   const work = mkdtempSync(join(tmpdir(), "mcp-teams-readme-images-"));
@@ -133,10 +141,10 @@ async function main() {
     const howTo = join(work, "how-to");
     cpSync(join(here, "how-to"), howTo, {
       recursive: true,
-      filter: (src) => !/[\\/](\.hyperframes|out\.mp4|[^\\/]*\.gif)$/.test(src),
+      filter: (src) => !/[\\/](\.hyperframes|\.thumbnails|out\.mp4|[^\\/]*\.gif)$/.test(src),
     });
     for (const png of HOW_TO_ASSETS) copyFileSync(join(shots, png), join(howTo, "assets", png));
-    await run("hyperframes render (how-to)", npxNode, [...npxArgs, "-y", HYPERFRAMES_HOW_TO, "render", "--quality", "delivery", "--output", "out.mp4"], { cwd: howTo, env });
+    await run("hyperframes render (how-to)", npxNode, [...npxArgs, "-y", howToPin, "render", "--quality", "delivery", "--output", "out.mp4"], { cwd: howTo, env });
     await run("ffmpeg (how-to mp4 to gif)", "ffmpeg",
       ["-v", "error", "-y", "-i", join(howTo, "out.mp4"), "-vf", gifFilter(12, 960), "-loop", "0", join(shots, "how-to.gif")]);
 
