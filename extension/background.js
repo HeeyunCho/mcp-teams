@@ -858,9 +858,10 @@ const GATE_MARGIN_MS = 250;
 /**
  * Before anything goes to a throttled service: waits until Teams' Retry-After is over when
  * `wait` and that fits before the request's deadline, else fails at once as busy. A request
- * that holds one of the hub's turns gives it back while it waits, and goes on once it has one
- * again (35), so calls to services that aren't throttled run meanwhile. Resolves with whether
- * it waited (for the gate or for a turn back).
+ * that holds one of the hub's turns gives it back while it waits (#35), so calls to services
+ * that aren't throttled run meanwhile, and takes one again once the gate is open. With its turn
+ * back it goes on only if the gate is still open; if a 429 shut it again meanwhile, it waits at
+ * the gate again, the same way. Resolves with whether it waited (for the gate or for a turn back).
  */
 async function passGate(key, ctx, wait) {
   let gaveBack = false;
