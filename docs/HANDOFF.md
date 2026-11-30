@@ -1,5 +1,25 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-11-30 on the Windows PC
 
+## Resume here (session of 2026-11-30, Windows PC, last: why 47313 was down)
+
+`main` = `origin/main` = `4491009`: the merge of **#296**, the section below, as a merge commit (`--match-head-commit 651c86a…`, CI green, `closingIssuesReferences` empty). No release: only the Secret scan ran. Its branch and its scratchpad worktree `wt-handoff` are removed. The last release is still **0.3.106**.
+
+- **`teams` now runs 0.3.106:** after the user's `/mcp` reconnect, `get_version` gives server 0.3.106 (`0011e1fa0017`), extension 1.2.2, `role: "hub"`, `restartNeeded: false`, Teams reachable.
+  - `server.log`: the new hub is pid **49828** (`start v=0.3.106` at 13:15:58Z).
+  - Pid 48036 logged `handover v=0.3.105 role=hub to=0.3.106` at 13:15:59Z, and has run as a 0.3.105 peer since. It's `agy`'s fallback connector child, below.
+- **Why nothing listened on `127.0.0.1:47313`:** that's the mcp-local-manager HTTP port that Claude Code's `teams` entry uses.
+  - **The manager exits when idle:** it exits 30 s after it has no open sessions. The last one on 47313 (pid 59832) was started by the `headersHelper` from bash, got no HTTP session, and logged `manager idle exit idleMs=30000` at 12:34:13Z. Nothing listened on 47313 after that until 13:15:57Z.
+  - **HTTP-only clients can't restart it:** the helper (`launch.cjs http-headers teams`) starts the manager. Claude Code seems to run the helper only when it connects or reconnects, so the open session's calls failed with ECONNREFUSED until `/mcp`. That's inferred from the behaviour, not checked in Claude Code.
+  - **`agy`'s connectors are in fallback:** at 12:00:36Z the three `launch.cjs connect` processes (teams, newoutlook and onedrive) gave up after 5 s (`connector.log`: `fallback … cause=timeout code=ETIMEDOUT waitMs=5000`). The manager came up about 1 s later and exited idle at 12:01:10Z. The connectors run their servers themselves and never rejoin, so mcp-teams pid 48036 runs outside the manager. Restarting `agy` would fix it.
+  - **Seven suspended leftover managers:** pids 30544, 32864, 56424, 55612, 35284, 59296 and 60968, from a deleted `mcp-servers` worktree (`.claude/worktrees/agent-a9fe878417a8a9f03`). They have no ports, no logs and no live client, and are probably left over from system tests (inferred). They're harmless and were left alone.
+  - **An unexplained EADDRINUSE:** at 13:14:13Z a helper-started manager (pid 59848) logged `EADDRINUSE` on 47313. It's unclear what held the port.
+  - **The fix is upstream:** HeeyunCho/mcp-local-manager#136, which cites `src/idle.ts:137-153`, `src/manager.ts:343` and `src/connector.ts:111-118`, and proposes fixes. Nothing on this PC was killed or changed.
+
+**Next:**
+- Restart `agy`.
+- Optionally, end the seven suspended managers.
+- The open items in the sections below.
+
 ## Resume here (session of 2026-11-30, Windows PC, later: #295 and 0.3.106)
 
 Repo `HeeyunCho/mcp-teams`, checkout `C:\Orca_Project\mcp-teams` (the PC's live install; git). `main` = `origin/main` = `a2b2198` (`chore(release): v0.3.106`). The last release is **0.3.106**; the extension stays **1.2.2**. Nothing in `src/` or `extension/` changed.
