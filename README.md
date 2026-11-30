@@ -4,9 +4,9 @@ An MCP server that lets AI assistants (Claude Code, Claude Desktop, Cursor and o
 
 It supports work and school (Microsoft 365) accounts. Personal Teams (teams.live.com) isn't supported.
 
-![How to use mcp-teams in 40 seconds: with 23 unread chats and a missed meeting, run npx mcp-teams setup once and load the extension; then ask your AI app what you missed, and it reads your chats and the meeting transcript; ask it to reply to Jordan, and the extension's confirmation window shows the message, which is posted only after you click Send](docs/images/how-to.gif)
+![How to use mcp-teams in 42 seconds: with 23 unread chats and a missed meeting, run npx mcp-teams setup once and load the extension; then ask your AI app what you missed, and it reads your chats and the meeting transcript; ask it to reply to Jordan, and the extension's confirmation window shows the message, which is posted only after you click Send](docs/images/how-to.gif)
 
-*How it's used, in 40 seconds, with made-up data. The terminal, the extension popup and the confirmation window are the real ones.* To get started, see [Setup](#setup).
+*How it's used, in 42 seconds, with made-up data. The terminal shows setup's real output; the extension popup and the confirmation window are the real ones.* To get started, see [Setup](#setup).
 
 ```
 AI app ────stdio(MCP)──► mcp-teams server ──ws://127.0.0.1:47393──► browser extension ──► Teams tab
@@ -54,7 +54,7 @@ mcp-teams also ships skills, which are playbooks for using the tools, through MC
 | `meeting-recap` | Finds a meeting and reads its whole transcript. Writes a recap: attendees, decisions, action items with owners and open questions, each with timestamps. |
 | `troubleshoot` | Reads `get_version` and the tool errors, and says what to fix: no extension connected, no Teams session, a restart needed after an update, and other common problems. |
 
-In Claude Code, a skill's name is the server's name followed by the skill's: with the server registered as `teams`, run `/teams:meeting-recap`, or let Claude pick one when it fits. Skills need an AI app on MCP revision 2026-07-28 or later. Claude Code needs v2.1.331 or later (`/mcp` shows the protocol revision). Older AI apps get the same tools as before, without the skills. The same goes for an AI app that reaches mcp-teams through a proxy or MCP manager speaking an older revision, which opens mcp-teams on the older revision itself: register mcp-teams directly as a stdio server (`npx -y mcp-teams@latest`) to get the skills. The skills live in `skills/`, one folder per skill with its `SKILL.md`.
+In Claude Code, a skill's name is the server's name followed by the skill's: with the server registered as `teams`, run `/teams:meeting-recap`, or let Claude pick one when it fits. Skills need an AI app on MCP revision 2026-07-28 or later. Claude Code needs v2.1.331 or later (`/mcp` shows the protocol revision). Older AI apps get the same tools as before, without the skills. A proxy or MCP manager on an older revision also opens mcp-teams on that revision, so an AI app behind it gets no skills. Register mcp-teams directly as a stdio server (`npx -y mcp-teams@latest`) to get them. The skills live in `skills/`, one folder per skill with its `SKILL.md`.
 
 ### Compared with Microsoft's Microsoft 365 connector for Claude
 
@@ -190,7 +190,7 @@ AI apps start the server with no arguments, as a stdio MCP server. In a terminal
 | Command | What it does |
 |---|---|
 | `npx mcp-teams setup` | Registers the server with your AI apps, installs or updates the extension, and waits until Teams answers (see above). `--yes` skips the question. |
-| `npx mcp-teams reload-extension` | Updates the installed extension folder, then reloads the extension through the running bridge and prints the version before and after. |
+| `npx mcp-teams reload-extension` | Updates the installed extension folder (if setup made one), then reloads the extension through the running bridge and prints the version before and after. |
 | `npx mcp-teams version` | Prints the server's version (`--version` works too). |
 | `npx mcp-teams token` | Prints the pairing token from `config.json`, for pasting into the extension's options. |
 
