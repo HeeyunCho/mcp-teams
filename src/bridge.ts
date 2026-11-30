@@ -180,14 +180,14 @@ export const MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
  * welcomes have fewer fields. preWelcomeLimit.test.ts keeps these under a sixteenth of it (a
  * quarter with eight browsers).
  */
+export const PRE_WELCOME_MAX_BYTES = 32 * 1024;
+
 /**
  * The middle of the quick retry after an ex-hub refused this server's peer-hello with 1012 (150-450
  * ms with the role=none retry's ±50% jitter): a hand-over ends in well under a second. Each further 1012
  * in a row doubles it, up to retryMaxMs (#242).
  */
 const HUB_RESTART_MS = 300;
-
-export const PRE_WELCOME_MAX_BYTES = 32 * 1024;
 
 /** Sizes and timings of the bridge. Tests shorten them; the server uses the defaults. */
 export interface BridgeTimings {

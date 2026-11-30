@@ -378,7 +378,7 @@ describe("3.1: a Teams tab that changes during a call is looked up again", () =>
     expect(tabLookups).toBe(2); // at the start, and once more after the tab went away
   });
 
-  it("3.1: the Teams tab went to OneDrive between two requests (pageFetch: status 0 there) and Teams is open in another tab: the next request runs there and all three meetings are searched", async () => {
+  it("3.1: the Teams tab went to OneDrive between two requests (pageFetch sends nothing from there) and Teams is open in another tab: the next request runs there and all three meetings are searched", async () => {
     let fake: FakeChrome | undefined;
     const sharepointOnce = afterFirstTranscript(() => {
       fake!.tabs[0].url = `${SHAREPOINT_ORIGIN}/`;
