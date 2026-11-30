@@ -151,6 +151,39 @@ describe("service worker outside Chrome", () => {
       vi.useRealTimers();
     }
   });
+
+  // setup's list_teams({openTab: true}) opens Teams itself (it is how a new user signs in), so
+  // #280's rule doesn't apply to it: when its only Teams tab closes mid-call, it opens one
+  // background tab, as with none open, and answers from it once that tab has signed in.
+  it("#45, #280: setup's list_teams (openTab) whose only Teams tab closes between finding it and running in it opens one background tab and answers from it once signed in", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const fake = createFakeChrome({ services: { csa } });
+      const worker = await loadWorker(fake);
+      worker.registerListeners();
+      const query = fake.spies.tabsQuery.getMockImplementation()!;
+      fake.spies.tabsQuery.mockImplementationOnce(async (q) => {
+        const found = await query(q);
+        fake.closeTab(1);
+        return found;
+      });
+      let response: any = null;
+      void worker.dispatch({ type: "request", id: "r4", method: "listTeams", params: { refresh: true, openTab: true }, timeoutMs: 120_000 }, (r) => (response = r));
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(fake.spies.tabsCreate).toHaveBeenCalledTimes(1);
+      expect(fake.spies.tabsCreate).toHaveBeenCalledWith(expect.objectContaining({ active: false }));
+      const opened = await fake.spies.tabsCreate.mock.results[0].value;
+      expect(response, "it waits for the opened tab to sign in").toBeNull();
+      // Teams in the new tab makes its first request, after the tab opened; the worker captures the session.
+      await fake.fire("beforeSendHeaders", { url: `${BASES.chatsvc}/v1/users/ME/conversations?view=msnp24Equivalent`, requestHeaders: [{ name: "Authorization", value: "Bearer fake" }] });
+      for (let ms = 0; ms < 5_000 && !response; ms += 500) await vi.advanceTimersByTimeAsync(500);
+      expect(response, "an answer within 5 s of the sign-in").toMatchObject({ type: "response", id: "r4", ok: true, result: { teams: [] } });
+      expect(fake.spies.tabsCreate).toHaveBeenCalledTimes(1);
+      expect(fake.sent.map((r) => r.tabId)).toEqual([opened.id]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("fake chrome", () => {
