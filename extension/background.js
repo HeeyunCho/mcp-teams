@@ -2321,19 +2321,26 @@ function openNative() {
 }
 
 let tcpRefused = false; // a TCP hub said 4403 (use native messaging), until a TCP hub welcomes us
-let skipNative = false; // native just failed before its welcome: the next connect() uses TCP
 
 /**
  * Whether connect() goes to the native host: pairing.json says config.json turns it on, or a TCP
  * hub refused this extension with 4403 (only the native host does: ADR decision 4, #123 decision
- * 9). Not right after native failed before its welcome (that connect goes to TCP), and never
- * without connectNative (no nativeMessaging permission). Off, everything stays on TCP.
+ * 9). Never without connectNative (no nativeMessaging permission). Off, everything stays on TCP.
+ * The TCP attempt that follows a native one that failed before its welcome doesn't ask (see
+ * connectTo): it belongs to that attempt alone (#195).
  */
 function nativeFirst(pairing, canNative) {
-  const skip = skipNative;
-  skipNative = false;
-  return !skip && (pairing?.nativeHost === true || tcpRefused) && canNative;
+  return (pairing?.nativeHost === true || tcpRefused) && canNative;
 }
+
+/**
+ * How long a connection attempt waits for its welcome (#195): a native host or a program on the
+ * port that never sends one would otherwise leave the worker "connecting" for good, since the
+ * heartbeat watchdog starts only with the welcome. Long enough for a native host whose Node starts
+ * slowly on a busy machine (#250) and relays to the serving host (its own deadlines are 5 s each).
+ * When it ends, the attempt closes and fails as any other: native falls back to TCP, TCP retries.
+ */
+export const WELCOME_TIMEOUT_MS = 20_000;
 
 /**
  * This copy's profile value (#253): HMAC-SHA-256 of "profile:<oid>" keyed with the pairing token, so
@@ -2375,7 +2382,18 @@ async function tellProfile() {
  * no proof, and the welcome still has to prove the nonce. A native port that closes before its
  * welcome (no host registered, the host off or failing) falls back to the TCP port at once.
  */
-async function connect() {
+function connect() {
+  return connectTo(null);
+}
+
+/**
+ * connect(), or with `fallback` ({ nativeFailure }) the TCP attempt that a native attempt which
+ * failed before its welcome starts at once (#195): that choice belongs to the failed attempt, so a
+ * connect() of anyone else (a popup Reconnect meanwhile) still goes native first. nativeFailure:
+ * why that attempt failed (a proof that didn't check out, no welcome in time), or null; when the
+ * TCP attempt fails too, the popup's error names both, not only the TCP one.
+ */
+async function connectTo(fallback) {
   if (!reconnecting || starting || (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING))) return;
   clearTimeout(retryTimer);
   retryTimer = null;
@@ -2404,7 +2422,7 @@ async function connect() {
   // it while a connection may still be closing).
   const canNative = typeof chrome.runtime.connectNative === "function";
   let socket = null;
-  if (nativeFirst(pairing, canNative)) {
+  if (!fallback && nativeFirst(pairing, canNative)) {
     try {
       socket = openNative();
     } catch {
@@ -2418,9 +2436,15 @@ async function connect() {
   // What both hellos (TCP and native) say besides their proof.
   const helloFields = () => ({ nonce, version: VERSION, browser: browserName(), instance, ...(profile ? { profile } : {}), capabilities: CAPABILITIES });
   const noPairing = "This copy of the extension has no pairing file. Run `npx mcp-teams setup` and load the extension from the folder it shows.";
+  const who = native ? "The native host" : `The program on port ${port || DEFAULT_PORT}`;
   let challenged = false;
   let authed = false;
   let opened = false;
+  // Why this attempt gave up before its welcome (refuse(), the welcome deadline); null otherwise.
+  let failure = null;
+  // The popup's error. After a native attempt that failed, a TCP error keeps that failure in front (#195).
+  const nativeFailure = fallback?.nativeFailure ?? null;
+  const setError = (error) => (lastError = nativeFailure && error !== nativeFailure ? `${nativeFailure} Over the local port then: ${error}` : error);
   // The welcome's proof is checked asynchronously, and the server may send requests right behind
   // it: they wait for the check (in the order they came) instead of being dropped.
   let checking = null;
@@ -2435,9 +2459,18 @@ async function connect() {
   const refuse = (error) => {
     socket.close();
     if (ws !== socket) return; // replaced meanwhile: the newer connection's state stays
+    failure = error;
     state = "unauthorized";
-    lastError = error;
+    setError(error);
   };
+  // No welcome in time (#195): close, and the close fails it as any attempt before its welcome.
+  // A native port's close is at once; a WebSocket's waits for its closing handshake.
+  const welcomeTimer = setTimeout(() => {
+    if (authed || ws !== socket) return;
+    failure = `${who} didn't welcome the extension in time (${WELCOME_TIMEOUT_MS / 1000} s).`;
+    setError(failure);
+    socket.close();
+  }, WELCOME_TIMEOUT_MS);
   socket.onmessage = async (ev) => {
     let msg;
     try {
@@ -2457,12 +2490,12 @@ async function connect() {
         if (ws !== socket || socket.readyState !== WebSocket.OPEN) return; // closed or replaced meanwhile: nobody to say hello to
         socket.send(JSON.stringify({ type: "hello", proof, ...helloFields() }));
       } else if (msg.type === "welcome" && !checking) {
-        const who = native ? "The native host" : `The program on port ${port || DEFAULT_PORT}`;
         const notProven = () => refuse(`${who} could not prove it is your mcp-teams server, so the extension doesn't answer it.`);
         checking = (async () => {
           if (!secret || msg.proof !== (await teams.pairingProof(secret, "server", nonce))) return notProven();
           if (ws !== socket || socket.readyState !== WebSocket.OPEN) return; // a newer connection's state stays
           authed = true;
+          clearTimeout(welcomeTimer);
           // #253: an oid seen since the hello was sent goes now; later ones as they come.
           profileLink = { socket, secret, sent: profile };
           void tellProfile();
@@ -2496,15 +2529,20 @@ async function connect() {
     // (an open confirmation window closes; nothing is sent).
     withdrawAll(socket);
     stopWatchdog(socket);
+    clearTimeout(welcomeTimer);
     if (ws && ws !== socket) return; // replaced by a newer connection (reconnectNow)
+    // Dropped by reconnectNow (a popup Reconnect, the watchdog), whose caller connects again.
+    const dropped = ws === null;
     ws = null;
     if (native && !authed) {
+      // Dropped: no fallback of its own; the attempt that dropped it decides (#195). Its connect()
+      // is usually under way already, which makes this one do nothing.
+      if (dropped) return void connect();
       // No native host here, or it failed before its welcome: the TCP port, at once (native is
       // tried again on the next connect).
-      skipNative = true;
       clearTimeout(retryTimer);
       retryTimer = null;
-      return void connect();
+      return void connectTo({ nativeFailure: failure });
     }
     // When a server session ends, another one takes over the port within a second:
     // retry soon, backing off to the alarm's pace.
@@ -2516,24 +2554,26 @@ async function connect() {
       // decision 9): the retry goes there, backing off as above.
       tcpRefused = true;
       state = "disconnected";
-      lastError =
+      setError(
         canNative
           ? "The mcp-teams native host holds the port and refuses extensions there; connecting to it by native messaging."
-          : "The mcp-teams native host holds the port and refuses extensions there, and this copy of the extension can't use native messaging (no nativeMessaging permission).";
-    } else if (state === "unauthorized" && !authed && lastError) {
-      // refuse() said why.
+          : "The mcp-teams native host holds the port and refuses extensions there, and this copy of the extension can't use native messaging (no nativeMessaging permission).",
+      );
+    } else if (failure && !authed) {
+      // refuse() or the welcome deadline said why.
+      if (state !== "unauthorized") state = "disconnected";
     } else if (opened && !challenged) {
       state = "unauthorized";
-      lastError = "The mcp-teams server is older than this extension (0.2.0 or before). Restart your AI app, in Claude Code with /mcp.";
+      setError("The mcp-teams server is older than this extension (0.2.0 or before). Restart your AI app, in Claude Code with /mcp.");
     } else if (ev.code === 4401) {
       state = "unauthorized";
-      lastError = "The MCP server refused this extension. Run `npx mcp-teams setup` and load the extension from the folder it shows.";
+      setError("The MCP server refused this extension. Run `npx mcp-teams setup` and load the extension from the folder it shows.");
     } else {
       state = "disconnected";
     }
   };
   socket.onerror = () => {
-    lastError = "MCP server not reachable (is your AI client running mcp-teams?)";
+    setError("MCP server not reachable (is your AI client running mcp-teams?)");
   };
   if (native) {
     // Chrome vouches for this extension to its native host (allowed_origins): hello goes at once,
