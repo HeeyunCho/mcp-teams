@@ -1,4 +1,26 @@
-# Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-11-30 on the Windows PC
+# Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-11-30 on the Mac
+
+## Resume here (session of 2026-11-30, Mac, evening: 0.3.106 installed, manager state)
+
+Checkout `~/orca/mcp-teams` (git). `main` was 16 commits behind and was fast-forwarded to `origin/main` = `8739202` (the merge of #298). The last release is still **0.3.106**. Nothing in `src/` or `extension/` changed. No Teams calls were made this session.
+
+- **Global install is 0.3.106:** `npm i -g mcp-teams@latest` at 17:59:24Z. `env -i PATH=/usr/bin:/bin /usr/local/bin/node /usr/local/bin/mcp-teams --version` prints `0.3.106`.
+- **The manager picked it up by itself:** `manager.log` has `launch target changed name=teams reason=local` at 17:59:53Z, 30 s after the install. Then `server stopped name=teams pid=66338` and `server started name=teams pid=14504 generation=2`. `~/.mcp-teams/server.log` has `pid=14504 start v=0.3.106`; 66338 ran 0.3.105. No `/mcp` reconnect was needed.
+- **The manager is no longer pid 7811:**
+  - 7811 logged `manager idle exit idleMs=30000` at 04:39:52Z, the same idle exit as on the Windows PC (HeeyunCho/mcp-local-manager#136).
+  - Managers 2485, 5519, 56129 and 56907 followed.
+  - The current one is pid **66328**, listening since 06:01:51Z, build `0.0.0-20261129200531441` (`current.json`; the same build as 7811).
+  - Its `teams` child is **14504** (0.3.106), the only `mcp-teams` process on the Mac, so no connector is in fallback.
+- **Clients on the manager's `teams`, from `manager.log`:**
+  - **Claude Desktop:** `claude-ai` (client 2) and `local-agent-mode-teams` (client 6), connected since 06:01:51Z. All five `launch.cjs connect` processes (teams twice, onedrive twice, newoutlook once) run under Claude Desktop's `disclaimer` helper.
+  - **Claude Code:** over HTTP. This session's `era=2026` requests to `teams` came at 17:57:18Z: `server/discover`, `skills/list`, `resources/list` and `tools/list`, each `status=200`, plus `subscriptions/listen` → `-32601`.
+  - **`agy`:** not running. `antigravity-client` (client 9) left at 06:10:32Z. One connect at 17:57:13Z (client 15, `cached=1`) closed after 0.3 s.
+- **Skills through the manager, as of 17:57Z:**
+  - `ListMcpResourcesTool` (server `teams`) still lists **no** resources, so no `skill://` resources reach Claude Code.
+  - **But this session's skill list has `teams:catch-up`, `teams:meeting-recap` and `teams:troubleshoot`.** No local plugin provides them (nothing named `teams` in `~/.claude/plugins/installed_plugins.json`). The manager logs `skills index server=teams count=3 leftOut=0` and `skills source server=teams mode=served kind=package dir=/usr/local/lib/node_modules/mcp-teams/skills`. For `teams`, `skills/list` and `resources/list` have no matching `call server=teams …` line, while newoutlook's are forwarded (`mode=passthrough`). So the manager seems to serve the teams skills itself from the installed package, through `skills/list` rather than as resources. That's inferred from the logs and the skill list; Claude Code's side wasn't checked.
+  - **Still the user's decision:** keep `teams` on the manager (the skills appear to arrive through `skills/list`), make the manager also forward or serve `skill://` resources (a change in `~/orca/mcp-servers`), or move `~/.claude.json` back to direct stdio. Nothing was changed. Opening `/teams:catch-up` in an interactive session (without reading Teams data) would confirm the first option.
+
+**Next:** the decision above; then the open items in the sections below (the Windows PC's Claude Desktop restart, the Edge check, #241, #242, #173, #186). PR #299 (`claude/github-issues-handoff-pn2p0r`, fixes for #241, #242 and others) is open and wasn't touched.
 
 ## Resume here (session of 2026-11-30, Windows PC, end: who serves teams now)
 
