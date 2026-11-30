@@ -5,7 +5,7 @@ import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
 import { Client } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
-import { proof, type ExtensionBridge } from "../../src/bridge.js";
+import { isLostCall, MIN_SEND_EXTENSION, NOT_SENT, proof, type ExtensionBridge } from "../../src/bridge.js";
 import { registerTools } from "../../src/tools.js";
 import { bridgeHarness, TOKEN, type BridgeHarness, type FakeExtension } from "../helpers/bridgeHarness.js";
 import { until } from "../helpers/timing.js";
@@ -23,7 +23,7 @@ afterEach(async () => {
 });
 
 /**
- * A hub from before #22 (0.2.14, main's bridge), scripted: it pairs extensions and peers with
+ * A hub from before #22 (it says it is 0.2.14), scripted: it pairs extensions and peers with
  * the same challenge, proofs and welcomes as the real hub, tells peers every extension it has,
  * and relays a peer's call to the extension that connected last, with no version check. That is
  * whom the old hub's pickExtension picks among browsers that score alike (newest first). The
@@ -88,11 +88,14 @@ async function sendMessage(bridge: ExtensionBridge) {
   return { isError: !!r.isError, text: r.content[0].text };
 }
 
+/** A fake extension's answers: a send posts. */
+const posts = (req: { method: string }) => (req.method === "requestSend" ? { sent: true } : { ok: true });
+
 /** A hub, and an extension of `version` that would post on a click (it ignores cancel, like one before 0.2.13). */
 async function setup(version: string) {
   h = await bridgeHarness();
   const hub = await h.session();
-  const ext = await h.extension({ version, handle: (req) => (req.method === "requestSend" ? { sent: true } : { ok: true }) });
+  const ext = await h.extension({ version, handle: posts });
   await until(() => hub.connected, 3_000, "the hub sees the extension");
   return { hub, ext };
 }
@@ -124,8 +127,7 @@ describe("send_message and an extension that can't close its window", () => {
   it("22: behind a hub from before #22, a peer refuses the send while any browser is older than 0.2.13", async () => {
     old = await oldHub();
     h = await bridgeHarness(undefined, { port: old.port });
-    const posts = (req: { method: string }) => (req.method === "requestSend" ? { sent: true } : { ok: true });
-    const newer = await h.extension({ version: "0.2.13", instance: "profile-1", handle: posts });
+    const newer = await h.extension({ version: MIN_SEND_EXTENSION, instance: "profile-1", handle: posts });
     const older = await h.extension({ version: "0.2.12", instance: "profile-2", handle: posts }); // last: the old hub's pick
     const peer = await h.session();
     expect(peer.role).toBe("peer");
@@ -139,9 +141,8 @@ describe("send_message and an extension that can't close its window", () => {
   it("22: behind a current hub, a peer leaves the check to the hub: with browsers at 0.2.12 and 0.2.13 the send reaches 0.2.13", async () => {
     h = await bridgeHarness();
     const hub = await h.session();
-    const posts = (req: { method: string }) => (req.method === "requestSend" ? { sent: true } : { ok: true });
     const older = await h.extension({ version: "0.2.12", instance: "profile-1", handle: posts });
-    const newer = await h.extension({ version: "0.2.13", instance: "profile-2", handle: posts }); // last: the hub's pick
+    const newer = await h.extension({ version: MIN_SEND_EXTENSION, instance: "profile-2", handle: posts }); // last: the hub's pick
     await until(() => hub.extensions.length === 2, 3_000, "the hub sees both browsers");
     const peer = await h.session();
     expect(peer.role).toBe("peer");
@@ -151,13 +152,79 @@ describe("send_message and an extension that can't close its window", () => {
     expect(sends(older)).toBe(0);
   });
 
+  it("192: behind a hub from before #22, a peer sends when every browser is 0.2.13 or newer: one POST", async () => {
+    old = await oldHub();
+    h = await bridgeHarness(undefined, { port: old.port });
+    const first = await h.extension({ version: MIN_SEND_EXTENSION, instance: "profile-1", handle: posts });
+    const last = await h.extension({ version: "0.2.14", instance: "profile-2", handle: posts }); // last: the old hub's pick
+    const peer = await h.session();
+    expect(peer.role).toBe("peer");
+    await until(() => peer.extensions.length === 2, 3_000, "the peer sees both browsers");
+    expect(await sendMessage(peer)).toEqual({ isError: false, text: JSON.stringify({ sent: true }, null, 2) });
+    expect(sends(last)).toBe(1);
+    expect(sends(first)).toBe(0);
+  });
+
+  it("192: behind a current hub that picks the 0.2.12 browser, a peer's send is refused and no window opens", async () => {
+    h = await bridgeHarness();
+    const hub = await h.session();
+    const newer = await h.extension({ version: MIN_SEND_EXTENSION, instance: "profile-1", handle: posts });
+    const older = await h.extension({ version: "0.2.12", instance: "profile-2", handle: posts }); // last: the hub's pick
+    await until(() => hub.extensions.length === 2, 3_000, "the hub sees both browsers");
+    const peer = await h.session();
+    expect(peer.role).toBe("peer");
+    await until(() => peer.extensions.length === 2, 3_000, "the peer sees both browsers");
+    const r = await sendMessage(peer);
+    expectRefused(r, older);
+    expect(r.text).toMatch(/\(0\.2\.12\)/);
+    expect(sends(newer)).toBe(0);
+  });
+
+  it("192: a browser replaced while the hub picks is refused as not sent, never as '(unknown)' or a lost call", async () => {
+    h = await bridgeHarness();
+    const hub = await h.session();
+    // Profile 1 has Teams signed in, so it's picked. Profile 2 answers its status only once
+    // profile 1 has reconnected (same instance), so the pick lands on the replaced connection.
+    let firstAnswered = false;
+    let replacement: FakeExtension | undefined;
+    const first = await h.extension({
+      version: MIN_SEND_EXTENSION,
+      instance: "profile-1",
+      reconnect: false,
+      handle: (req) => {
+        if (req.method !== "status") return posts(req);
+        firstAnswered = true;
+        return { teamsTabs: 1, sessions: [{ sessionCaptured: true }] };
+      },
+    });
+    const second = await h.extension({
+      version: MIN_SEND_EXTENSION,
+      instance: "profile-2",
+      handle: async (req) => {
+        if (req.method !== "status") return posts(req);
+        await until(() => firstAnswered, 3_000, "profile 1 to answer its status");
+        replacement = await h!.extension({ version: MIN_SEND_EXTENSION, instance: "profile-1", handle: posts });
+        return { teamsTabs: 0, sessions: [{ sessionCaptured: false }] };
+      },
+    });
+    await until(() => hub.extensions.length === 2, 3_000, "the hub sees both browsers");
+    const r = await sendMessage(hub);
+    expect(replacement).toBeDefined();
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain(NOT_SENT.gone);
+    expect(r.text).not.toMatch(/unknown/);
+    expect(r.text).not.toMatch(/may have been posted/);
+    expect(isLostCall(r.text)).toBe(false);
+    expect(sends(first) + sends(second) + sends(replacement!)).toBe(0);
+  });
+
   it("22: an extension whose version can't be read counts as too old", async () => {
     const { hub, ext } = await setup("dev");
     expectRefused(await sendMessage(hub), ext);
   });
 
   it("22: an extension of 0.2.13 or newer still gets the send", async () => {
-    const { hub, ext } = await setup("0.2.13");
+    const { hub, ext } = await setup(MIN_SEND_EXTENSION);
     expect(await sendMessage(hub)).toEqual({ isError: false, text: JSON.stringify({ sent: true }, null, 2) });
     expect(sends(ext)).toBe(1);
   });
@@ -167,8 +234,6 @@ describe("send_message and an extension that can't close its window", () => {
 // not how its version compares with the server's. One that declares no features (every
 // extension up to 0.3.79) still goes by the 0.2.13 rule.
 describe("#219: the send gate checks the cancelSend feature", () => {
-  const posts = (req: { method: string }) => (req.method === "requestSend" ? { sent: true } : { ok: true });
-
   async function setupDeclaring(version: string, features: string[]) {
     h = await bridgeHarness();
     const hub = await h.session("0.9.0");
