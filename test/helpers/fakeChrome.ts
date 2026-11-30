@@ -611,7 +611,7 @@ export interface WorkerResponse {
 }
 
 /**
- * Runs `method` as a hub that hands out turns sends it (`turn: true`, #35), so a test sees when it
+ * Runs `method` as a hub that hands out turns sends it (`turn: true`, #35, with a deadline), so a test sees when it
  * waits at a throttle gate: `atGate` resolves once the request gives its turn back to wait (the
  * gate is shut, and it hasn't sent since). Its turn is given back as soon as it asks.
  * `response` is its answer.
@@ -620,7 +620,8 @@ export function requestWithTurn(worker: Worker, id: string, method: string, para
   let waiting!: () => void;
   const atGate = new Promise<void>((r) => (waiting = r));
   const response = new Promise<WorkerResponse>((resolve) => {
-    void worker.dispatch({ type: "request", id, method, params, timeoutMs: 60_000, turn: true }, (m) => {
+    // As the bridge sends it: a time limit, and the deadline it ends at.
+    void worker.dispatch({ type: "request", id, method, params, timeoutMs: 60_000, deadline: Date.now() + 60_000, turn: true }, (m) => {
       const msg = m as { type: string } & WorkerResponse;
       if (msg.type === "gate-wait") waiting();
       else if (msg.type === "gate-open") void worker.dispatch({ type: "turn", id }, () => {});
