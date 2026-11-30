@@ -323,7 +323,13 @@ export const MIN_SEND_EXTENSION = EXTENSION_FEATURES.cancelSend;
  */
 export const MIN_EXTENSION = "0.1.0";
 
-const isVersion = (v: unknown): v is string => typeof v === "string" && /^\d+\.\d+\.\d+$/.test(v);
+/**
+ * True for a version the bridge can compare: exactly three dot-separated whole numbers (x.y.z,
+ * as every mcp-teams release and extension has). Chrome allows a manifest version of 1 to 4 parts
+ * ("1", "1.2", "1.2.3.4"): those, and anything else (a dev build's "dev", "1.2.3-beta"), are
+ * unreadable, so isNewer never counts them newer or older and they have no features by version.
+ */
+export const isReadableVersion = (v: unknown): v is string => typeof v === "string" && /^\d+\.\d+\.\d+$/.test(v);
 
 type Declaring = Pick<ExtensionInfo, "version" | "capabilities">;
 
@@ -335,7 +341,7 @@ export function featuresOfExtension(e: Declaring | undefined): string[] {
   const declared = e?.capabilities?.features ?? [];
   if (declared.length) return declared;
   const version = e?.version;
-  return isVersion(version) ? Object.keys(EXTENSION_FEATURES).filter((f) => !isNewer(EXTENSION_FEATURES[f], version)) : [];
+  return isReadableVersion(version) ? Object.keys(EXTENSION_FEATURES).filter((f) => !isNewer(EXTENSION_FEATURES[f], version)) : [];
 }
 
 /** The checked features (EXTENSION_FEATURES) an extension lacks. */
@@ -392,7 +398,7 @@ export function closesSendWindow(e: Declaring | undefined): boolean {
  */
 function oldestTooOld(extensions: ExtensionInfo[]): ExtensionInfo | undefined {
   const tooOld = extensions.filter((e) => !closesSendWindow(e));
-  const unreadable = tooOld.find((e) => !/^\d+\.\d+\.\d+$/.test(e.version));
+  const unreadable = tooOld.find((e) => !isReadableVersion(e.version));
   if (unreadable) return unreadable;
   let oldest: ExtensionInfo | undefined;
   for (const e of tooOld) if (!oldest || isNewer(oldest.version, e.version)) oldest = e;
@@ -500,9 +506,9 @@ export function isLostCall(message: string): boolean {
 
 const cancelledError = () => new Error(LOST_CALL.withdrawn);
 
-/** True when version a is newer than b (x.y.z; anything else never counts as newer). */
+/** True when version a is newer than b; a version isReadableVersion refuses never counts as newer or older. */
 export function isNewer(a: unknown, b: unknown): boolean {
-  const parse = (v: unknown) => (typeof v === "string" && /^\d+\.\d+\.\d+$/.test(v) ? v.split(".").map(Number) : null);
+  const parse = (v: unknown) => (isReadableVersion(v) ? v.split(".").map(Number) : null);
   const x = parse(a);
   const y = parse(b);
   if (!x || !y) return false;
