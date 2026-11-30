@@ -2092,7 +2092,7 @@ function sendFailure(err) {
       ? CHAT_CREATED_ACCOUNT_CHANGED
       : ACCOUNT_CHANGED
     : err.chatMayExist
-    ? `Creating the chat did not finish: ${cause} The chat may have been created, without the message: check with list_chats before trying again.`
+    ? `Creating the chat did not finish: ${cause} The chat may have been created, without the message: check with list_chats with refresh: true before trying again.`
     : err.outcomeUnknown
       ? `Sending did not finish: ${cause} The message may have been posted: check with read_messages before sending again.`
       : `Sending failed: ${err.message}`;
@@ -2606,8 +2606,10 @@ function requestContext(conn, timeoutMs, sentDeadline) {
   let timer = null;
   // The server's own deadline when it sends one (newer servers): it stopped waiting then, and the
   // request may have taken a moment to arrive.
-  const deadline = timeoutMs > 0 ? Math.min(Date.now() + timeoutMs, sentDeadline > 0 ? sentDeadline : Infinity) : null;
-  const limitReached = () => `The request's time limit (${secondsOf(timeoutMs)} s) passed before Teams answered.`;
+  const arrived = Date.now();
+  const deadline = timeoutMs > 0 ? Math.min(arrived + timeoutMs, sentDeadline > 0 ? sentDeadline : Infinity) : null;
+  // The time it was allowed here (#188): less than timeoutMs when the server waited first (for a turn).
+  const limitReached = () => `The request's time limit (${secondsOf(Math.max(0, deadline - arrived))} s) passed before Teams answered.`;
   const ctx = {
     conn,
     cancelled: false,

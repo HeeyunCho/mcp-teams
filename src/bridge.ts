@@ -360,7 +360,12 @@ export const NOT_SENT = Object.freeze({
   cancelled: "Cancelled while it waited for its turn; it was not sent.",
   waitedOut: (running: number) =>
     `Busy: this call waited its whole time limit for a turn (${running} calls at once run on the Teams tab, shared between AI sessions) and was not sent; try again shortly.`,
-  gone: "The connection to the browser extension closed before this call's turn came; it was not sent. Try again.",
+  /**
+   * The connection the call was to go out on was gone before it was sent: the browser extension's
+   * (closed or replaced) or a peer's to its hub, or the hub restarted or shut down (dropTurns, #172's
+   * checks). #188: worded so it is true for each.
+   */
+  gone: "The connection this call was to go out on (to the browser extension, or to the mcp-teams hub) closed or restarted before it was sent; it was not sent. Try again.",
   /**
    * A call that came while the hub drains before it closes (#112), or one a peer still had on its
    * way to a hub that said it had answered everything it accepted (its {type:"drained"} note).
@@ -1827,7 +1832,7 @@ export class ExtensionBridge {
   }
 
   private async runCall<T>(session: BridgeSocket | null, method: string, params: unknown, timeoutMs: number, signal?: AbortSignal, deadline?: number): Promise<T> {
-    if (method === "reloadAll" && this.role === "hub") return this.reloadAll(timeoutMs) as Promise<T>;
+    if (method === "reloadAll" && this.role === "hub") return this.reloadAll(timeoutMs, signal) as Promise<T>;
     const target = this.role === "hub" ? await this.pickExtension(method) : this.role === "peer" ? this.hub : undefined;
     if (!this.connected || !target) {
       const reason =
@@ -1861,6 +1866,9 @@ export class ExtensionBridge {
       const turn: Turn = { queue: await this.takeTurn(target, session, end, signal), session, end, held: true };
       try {
         if (signal?.aborted) throw new Error(NOT_SENT.cancelled);
+        // A turn that came at (or after) the call's time limit: sending now would only wait 0 ms
+        // and report a lost call for a request nobody waited for (#188).
+        if (end <= Date.now()) throw new Error(NOT_SENT.waitedOut(turn.queue.max));
         result = await this.send<T>(target, method, params, timeoutMs, signal, end, turn);
       } finally {
         turn.done = true;
@@ -1918,10 +1926,10 @@ export class ExtensionBridge {
   }
 
   /** Hub: asks every connected browser's extension to reload itself. */
-  private async reloadAll(timeoutMs: number) {
+  private async reloadAll(timeoutMs: number, signal?: AbortSignal) {
     const open = [...this.sockets.keys()].filter((s) => s.readyState === OPEN);
     if (!open.length) throw new Error(NOT_READ.notConnected);
-    const results = await Promise.allSettled(open.map((s) => this.send(s, "reload", {}, timeoutMs)));
+    const results = await Promise.allSettled(open.map((s) => this.send(s, "reload", {}, timeoutMs, signal)));
     const failed = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
     if (failed.length === results.length) throw failed[0].reason;
     return { reloading: results.length - failed.length };
@@ -1987,11 +1995,12 @@ export class ExtensionBridge {
 
   /**
    * Has the extension reload itself from disk, then waits until it is connected again.
-   * Returns its version before and after.
+   * Returns its version before and after. `signal` (the tool's MCP cancellation) withdraws the
+   * reload request while it is unanswered.
    */
-  async reloadExtension(timeoutMs = 30_000): Promise<{ before: string | null; after: string }> {
+  async reloadExtension(timeoutMs = 30_000, signal?: AbortSignal): Promise<{ before: string | null; after: string }> {
     const before = this.extension?.version ?? null;
-    await this.call("reloadAll");
+    await this.call("reloadAll", {}, undefined, signal);
     // The extensions reload 250 ms after answering; wait for the old connections to go,
     // then for every browser to be back. Copies with another id are turned away (4409)
     // once ours is back, so only ours count when ours is connected.

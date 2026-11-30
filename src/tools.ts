@@ -264,8 +264,8 @@ export function registerTools(server: McpServer, bridge: ExtensionBridge, config
         "Reloads the mcp-teams browser extension from disk, e.g. after an update changed it, and waits until it is connected again. Returns the extension version before and after. Refused while a send confirmation window is open.",
       inputSchema: z.object({}),
     },
-    safe(async () => {
-      const r = await bridge.reloadExtension();
+    safe(async (_, extra) => {
+      const r = await bridge.reloadExtension(undefined, extra.signal);
       return text({ ...r, server: serverVersion, ...supportOf(bridge.extension) });
     }),
   );
@@ -505,6 +505,8 @@ export function registerTools(server: McpServer, bridge: ExtensionBridge, config
         // the user may have clicked Send just before, so retrying blindly could post twice.
         if (!isLostCall(message)) throw err;
         const self = autoSendTo.length ? " (or, to the user alone, without asking: autoSendTo)" : "";
+        // A new chat (to) has no id to read yet: the chat itself may be what was created (#188).
+        if (to) throw new Error(`${message} The chat (and the message in it) may have been created if the user had just clicked Send${self}: check with list_chats with refresh: true before sending again.`);
         throw new Error(`${message} The message may have been posted if the user had just clicked Send${self}: check with read_messages before sending again.`);
       }
     }),
