@@ -372,6 +372,38 @@ describe("outside a reload or update, a missing or rejected session is recapture
     expect(fake.spies.tabsReload).not.toHaveBeenCalled();
   });
 
+  it("#189: reading the session fails while the call waits for it: no unhandled rejection, and the wait still ends once the session is read", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const { fake, worker } = await runningWorker({ captured: ["chatsvc", "mt", "substrate"], services: { csa: () => ({ teams: [], chats: [] }) } });
+      const { replies, done } = request(worker, "listChats");
+      await pass(5_000);
+      expect(fake.spies.tabsCreate).toHaveBeenCalledTimes(1);
+      // While Teams brings the session, chrome.storage fails to read it back.
+      const get = fake.chrome.storage.session.get.getMockImplementation()!;
+      let failing = true;
+      fake.chrome.storage.session.get.mockImplementation(async (keys) => {
+        if (failing && keys === "capture:csa") throw new Error("storage read failed");
+        return get(keys);
+      });
+      await teamsListRequest(fake);
+      await pass(100);
+      await new Promise((r) => setImmediate(r)); // Node reports an unhandled rejection after a turn
+      failing = false;
+      // Teams' next request with the same session is seen: this time it is read, and the wait ends.
+      await teamsListRequest(fake);
+      await pass(2_000);
+      await done;
+      expect(replies[0]).toMatchObject({ ok: true });
+      await new Promise((r) => setImmediate(r));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
   it("after a 401, the rejected token sent again (by Teams or another call) doesn't end the wait: only a different session does", async () => {
     const tokens: string[] = [];
     const { fake, worker } = await runningWorker({

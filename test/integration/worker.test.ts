@@ -87,6 +87,23 @@ describe("service worker outside Chrome", () => {
     expect(fake.sent.map((r) => r.tabId)).toEqual([2]);
   });
 
+  it("#189: a Teams tab that went to another origin between finding it and running in it gets no request with the session's headers: a read runs in the Teams tab still open", async () => {
+    const fake = createFakeChrome({ services: { csa } });
+    fake.tabs.push({ id: 2, url: `${TEAMS_ORIGIN}/v2/`, status: "complete" });
+    const worker = await loadWorker(fake);
+    // The worker finds tab 1, then the user goes to another site in it before the request runs there.
+    const query = fake.spies.tabsQuery.getMockImplementation()!;
+    fake.spies.tabsQuery.mockImplementationOnce(async (q) => {
+      const found = await query(q);
+      fake.navigate(1, "https://www.contoso.example/");
+      return found;
+    });
+    const send = vi.fn();
+    await worker.dispatch({ type: "request", id: "r5", method: "listChats", params: {} }, send);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "response", id: "r5", ok: true }));
+    expect(fake.sent.map((r) => r.tabId)).toEqual([2]);
+  });
+
   async function onlyTabClosedUnder(method: string, params: object, timeoutMs: number, withinMs: number) {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const fake = createFakeChrome({ services: { csa, chatsvc: chatsvc(1) } });

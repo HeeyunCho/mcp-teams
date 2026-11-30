@@ -291,6 +291,48 @@ describe("3.1: waits listen for chrome's events instead of polling", () => {
   });
 });
 
+describe("#189: a 401 after the read moved to another tab", () => {
+  it("#189: the first tab closes, the read moves to a second tab, Teams answers 401 there: the session is refreshed for the second tab (its origin), not the closed one", async () => {
+    const OTHER_ORIGIN = "https://teams.microsoft.com";
+    const tokens: { token: string; tabId: number }[] = [];
+    const fake = createFakeChrome({
+      services: {
+        ...services,
+        csa: (req) => {
+          tokens.push({ token: req.headers.authorization, tabId: req.tabId });
+          return req.headers.authorization === "Bearer fake" ? reply(401) : csa();
+        },
+      },
+    });
+    fake.tabs.push({ id: 2, url: `${OTHER_ORIGIN}/v2/`, status: "complete" });
+    const worker = await loadWorker(fake);
+    worker.registerListeners();
+    // The worker finds tab 1, then the user closes it before the request runs there.
+    const query = fake.spies.tabsQuery.getMockImplementation()!;
+    fake.spies.tabsQuery.mockImplementationOnce(async (q) => {
+      const found = await query(q);
+      fake.closeTab(1);
+      return found;
+    });
+    // Teams in the background tab the refresh opens brings a fresh session.
+    const create = fake.spies.tabsCreate.getMockImplementation()!;
+    fake.spies.tabsCreate.mockImplementation(async (opts) => {
+      const tab = await create(opts);
+      setTimeout(() => void fake.fire("beforeSendHeaders", { url: `${BASES.csa}/api/v2/teams/users/me?isPrefetch=false`, requestHeaders: [{ name: "Authorization", value: "Bearer fake-fresh-csa" }] }), 200);
+      return tab;
+    });
+    const r = await call(worker, "listChats", {});
+    expect(r).toMatchObject({ ok: true });
+    expect(tokens).toEqual([
+      { token: "Bearer fake", tabId: 2 },
+      { token: "Bearer fake-fresh-csa", tabId: 2 },
+    ]);
+    // Teams opens in the background on the origin of the tab the read ran in.
+    expect(fake.spies.tabsCreate).toHaveBeenCalledTimes(1);
+    expect(fake.spies.tabsCreate.mock.calls[0][0]).toMatchObject({ url: `${OTHER_ORIGIN}/`, active: false });
+  });
+});
+
 describe("3.1: a Teams tab that changes during a call is looked up again", () => {
   /** The tab each meeting chat's messages (sessionsOf) were read in, in order. */
   const meetingTabs = (fake: FakeChrome) => fake.sent.filter((r) => r.service === "chatsvc" && /meeting_contoso/.test(r.path)).map((r) => r.tabId);
@@ -350,7 +392,8 @@ describe("3.1: a Teams tab that changes during a call is looked up again", () =>
     const { r, tabLookups } = await search(fake, started.worker);
     expect(r).toMatchObject(allThree);
     expect(r.result.skipped).toBeUndefined();
-    expect(meetingTabs(fake)).toEqual([1, 1, 8, 8]);
+    // pageFetch sends nothing from a page that isn't Teams (#189): the request goes to tab 8 instead.
+    expect(meetingTabs(fake)).toEqual([1, 8, 8]);
     expect(tabLookups).toBe(2);
   });
 });
