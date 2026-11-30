@@ -155,6 +155,32 @@ describe("waiting for a turn", () => {
     expect(sentOf(ext, "listChats")).toBe(0);
   });
 
+  it("#188: a call whose turn comes at its deadline is never sent: it fails as not sent (waitedOut), not as a lost call", async () => {
+    const tab = heldScans();
+    const { hub, ext } = await oneTurn(tab.handle);
+    const scan = hub.call("searchTranscripts", { query: "contoso" }, 30_000);
+    await until(() => sentOf(ext, "searchTranscripts") === 1, 3_000, "the scan holds the only turn");
+    // The clock stands still from here (timers stay real), so the read's wait timer can't fire
+    // first: the turn comes exactly when its time limit is up.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const read = outcome(hub.call("listChats", {}, 30_000));
+      await until(() => hub.queued === 1, 3_000, "the read waits for a turn");
+      vi.setSystemTime(Date.now() + 30_000);
+      tab.letGo();
+      await scan;
+      const err = await read;
+      expect(err?.message).toBe(NOT_SENT.waitedOut(1));
+      expect(isLostCall(err!.message)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+    await sleep(100);
+    expect(sentOf(ext, "listChats"), "the read never reached the extension").toBe(0);
+    expect(running(queuesOf(hub)), "its turn was given back").toBe(0);
+    expect(hub.inFlight).toEqual({ pending: 0, peerCalls: 0 });
+  });
+
   it("2.4: a call waiting for its turn on a connection that closes fails as not sent", async () => {
     const tab = heldScans();
     const { hub, ext } = await oneTurn(tab.handle);
