@@ -2755,7 +2755,9 @@ function requestContext(conn, timeoutMs, sentDeadline) {
  * A view of ctx with an earlier `deadline`, for the calls it is passed to: they start no throttle
  * wait (passGate) or fetch (runInTab) that wouldn't end by then. Everything else is read through
  * to ctx: withdrawal, check() (which still goes by the request's own deadline, so the request
- * can answer after this one) and the hub's turn.
+ * can answer after this one) and the hub's turn. Writes stay on the view: what a call sets on it
+ * (e.g. `tabs = null` in tabFailed, notSentHere, the knownTab update) shadows ctx's own value
+ * for the calls given the view, and ctx itself doesn't see it.
  */
 function withDeadline(ctx, deadline) {
   return Object.create(ctx, { deadline: { value: Math.min(deadline, ctx.deadline ?? Infinity), enumerable: true } });
