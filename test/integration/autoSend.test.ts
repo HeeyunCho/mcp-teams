@@ -73,6 +73,20 @@ describe("autoSendTo in the extension", () => {
     expect(fake.spies.windowsCreate).not.toHaveBeenCalled();
   });
 
+  it("#189 review: the Teams tab went to another site just before the post ran in it: nothing is sent, and the failure doesn't say the message may have been posted", async () => {
+    const { fake, worker } = await setup();
+    // The post's script starts after the user moved the only Teams tab to another site.
+    const run = fake.spies.executeScript.getMockImplementation()!;
+    fake.spies.executeScript.mockImplementation(async (opts) => {
+      if (opts.args[1] === "POST" && /\/messages$/.test(opts.args[0])) fake.navigate(1, "https://www.contoso.example/");
+      return run(opts);
+    });
+    const r = await worker.handlers.requestSend({ to: [MY_UPN], text: "Note", autoSendTo: [MY_EMAIL] });
+    expect(r).toMatchObject({ sent: false, reason: expect.stringMatching(/^Sending failed: .*nothing was sent/) });
+    expect((r as { reason: string }).reason).not.toMatch(/may have been posted/);
+    expect(posts(fake)).toEqual([]);
+  });
+
   it("to: my own address (by UPN, any case) goes to notes to self without a window", async () => {
     const { fake, worker } = await setup();
     const r = await worker.handlers.requestSend({ to: [MY_UPN], text: "Note", autoSendTo: [MY_EMAIL] });
