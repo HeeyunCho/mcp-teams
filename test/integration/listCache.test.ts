@@ -129,6 +129,30 @@ describe("3.2: the list tools reuse the one-minute chat list", () => {
     expect(second.chats.map((c: { title: string }) => c.title)).toContain("Alex Doe");
     expect(s.fake.count("csa")).toBe(2);
   });
+
+  it("#189: a name lookup that crosses the name cache's bound (5,000) keeps every name it fetched", async () => {
+    // 5,200 meetings, each organized by someone else: 52 batches of 100 names.
+    const COUNT = 5_200;
+    const organizer = (n: number) => `8:orgid:00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+    const many = () => ({
+      teams: [],
+      chats: Array.from({ length: COUNT }, (_, i) => ({
+        id: `19:meeting_contoso-${i + 1}@thread.v2`,
+        chatType: "meeting",
+        title: `Contoso review ${i + 1}`,
+        meetingInformation: { subject: `Contoso review ${i + 1}`, startTime: "2026-09-30T09:00:00Z", organizerId: organizer(i + 1).slice("8:orgid:".length) },
+        members: [],
+      })),
+    });
+    const people = (req: SentRequest) => (req.body as string[]).map((mri) => ({ mri, displayName: `Contoso User ${Number(mri.slice(-12))}` }));
+    const fake = createFakeChrome({ services: { csa: many, mt: people } });
+    const worker = await loadWorker(fake);
+    const r = await worker.handlers.listMeetings({ limit: COUNT });
+    expect(fake.count("mt")).toBe(52);
+    expect(r.note).toBeUndefined();
+    const unnamed = r.meetings.filter((m: { organizer: string }) => !/^Contoso User \d+$/.test(m.organizer));
+    expect(unnamed.length).toBe(0);
+  });
 });
 
 describe("3.2: a chat send_message creates empties the cache", () => {

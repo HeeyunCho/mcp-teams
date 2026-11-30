@@ -14,6 +14,7 @@ const CONFIRM_TIMEOUT_MS = 5 * 60_000;
 const REQUEST_TIMEOUT_MS = 60_000;
 
 const TEAMS_URLS = ["https://teams.cloud.microsoft/*", "https://teams.microsoft.com/*"];
+const TEAMS_ORIGINS = TEAMS_URLS.map((u) => new URL(u).origin);
 const DEFAULT_TEAMS_URL = "https://teams.cloud.microsoft/";
 
 let ws = null;
@@ -389,8 +390,10 @@ function waitForCapture(service, since, timeoutMs, rejected = null, signal = nul
     };
     const onAbort = () => finish(null);
     signal?.addEventListener("abort", onAbort);
+    // Run from listeners, with nobody to hear a failure: a storage read that fails is like no
+    // session yet (the next capture, or the timeout, ends the wait).
     const check = async () => {
-      const cap = await getCapture(service);
+      const cap = await getCapture(service).catch(() => null);
       if (cap && cap.at > since && !(rejected && sameHeaders(cap.headers, rejected))) finish(cap);
     };
     const onChanged = (changes, area) => area === "session" && changes[key]?.newValue && check();
@@ -733,8 +736,12 @@ export const SERVICE_HELP = {
  * Runs inside the Teams page (MAIN world) so cookies and origin are the page's own.
  * status 0: no answer (network error, or the deadline passed). `deadline` is absolute
  * (ms since 1970): a tab that runs this only later (frozen or discarded) sends nothing after it.
+ * `origins`: the pages it may send from (Teams', or the SharePoint origin it reads): a tab that
+ * went elsewhere since it was looked up sends nothing, so the headers never reach another
+ * page (`notHere`, #189).
  */
-async function pageFetch(url, method, headers, body, deadline) {
+async function pageFetch(url, method, headers, body, deadline, origins) {
+  if (!origins.includes(location.origin)) return { status: 0, text: "", notHere: true };
   const timeoutMs = deadline - Date.now();
   if (timeoutMs <= 0) return { status: 0, text: "", error: "timeout" };
   try {
@@ -764,8 +771,9 @@ function unanswered(message) {
 
 /**
  * unanswered, because of the tab: its script failed (`tabFailed: "script"`: closed, reloaded,
- * gone elsewhere) or its fetch failed without a timeout (`"fetch"`: e.g. a page that isn't Teams
- * any more). The call's next request looks the tabs up again.
+ * gone elsewhere, or on another origin than the request's, where pageFetch sends nothing) or its
+ * fetch failed without a timeout (`"fetch"`: e.g. offline). The call's next request looks the
+ * tabs up again.
  */
 function tabFailed(kind, message, ctx) {
   if (ctx) ctx.tabs = null;
@@ -795,7 +803,7 @@ async function runInTab(tab, url, method, headers, body, ctx = null) {
       world: "MAIN",
       func: pageFetch,
       // executeScript can't pass undefined.
-      args: [url, method, headers, body ?? null, deadline],
+      args: [url, method, headers, body ?? null, deadline, SHAREPOINT_URL.test(url) ? [new URL(url).origin] : TEAMS_ORIGINS],
     })
     // E.g. the tab closed or reloaded while the request ran: it may have reached Teams.
     .catch((err) => {
@@ -809,6 +817,7 @@ async function runInTab(tab, url, method, headers, body, ctx = null) {
   }
   const res = injection?.result;
   if (!res) throw tabFailed("script", "Could not run inside the Teams tab. Reload the Teams tab and try again.", ctx);
+  if (res.notHere) throw tabFailed("script", "The tab went to another page before the request ran there, so nothing was sent. Try again.", ctx);
   if (res.status === 0) {
     ctx?.check(); // the deadline passed: say that rather than "Teams did not answer"
     // A fetch that failed may have been sent already (a reset connection, no answer in time).
@@ -887,6 +896,13 @@ const originOf = (tab) => (tab?.url ? new URL(tab.url).origin : null);
  * by the same deadline. A fetch that failed in the same tab, still on the same page (e.g.
  * offline), isn't sent again. A post never is: it may have reached Teams.
  *
+ * The two budgets are separate (one look-up again, one retry after a 429), so "once more" is
+ * per budget: one read may be sent up to three times, e.g. in the first tab (which failed), in
+ * the tab found again (answered 429), and there again after the wait.
+ *
+ * Returns pageFetch's answer with `tab`: the tab it ran in, which is not `tab` when the read
+ * moved to another one (api refreshes a session refused there for that tab, #189).
+ *
  * `oid`: whose headers they are. Before they go after a wait (for the gate, also on the first
  * attempt, since another request's 429 may have shut it) or again (in the other tab), that user
  * must still be the signed-in one; otherwise the call fails as account changed (#77) and the
@@ -916,7 +932,7 @@ async function sendTo(key, tab, findTab, url, method, headers, body, ctx, wait, 
       tab = found;
       continue;
     }
-    if (res.status !== 429) return res;
+    if (res.status !== 429) return { ...res, tab };
     const until = Math.max(gates.get(key) ?? 0, Date.now() + teams.retryAfterMs(res.retryAfter));
     gates.set(key, until);
     if (!repeatable || attempt++ > 0) throw busy(until);
@@ -951,7 +967,8 @@ async function api(service, path, { method = "GET", body, raw = false, withLocat
     // The session (maybe the account) is changing: lists read with it are read again. What
     // only one user may see goes when a capture shows another user (forgetAccount).
     dropSessionLists();
-    cap = await refreshSession(service, tab, { quickWaitMs: 0, rejected: cap.headers }, ctx);
+    // In the tab the request ran in: sendTo may have moved it to another one (#189).
+    cap = await refreshSession(service, res.tab, { quickWaitMs: 0, rejected: cap.headers }, ctx);
     if (!cap) throw new Error(SERVICE_HELP[service]);
     // The tab may have been closed meanwhile: look the tabs up again.
     if (ctx) ctx.tabs = null;
@@ -1050,7 +1067,7 @@ async function teamsAndChats(fresh = false, ctx = null) {
   const organizers = await lookupNames(data.meetings.map((m) => m.organizer), ctx);
   for (const m of data.meetings) {
     m.organizerName = names.get(m.organizer) ?? null;
-    if (!m.organizerName && organizers?.mris.has(m.organizer)) m.organizerNameMissing = organizers;
+    if (!m.organizerName && organizers?.mris.has(m.organizer)) m.organizerNameMissing = organizers.mris.get(m.organizer);
   }
   data.namesMissing = { chats, organizers };
   const missing = [chats, organizers].filter(Boolean);
@@ -1086,17 +1103,23 @@ const NAMES_MAX = 5000;
 /**
  * Looks up display names for MRIs not seen yet (mt short profiles, 100 at a time). Returns
  * null when it could ask for all of them, else why some were left out (the caller says so):
- * { throttled: true, until } while Teams throttles mt, or { error } for another failure, with
- * `mris`: those it couldn't ask for (the failed batches, and the ones a throttle left out).
- * Names are a nicety, so it doesn't wait out a throttle unless `wait`.
+ * { throttled: true, until } while Teams throttles mt, or { error } for another failure (an
+ * error wins over a throttle: the list isn't kept then, see teamsAndChats), with `mris`: a Map
+ * of those it couldn't ask for (the failed batches, and the ones a throttle left out) to their
+ * own batch's reason (#189). Names are a nicety, so it doesn't wait out a throttle unless `wait`.
  */
 async function lookupNames(mris, ctx = null, { wait = false } = {}) {
   const unknown = [...new Set(mris)].filter((m) => m && !names.has(m) && /^8:/.test(m));
-  let missing = null;
-  const notAsked = new Set();
+  let error = null; // the first reason that wasn't a throttle
+  let throttle = null;
+  const notAsked = new Map(); // mri -> its batch's reason
+  const leaveOut = (list, reason) => {
+    for (const m of list) notAsked.set(m, reason);
+  };
+  const fetched = new Map(); // this call's names, kept when the cache starts over (#189)
   for (let i = 0; i < unknown.length; i += 100) {
-    if (missing?.throttled) {
-      for (const m of unknown.slice(i)) notAsked.add(m);
+    if (throttle) {
+      leaveOut(unknown.slice(i), throttle);
       break;
     }
     // Names that can't be looked up are left out, but a withdrawn request ends here (and isn't cached).
@@ -1112,20 +1135,30 @@ async function lookupNames(mris, ctx = null, { wait = false } = {}) {
       onCapture: (c) => (readAs = c),
     }).catch((err) => {
       ctx?.check(); // a withdrawn request ends here (and isn't cached)
-      missing = err?.throttled ? { throttled: true, until: err.until } : (missing ?? { error: err?.message ?? String(err) });
-      for (const m of batch) notAsked.add(m);
+      const reason = err?.throttled ? (throttle = { throttled: true, until: err.until }) : { error: err?.message ?? String(err) };
+      if (!reason.throttled) error ??= reason;
+      leaveOut(batch, reason);
       return null;
     });
     // Names looked up as an account that is no longer signed in aren't kept.
     if (json && accountKey(readAs) !== accountKey(await getCapture("mt"))) {
-      missing ??= { error: ACCOUNT_CHANGED_WHILE("names were looked up", "looks them up as that account") };
-      for (const m of batch) notAsked.add(m);
+      const reason = { error: ACCOUNT_CHANGED_WHILE("names were looked up", "looks them up as that account") };
+      error ??= reason;
+      leaveOut(batch, reason);
       continue;
     }
-    if (names.size > NAMES_MAX) names.clear();
-    for (const p of teams.parseProfiles(json)) if (p.mri && p.name) names.set(p.mri, p.name);
+    if (names.size > NAMES_MAX) {
+      names.clear();
+      for (const [m, name] of fetched) names.set(m, name);
+    }
+    for (const p of teams.parseProfiles(json)) {
+      if (!p.mri || !p.name) continue;
+      names.set(p.mri, p.name);
+      fetched.set(p.mri, p.name);
+    }
   }
   ctx?.check();
+  const missing = error ?? throttle;
   return missing && { ...missing, mris: notAsked };
 }
 
