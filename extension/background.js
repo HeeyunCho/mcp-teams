@@ -1404,10 +1404,14 @@ const MAX_PAGES = 20;
 // search_transcripts (#179): at most this many meetings, the newest pages of each meeting chat
 // (where the latest calls are), and this many Teams requests (chat pages and transcripts not
 // cached) per search across meetings. Worst case before: 50 meetings × 20 pages plus
-// transcripts, about 1,000. A search of one named meeting has no budget: all of it is read.
+// transcripts, about 1,000. A search of one named meeting has no request budget but a time
+// limit (#241): it starts no transcript read, and waits out no throttle, that wouldn't end
+// SEARCH_ANSWER_MARGIN_MS before the request's deadline (the server's 300 s), so a meeting that
+// Teams throttles answers with what was read instead of timing out.
 const SEARCH_MAX_MEETINGS = 20;
 const SEARCH_CHAT_PAGES = 5;
 const SEARCH_REQUEST_BUDGET = 100;
+const SEARCH_ANSWER_MARGIN_MS = 10_000;
 const MESSAGES_ACCOUNT_CHANGED = ACCOUNT_CHANGED_WHILE("messages were read", "reads them as that account");
 
 /** The conversation id chatsvc pages: the conversation, or one channel post's thread. */
@@ -1637,9 +1641,14 @@ export const handlers = {
     // One named meeting's chat is read as far as get_meeting reads it; across meetings, only
     // the newest pages of each, where the latest calls are.
     const maxPages = meeting ? MAX_PAGES : SEARCH_CHAT_PAGES;
-    // The request budget limits only the search across meetings: all of one named meeting's
-    // transcripts are read.
+    // The request budget limits only the search across meetings: one named meeting's
+    // transcripts are read until SEARCH_ANSWER_MARGIN_MS before the request's deadline (#241).
+    // Its transcript reads see that earlier deadline, so a throttle wait or a fetch that would
+    // run past it isn't started (passGate, runInTab).
     const budget = meeting ? Infinity : SEARCH_REQUEST_BUDGET;
+    const stopAt = meeting && ctx?.deadline ? ctx.deadline - SEARCH_ANSWER_MARGIN_MS : Infinity;
+    const readCtx = stopAt < Infinity ? withDeadline(ctx, stopAt) : ctx;
+    const outOfTime = (err = null) => Date.now() >= stopAt || (err?.throttled === true && err.until + GATE_MARGIN_MS > stopAt);
     const meter = { spent: 0 }; // Teams requests for meeting chats and transcripts (cached ones are free)
     const left = () => budget - meter.spent;
     const results = [];
@@ -1677,16 +1686,23 @@ export const handlers = {
         continue;
       }
       for (const [i, s] of sessions.reverse().entries()) {
-        if (left() < 1 && !transcripts.get(await transcriptKey(s))) {
-          stoppedBy = "budget";
+        if ((left() < 1 || outOfTime()) && !transcripts.get(await transcriptKey(s))) {
+          stoppedBy = left() < 1 ? "budget" : "time";
           transcriptsNotSearched = sessions.length - i;
           break;
         }
         let json;
         try {
-          json = await transcriptOf(info, s, ctx, meter);
+          json = await transcriptOf(info, s, readCtx, meter);
         } catch (err) {
           ctx?.check();
+          // Throttled (or slowed) past the time this search may take: this transcript and the
+          // older ones aren't searched.
+          if (outOfTime(err)) {
+            stoppedBy = "time";
+            transcriptsNotSearched = sessions.length - i;
+            break;
+          }
           skipped.push({ meeting: info.title, session: s.start, reason: err.message });
           continue;
         }
@@ -1703,10 +1719,16 @@ export const handlers = {
     const notSearched = list.length - searched;
     const notes = [];
     if (stoppedBy === "limit") notes.push(`Stopped at limit: ${notSearched} older meetings with a transcript weren't searched. Raise limit to search them.`);
+    const olderTranscripts = () => `${transcriptsNotSearched} older transcript${transcriptsNotSearched === 1 ? "" : "s"} of "${list[searched - 1].title}"`;
+    if (stoppedBy === "time") {
+      notes.push(
+        `Stopped before the request's time limit, as Teams throttled (or slowed) the reads: ${olderTranscripts()} weren't searched. To search them, search again within a minute: what this search read is cached until then, so the next one gets further.`,
+      );
+    }
     if (stoppedBy === "budget") {
       const parts = [
         ...(notSearched ? [`${notSearched} older meeting${notSearched === 1 ? "" : "s"} with a transcript`] : []),
-        ...(transcriptsNotSearched ? [`${transcriptsNotSearched} older transcript${transcriptsNotSearched === 1 ? "" : "s"} of "${list[searched - 1].title}"`] : []),
+        ...(transcriptsNotSearched ? [olderTranscripts()] : []),
       ];
       notes.push(
         `Stopped at ${SEARCH_REQUEST_BUDGET} Teams requests, the most one search across meetings makes: ${parts.join(" and ")} weren't searched. To search them, search one meeting with \`meeting\` (list_meetings lists them), or search again within a minute: what this search read is cached until then, so the next one gets further.`,
@@ -2671,6 +2693,16 @@ function requestContext(conn, timeoutMs, sentDeadline) {
   };
   if (deadline) timer = setTimeout(() => ctx.cancel(limitReached()), Math.max(0, deadline - Date.now()));
   return ctx;
+}
+
+/**
+ * A view of ctx with an earlier `deadline`, for the calls it is passed to: they start no throttle
+ * wait (passGate) or fetch (runInTab) that wouldn't end by then. Everything else is read through
+ * to ctx: withdrawal, check() (which still goes by the request's own deadline, so the request
+ * can answer after this one) and the hub's turn.
+ */
+function withDeadline(ctx, deadline) {
+  return Object.create(ctx, { deadline: { value: Math.min(deadline, ctx.deadline ?? Infinity), enumerable: true } });
 }
 
 /** `promise`, unless the request (ctx) is withdrawn first: then its reason. The promise itself goes on (others may share it). */
