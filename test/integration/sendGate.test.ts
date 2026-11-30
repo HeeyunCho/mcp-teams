@@ -114,7 +114,9 @@ function expectRefused(r: { isError: boolean; text: string }, ext: FakeExtension
 describe("send_message and an extension that can't close its window", () => {
   it("22: an extension older than 0.2.13 gets no send: refused as not sent, no window opens", async () => {
     const { hub, ext } = await setup("0.2.12");
-    expectRefused(await sendMessage(hub), ext);
+    const r = await sendMessage(hub);
+    expectRefused(r, ext);
+    expect(r.text).toMatch(/the Chrome extension \(0\.2\.12\)/); // names the browser
   });
 
   it("22: a peer session's send is refused too, before it reaches the extension", async () => {
@@ -128,13 +130,13 @@ describe("send_message and an extension that can't close its window", () => {
     old = await oldHub();
     h = await bridgeHarness(undefined, { port: old.port });
     const newer = await h.extension({ version: MIN_SEND_EXTENSION, instance: "profile-1", handle: posts });
-    const older = await h.extension({ version: "0.2.12", instance: "profile-2", handle: posts }); // last: the old hub's pick
+    const older = await h.extension({ version: "0.2.12", instance: "profile-2", browser: "Edge", handle: posts }); // last: the old hub's pick
     const peer = await h.session();
     expect(peer.role).toBe("peer");
     await until(() => peer.extensions.length === 2, 3_000, "the peer sees both browsers");
     const r = await sendMessage(peer);
     expectRefused(r, older);
-    expect(r.text).toMatch(/\(0\.2\.12\)/); // names the browser that is too old
+    expect(r.text).toMatch(/the Edge extension \(0\.2\.12\)/); // names the browser that is too old
     expect(sends(newer)).toBe(0);
   });
 
@@ -169,14 +171,14 @@ describe("send_message and an extension that can't close its window", () => {
     h = await bridgeHarness();
     const hub = await h.session();
     const newer = await h.extension({ version: MIN_SEND_EXTENSION, instance: "profile-1", handle: posts });
-    const older = await h.extension({ version: "0.2.12", instance: "profile-2", handle: posts }); // last: the hub's pick
+    const older = await h.extension({ version: "0.2.12", instance: "profile-2", browser: "Edge", handle: posts }); // last: the hub's pick
     await until(() => hub.extensions.length === 2, 3_000, "the hub sees both browsers");
     const peer = await h.session();
     expect(peer.role).toBe("peer");
     await until(() => peer.extensions.length === 2, 3_000, "the peer sees both browsers");
     const r = await sendMessage(peer);
     expectRefused(r, older);
-    expect(r.text).toMatch(/\(0\.2\.12\)/);
+    expect(r.text).toMatch(/the Edge extension \(0\.2\.12\)/); // names the browser the hub picked
     expect(sends(newer)).toBe(0);
   });
 
