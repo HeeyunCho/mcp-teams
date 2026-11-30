@@ -129,4 +129,11 @@ describe("#195: Reassembler", () => {
     expect(r.add(chunk("a", 1, "a", true))).toBeNull();
     expect(r.add(chunk("b", 1, "b", true))).toBe("bb");
   });
+
+  it("a cap of 0 or less counts as 1 (it doesn't throw on an empty map)", () => {
+    const r = new Reassembler({ maxSets: 0 });
+    r.add(chunk("a", 0, "a"));
+    r.add(chunk("b", 0, "b"));
+    expect(r.add(chunk("b", 1, "b", true))).toBe("bb");
+  });
 });

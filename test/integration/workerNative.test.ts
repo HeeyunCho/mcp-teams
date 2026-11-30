@@ -376,6 +376,8 @@ describe("#195: the worker's native attempt", () => {
     vi.useRealTimers();
     await until(() => opened.length >= 2, 5_000, "the next attempt");
     expect((await status(f)).lastError).toMatch(/didn't welcome the extension in time/);
+    // It sent no challenge either: the note names a server of 0.2.0 or before as one cause.
+    expect((await status(f)).lastError).toMatch(/older than this extension/);
   });
 
   it("#195: a native welcome that fails its proof stays in the popup's error when the TCP fallback fails too", async () => {
