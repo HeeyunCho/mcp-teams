@@ -389,7 +389,8 @@ describe("#77: a post that waits out Teams' throttling", () => {
     const sleeps = vi.spyOn(globalThis, "setTimeout");
     try {
       const clicked = clickSend(fake); // answered once the send is done
-      await until(() => sleeps.mock.calls.some(([, ms]) => ms === 1_000), 5_000, "the post to wait at the gate");
+      // The gate's wait: what is left of the 429's 1 s Retry-After (all of it while the clock stands still).
+      await until(() => sleeps.mock.calls.some(([, ms]) => typeof ms === "number" && ms >= 900 && ms <= 1_000), 5_000, "the post to wait at the gate");
       await teamsRetries(fake, "alex", OLD);
       vi.setSystemTime(Date.now() + 1_000); // the gate opens
 
