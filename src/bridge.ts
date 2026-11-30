@@ -2101,7 +2101,8 @@ export class ExtensionBridge {
   /**
    * Has the extension reload itself from disk, then waits until it is connected again.
    * Returns its version before and after. `signal` (the tool's MCP cancellation) withdraws the
-   * reload request while it is unanswered.
+   * reload request while it is unanswered, and once it is answered ends the wait for the
+   * reconnect; either way the call fails as cancelled.
    */
   async reloadExtension(timeoutMs = 30_000, signal?: AbortSignal): Promise<{ before: string | null; after: string }> {
     const before = this.extension?.version ?? null;
@@ -2111,7 +2112,20 @@ export class ExtensionBridge {
     // once ours is back, so only ours count when ours is connected.
     const ours = this.extensions.filter((e) => this.isOurs(e.origin)).length;
     const count = Math.max(1, ours || this.extensions.length);
-    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    // Waits `ms`, or fails as cancelled as soon as `signal` aborts (clearing its timer).
+    const sleep = (ms: number) =>
+      new Promise<void>((resolve, reject) => {
+        if (signal?.aborted) return reject(cancelledError());
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(cancelledError());
+        };
+        const timer = setTimeout(() => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve();
+        }, ms);
+        signal?.addEventListener("abort", onAbort, { once: true });
+      });
     await sleep(1_000);
     const end = Date.now() + timeoutMs;
     for (; Date.now() < end; await sleep(250)) {
