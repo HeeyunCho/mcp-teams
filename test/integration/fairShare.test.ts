@@ -2,7 +2,7 @@
 // extension at once, and a freed turn goes round the sessions (the hub's own calls are one
 // session, each peer another), so one session's long scans can't starve another's quick read.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { isLostCall, LOST_CALL, NOT_SENT, type ExtensionBridge } from "../../src/bridge.js";
+import { isLostCall, LOST_CALL, MIN_SEND_EXTENSION, NOT_SENT, type ExtensionBridge } from "../../src/bridge.js";
 import type { FairQueue } from "../../src/fairqueue.js";
 import { bridgeHarness, FAST, TOKEN, type BridgeHarness, type FakeExtension, type Request } from "../helpers/bridgeHarness.js";
 import { until } from "../helpers/timing.js";
@@ -85,7 +85,7 @@ function heldScans() {
 async function oneTurn(handle: (req: Request) => unknown) {
   h = await bridgeHarness({ ...FAST, maxConcurrentCalls: 1 });
   const hub = await h.session();
-  const ext = await h.extension({ handle, version: "0.2.13" }); // sends need 0.2.13 or newer
+  const ext = await h.extension({ handle, version: MIN_SEND_EXTENSION }); // sends need 0.2.13 or newer
   const peer = await h.session();
   await until(() => hub.connected && peer.connected, 3_000, "both sessions see the extension");
   return { hub, peer, ext };

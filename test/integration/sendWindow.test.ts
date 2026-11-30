@@ -4,6 +4,7 @@
 import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
 import { Client } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MIN_SEND_EXTENSION } from "../../src/bridge.js";
 import { registerTools } from "../../src/tools.js";
 import { bridgeHarness, TOKEN, type BridgeHarness } from "../helpers/bridgeHarness.js";
 import { until } from "../helpers/timing.js";
@@ -301,7 +302,7 @@ describe("send confirmation window", () => {
   it("1.2: a replaced extension connection is told to cancel its pending calls before it closes", async () => {
     h = await bridgeHarness();
     const hub = await h.session();
-    const old = await h.extension({ instance: "profile-1", version: "0.2.13", reconnect: false, handle: () => new Promise(() => {}) });
+    const old = await h.extension({ instance: "profile-1", version: MIN_SEND_EXTENSION, reconnect: false, handle: () => new Promise(() => {}) });
     const call = hub.call("requestSend", SEND, 60_000);
     call.catch(() => {});
     await until(() => old.requests().length === 1, 3_000, "the send reaches the extension");
