@@ -3,11 +3,14 @@
 
 /**
  * Polls until cond holds (default 3 s). The timeout runs on performance.now(), not Date, so it
- * still ends under a frozen fake Date (vi.useFakeTimers with toFake: ["Date"]).
+ * still ends under a frozen fake Date (vi.useFakeTimers with toFake: ["Date"]). cond may be async;
+ * a sync one is checked without giving way to other work first, as before.
  */
-export async function until(cond: () => boolean, timeoutMs = 3_000, what = "condition"): Promise<void> {
+export async function until(cond: () => boolean | Promise<boolean>, timeoutMs = 3_000, what = "condition"): Promise<void> {
   const t0 = performance.now();
-  while (!cond()) {
+  for (;;) {
+    const holds = cond();
+    if (typeof holds === "boolean" ? holds : await holds) return;
     if (performance.now() - t0 > timeoutMs) throw new Error(`timed out waiting for ${what}`);
     await new Promise((r) => setTimeout(r, 10));
   }
