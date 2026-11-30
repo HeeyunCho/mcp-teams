@@ -16,6 +16,10 @@ describe("#186: test-load stopped by a signal", () => {
     let copies: number[] = [];
     try {
       await until(() => (copies = childrenOf(script.pid!)).length >= 2, 20_000, "two vitest copies to start");
+      // The copies running as the signal goes out: without one, the check below would pass
+      // whether or not the script ended any.
+      copies = childrenOf(script.pid!).filter(alive);
+      expect(copies.length, "vitest copies running when the signal is sent").toBeGreaterThan(0);
       script.kill(signal);
       expect(await exited).toBe(code);
       // Checked as it exits: a copy left to end by itself would still run here.
