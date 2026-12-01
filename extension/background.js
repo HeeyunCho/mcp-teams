@@ -290,6 +290,11 @@ const callsFilter = {
  * its signed-in calls would hide that the user's own tab is stuck at sign-in. Its id is read from
  * chrome.storage.session (helperTabId) on each call, so a restarted worker still knows it; the time is
  * taken before that read. If the read fails, the call counts.
+ *
+ * Accepted gap: once the user switches to the helper tab, userTeamsTabs counts it as theirs, but its
+ * calls are still skipped here until the run ends and forgets the tab (at most the recovery wait,
+ * RECAPTURE_WAIT_MS). webRequest details don't say whether the tab is active, and a chrome.tabs.get
+ * on every Teams call isn't worth that short window.
  */
 async function noteTeamsCall(details) {
   if (!teams.isTeamsOrigin(details.initiator)) return;
@@ -327,8 +332,11 @@ function noteCall(details, at) {
   const call = { at, host: new URL(details.url).host };
   // Signed in: credentials to a service whose session a capture would store (not e.g. Graph or authsvc).
   const signedIn = !!teams.serviceOf(details.url) && !!teams.pickHeaders(details.requestHeaders);
+  // A call is noted once its helper tab read is back (noteTeamsCall), so an older call may come after a
+  // newer one: neither last call ever moves back in time.
+  const later = (held) => (held && held.at > at ? held : call);
   return teamsCalls().then((held) => {
-    calls = { lastTeamsCall: call, lastSignedInCall: signedIn ? call : held.lastSignedInCall };
+    calls = { lastTeamsCall: later(held.lastTeamsCall), lastSignedInCall: signedIn ? later(held.lastSignedInCall) : held.lastSignedInCall };
     if (callsSave) return;
     // The storage is taken now: the save goes where the calls were seen, whatever `chrome` is by then
     // (in tests, the next test's fake or none).
