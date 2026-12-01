@@ -6,7 +6,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { TOKEN } from "../helpers/bridgeHarness.js";
 import { createFakeChrome, loadWorker, NativeWebSocket, openedSockets, stopWorkers, type FakeChrome } from "../helpers/fakeChrome.js";
 import { chromeNativeHost, nativeHarness, REAL_HEARTBEAT } from "../helpers/nativeHost.js";
+import { requireBuild } from "../helpers/requireBuild.js";
 import { until } from "../helpers/timing.js";
+
+requireBuild(); // #305: says to build first when dist/ is missing
 
 let h: Awaited<ReturnType<typeof nativeHarness>> | undefined;
 let hosts: ReturnType<typeof chromeNativeHost> | undefined;

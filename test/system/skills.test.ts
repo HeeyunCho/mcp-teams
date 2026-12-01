@@ -5,6 +5,9 @@ import { Client } from "@modelcontextprotocol/client";
 import { SKILLS_EXTENSION_ID, SkillsClient } from "@modelcontextprotocol/client/ext/skills";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { requireBuild } from "../helpers/requireBuild.js";
+
+requireBuild(); // #305: says to build first when dist/ is missing
 
 // Skills over MCP: the built server (dist/) over stdio serves the playbooks in skills/ to a
 // 2026-07-28 client, and the same tools as before to a 2025 one, with no skills and no resources

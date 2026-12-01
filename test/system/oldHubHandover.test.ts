@@ -16,7 +16,10 @@ import { SERVER_VERSION } from "../../src/config.js";
 import { fakeExtension, TOKEN } from "../helpers/bridgeHarness.js";
 import { nativeHarness } from "../helpers/nativeHost.js";
 import { npmVerdict, registryResolves, type Verdict } from "../helpers/offline.js";
+import { requireBuild } from "../helpers/requireBuild.js";
 import { until } from "../helpers/timing.js";
+
+requireBuild(); // #305: says to build first when dist/ is missing
 
 const OLD = "0.3.52";
 
