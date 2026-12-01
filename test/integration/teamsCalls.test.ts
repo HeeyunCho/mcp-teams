@@ -3,7 +3,7 @@
 // Only the time and the host are kept, never a URL, header value or token.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sessionNote, type TeamsStatus } from "../../src/sessionNote.js";
-import { BASES, TEAMS_ORIGIN, createFakeChrome, loadWorker, openedSockets, type FakeChrome } from "../helpers/fakeChrome.js";
+import { BASES, HELPER_TAB_KEY, TEAMS_ORIGIN, createFakeChrome, loadWorker, openedSockets, type FakeChrome } from "../helpers/fakeChrome.js";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -169,13 +169,13 @@ describe("#103: the Teams tab's last calls", () => {
     expect(sessionNote(status, Date.now())).toBeNull();
   });
 
-  // The background tab the worker opens to recapture a session (recorded under "recaptureHelperTab") isn't
-  // the user's tab: its signed-in calls would hide that the user's own tab is stuck at sign-in.
-  it("a signed-in call from the background recovery tab leaves the last signed-in call as it was; the same call from the user's tab updates it", async () => {
+  // The background (helper) tab the worker opens to recapture a session (recorded under HELPER_TAB_KEY)
+  // isn't the user's tab: its signed-in calls would hide that the user's own tab is stuck at sign-in.
+  it("a signed-in call from the helper tab leaves the last signed-in call as it was; the same call from the user's tab updates it", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const fake = createFakeChrome({ captured: [] });
     fake.tabs.push({ id: 200, url: `${TEAMS_ORIGIN}/`, status: "complete", active: false });
-    fake.session.set("recaptureHelperTab", 200);
+    fake.session.set(HELPER_TAB_KEY, 200);
     const worker = await loadWorker(fake);
     worker.registerListeners();
     const bearer = [{ name: "Authorization", value: "Bearer fictional-token" }];
@@ -193,6 +193,40 @@ describe("#103: the Teams tab's last calls", () => {
     expect(await worker.handlers.status({})).toMatchObject({
       lastTeamsCall: { at: "2026-10-01T10:00:10.000Z", host: "teams.cloud.microsoft" },
       lastSignedInCall: { at: "2026-10-01T10:00:10.000Z", host: "teams.cloud.microsoft" },
+    });
+  });
+
+  // Each call first reads which tab is the helper tab; those reads may come back out of order, and an
+  // older call's must not move a last call back over a newer one.
+  it("an older call whose helper tab read comes back last doesn't move the last calls back", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const fake = createFakeChrome({ captured: [] });
+    const worker = await loadWorker(fake);
+    worker.registerListeners();
+    const get = fake.chrome.storage.session.get.getMockImplementation()!;
+    let release!: () => void;
+    const slow = new Promise<void>((r) => (release = r));
+    let held!: () => void;
+    const olderReading = new Promise<void>((r) => (held = r));
+    let holdNext = true;
+    fake.chrome.storage.session.get.mockImplementation(async (keys) => {
+      if (keys === HELPER_TAB_KEY && holdNext) {
+        holdNext = false;
+        held();
+        await slow;
+      }
+      return get(keys);
+    });
+    at("2026-10-01T10:00:00Z");
+    const older = teamsCalls(fake, `${BASES.chatsvc}/v1/users/ME/conversations?view=fictional`, [{ name: "Authorization", value: "Bearer fictional-token" }]);
+    await olderReading; // the older call has taken its time and waits on its read
+    at("2026-10-01T10:00:05Z");
+    await teamsCalls(fake, "https://teams.microsoft.com/config/v1/fictional");
+    release();
+    await older;
+    expect(await worker.handlers.status({})).toMatchObject({
+      lastTeamsCall: { at: "2026-10-01T10:00:05.000Z", host: "teams.microsoft.com" },
+      lastSignedInCall: { at: "2026-10-01T10:00:00.000Z", host: "teams.cloud.microsoft" },
     });
   });
 

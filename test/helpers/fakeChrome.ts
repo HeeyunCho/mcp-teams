@@ -72,6 +72,8 @@ export interface SentRequest {
 export type Answer = (req: SentRequest) => unknown;
 
 export const TEAMS_ORIGIN = "https://teams.cloud.microsoft";
+/** Where the worker records the background (helper) tab it opened to recapture a session (chrome.storage.session). */
+export const HELPER_TAB_KEY = "recaptureHelperTab";
 /** The signed-in user (fictional). */
 export const ME_OID = "00000000-0000-4000-8000-000000000001";
 /** Where each service lives, as Teams' own requests show it (captured session). */
