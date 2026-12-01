@@ -10,6 +10,8 @@ Every change starts with a failing test. The fix makes it pass; a refactor keeps
 | `test/integration/` | The extension's service worker (`extension/background.js`), the bridge (`src/bridge.ts`), pairing and the extension folder, the watchdog's process lookups (`parentOfProcess`, `processExists` in `src/lifecycle.ts`, #234) | A fake `chrome` (`test/helpers/fakeChrome.ts`); real sockets with hubs, peers and a fake extension (`test/helpers/bridgeHarness.ts`); real child processes and `ps` | `npm run test:integration` |
 | `test/system/` | The built server (`dist/`) over stdio, as an MCP client sees it | A fake extension on the bridge | `npm run test:system` |
 
+The system tests run the built code, so `npm run test:system` and `npm test` build first. A system test file run directly (`npx vitest run test/system/<file>`) on a checkout without a build (a fresh clone or an agent worktree) fails once with `dist/index.js is missing: run npm run build first` (#305): each file that starts or reads `dist/` calls `requireBuild()` (`test/helpers/requireBuild.ts`) at its top level. It checks only that `dist/index.js`, `dist/hub.js` and `dist/build.json` exist, never that they match `src/`, and it never builds; after changing `src/`, run `npm run build` before running a system test directly. A new system test that uses `dist/` calls it too.
+
 `npm test` runs the build, a typecheck of the tests (`tsconfig.test.json`) and all three layers. It's what CI and the release workflow run. Nothing here talks to Teams; `npm run probe` does, by hand. `npm run measure-memory` (see Memory below) and `npm run test:load` (see Load loop below) are also run by hand.
 
 ## Writing a test

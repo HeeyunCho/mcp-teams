@@ -8,6 +8,9 @@ import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { processExists } from "../../src/lifecycle.js";
 import { until } from "../helpers/timing.js";
+import { requireBuild } from "../helpers/requireBuild.js";
+
+requireBuild(); // #305: says to build first when dist/ is missing
 
 /** As in drain.test.ts: a cold start can take about 5 s on a busy Windows box. */
 const LISTEN_MS = 15_000;
