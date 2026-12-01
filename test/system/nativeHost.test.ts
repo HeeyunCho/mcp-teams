@@ -12,7 +12,10 @@ import { fakeExtension, TOKEN } from "../helpers/bridgeHarness.js";
 import { getVersion } from "../helpers/getVersion.js";
 import { nativeHarness, REAL_HEARTBEAT } from "../helpers/nativeHost.js";
 import { keyedProfile } from "../helpers/profile.js";
+import { requireBuild } from "../helpers/requireBuild.js";
 import { stall, until } from "../helpers/timing.js";
+
+requireBuild(); // #305: says to build first when dist/ is missing
 
 let h: Awaited<ReturnType<typeof nativeHarness>> | undefined;
 afterEach(async () => {

@@ -5,6 +5,9 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Client } from "@modelcontextprotocol/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
+import { requireBuild } from "../helpers/requireBuild.js";
+
+requireBuild(); // #305: says to build first when dist/ is missing
 
 // Runs the built server (dist/) over stdio, with a fake extension on the bridge.
 const VERSION: string = JSON.parse(readFileSync("package.json", "utf8")).version;

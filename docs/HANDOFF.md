@@ -1,4 +1,61 @@
-# Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-11-30 on the Mac
+# Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
+
+## Resume here (session of 2026-12-01, Mac, evening: #103 R2 and #305 released, send_to_self approved)
+
+`main` = `origin/main` = `acecd0d` (`chore(release): v0.3.110`) before this PR. The last release is **0.3.110**, with extension **1.2.5**.
+
+- **#308 (#103 R2) merged** as `d9b2050` (`--match-head-commit f5f2add…`), released as **v0.3.109** (`88d90d3`, extension **1.2.5**).
+  - The recovery (helper) tab's calls no longer move `lastTeamsCall` / `lastSignedInCall`, and a late-noted older call never moves them back.
+  - Its worktree and branch are removed.
+- **#310 merged** as `aeb0bd0` (`--match-head-commit ba75137…`), released as **v0.3.110** (`acecd0d`). It closes **#305**: a system test run directly without a build fails once per file, with `dist/<file> is missing: run npm run build first`. Its worktree and branch are removed.
+- **The Mac runs 0.3.110.**
+  - `npm i -g` at 19:28:20Z. At 19:28:28Z `manager.log` shows `launch target changed name=teams`, then `server restart`, and pid 41464 was replaced by **15573**, which logged `start v=0.3.110`.
+  - The 0.3.109 install earlier did the same: 19:00:11Z, pid **40519**.
+- **#307 (#103 R1, `STUCK_MS` = 60 s)** is open, CI green, waiting on the idle-tab live check. The question is whether an idle signed-in Teams tab makes a signed-in call at least once a minute. Worktree `.claude/worktrees/agent-aeec3ef047c9f6582` is kept until it merges.
+- **#309 opened:** `deadlines.test.ts:77` (#188 time limit) flaked on `test-windows` for #306. The fetch's own "did not answer within 0.4 s" timeout beat the deadline message. A `/tdd` worktree subagent is making it deterministic.
+- **#311 opened, approved by the maintainer:** `send_to_self { text }`.
+  - It posts only to your own `48:notes` chat. It has no target parameter and needs no Send click. Plain text, capped at 4,000 characters. It returns the message id and time, and fails fast with no session or tab.
+  - It also rewords `list_teams` and `list_chats` so no read tool names `send_message`.
+  - Requested by the mcp-local-manager session for its remote `expose` gateway (mcp-local-manager#173). That session adds the tool to the remote allowlist only after the release; I'll tell it the version.
+  - A `/tdd` worktree subagent is building it.
+- **Plan page** rev 22:
+  - #103 R2 is marked merged and R1 as #307;
+  - #21 and #22 are marked closed;
+  - #305 is marked closed by #310;
+  - #309 and #311 are added as in progress.
+- **Leftover loops killed:** two wait loops from the #299 subagent had run for about 24 h. `until ! pgrep -f "gh pr checks 299"` matches its own command line, so it never ends. Subagent briefs now say to wait in the foreground or with `--watch`.
+
+**Next:** the #307 live check, then merge #307; review and merge the #309 and #311 PRs; then tell the mcp-local-manager session the `send_to_self` version.
+
+## Resume here (session of 2026-12-01, Mac: close-now items done, plan page decisions refreshed, #103 in progress)
+
+`main` = `origin/main` = `60261f2` before this PR. The last release is still **0.3.108** (extension 1.2.4). No Teams calls were made this session.
+
+- **Plan expansion (overnight, 2026-11-30 → 12-01):** the plan page ([mcp-teams: plan for the open issues](https://claude.ai/artifact/QXUe8YVbUny9n62UdHkZ3a)) gained a **Resolution paths** section for the ten issues that had stopped at a decision or check. Three Plan subagents researched them, and their key claims were spot-checked against the code and logs.
+- **Close-now items, done on GitHub:**
+  - **#21 closed.** Its own items are done. The ADR 0002 launcher now has its own issue, **#304** ("Versioned launcher (ADR 0002, 0.5.0)"), with ADR 0002's decisions 1–6 as acceptance. The native-messaging hub stays in #123.
+  - **#142 closed** as settled on this Mac. `manager.log` on 11-30 shows `launch target changed name=teams` → `server restart` at 17:59:53Z (→ 14504, 0.3.106), 19:11:54Z (→ 9695, 0.3.107) and 19:50:54Z (→ 69790, 0.3.108).
+  - **#22 closed.** Gap 2 (a click in the last instant on a replaced connection) is accepted as a known limit, noted in **#25**. The `hubInfo` idea is dropped. Gap 1's work went to #192 earlier.
+  - **#183:** items 1 (the four account-unsure checks, each already tested) and 4 (one `OLD_TOKEN_WINDOW_MS`) are ticked in a comment. Items 2, 3 and 5 wait on the maintainer.
+- **#305 opened:** `test/system/nativeHost.test.ts`, run directly with vitest on a checkout with no `dist/`, fails all 40 tests with no clear message (`npm test` is fine, since it builds first). It proposes a vitest `globalSetup` that builds, or a first check that says "run npm run build first".
+- **Plan page rev 19:** "Your decisions and live checks" now has each recommendation inline:
+  - #183 items 2, 3 and 5;
+  - #35's four items, plus test getters and a rule;
+  - #103 R1 and R2;
+  - #23 on Node 20 and 24;
+  - #217, #111/#96, and the Mac's manager question;
+  - #21, #22 and #142, ticked as closed.
+  The new live checks:
+  - #122: the service-worker console steps;
+  - #173: 24 h of the Windows PC's server.log on 0.3.108;
+  - #111: the Windows `watch: ["<checkout>/dist/build.json"]` entry, then a build check;
+  - #23: the counts-only check that chatsvc ids are timestamps.
+- **#103, in progress** in `/tdd` worktree subagents from `60261f2`. Neither is merged:
+  - **R1:** a separate `STUCK_MS` (about 60 s) in `src/sessionNote.ts`, used for the stuck check and `serverLog.ts` `staleOf` instead of the 5 min `IDLE_MS`.
+  - **R2:** the recovery tab's calls no longer count as the user's tab (`noteTeamsCall`).
+  - Each gets a `/code-review` and its own PR with "Part of #103".
+
+**Next:** review and merge the #103 PRs; then the decisions on the plan page (#183, #35, #23, #217) and the live checks.
 
 ## Resume here (session of 2026-11-30, Mac, late night: batch 2 merged as 0.3.108)
 
