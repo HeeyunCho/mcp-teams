@@ -363,10 +363,10 @@ describe("#143 review: connects, handshakes and drops", () => {
 describe("#143 review: what a status says, and what never throws", () => {
   const events = (lines: () => string[]) => lines().map((l) => l.replace(/^\S+ pid=\d+ /, ""));
   const at = (iso: string) => ({ at: iso, host: "teams.cloud.microsoft" });
+  const base = { teamsTabs: 1, sessions: [{ sessionCaptured: true }], services: { chatsvc: "2026-11-11T00:00:00Z" }, signedInAs: "8:orgid:x" };
 
-  it("says whether the session looks stale: no signed-in call for a minute while the tab keeps calling", () => {
+  it("says whether the session looks stale: no signed-in call for more than a minute while the tab keeps calling", () => {
     const { log, lines } = setup();
-    const base = { teamsTabs: 1, sessions: [{ sessionCaptured: true }], services: { chatsvc: "2026-11-11T00:00:00Z" }, signedInAs: "8:orgid:x" };
     log.teamsStatus({ ...base, lastTeamsCall: at("2026-11-11T00:03:00Z"), lastSignedInCall: at("2026-11-11T00:02:59Z") });
     log.teamsStatus({ ...base, lastTeamsCall: at("2026-11-11T00:04:00Z"), lastSignedInCall: at("2026-11-11T00:03:58Z") }); // fresh again: no line
     log.teamsStatus({ ...base, lastTeamsCall: at("2026-11-11T01:04:00Z"), lastSignedInCall: at("2026-11-11T00:58:00Z") });
@@ -379,11 +379,11 @@ describe("#143 review: what a status says, and what never throws", () => {
     ]);
   });
 
-  it("#103 R1: counts the session as stale after 90 s without a signed-in call, as get_version's note does", () => {
+  it("#103 R1: counts the session as stale after more than a minute without a signed-in call, as get_version's note does", () => {
     const { log, lines } = setup();
-    const base = { teamsTabs: 1, sessions: [{ sessionCaptured: true }], services: { chatsvc: "2026-11-11T00:00:00Z" }, signedInAs: "8:orgid:x" };
-    log.teamsStatus({ ...base, lastTeamsCall: at("2026-11-11T00:00:30Z"), lastSignedInCall: at("2026-11-11T00:00:00Z") });
-    log.teamsStatus({ ...base, lastTeamsCall: at("2026-11-11T00:01:30Z"), lastSignedInCall: at("2026-11-11T00:00:00Z") });
+    // Just either side of the minute: 0:59 is not stale, 1:01 is.
+    log.teamsStatus({ ...base, lastTeamsCall: at("2026-11-11T00:00:59Z"), lastSignedInCall: at("2026-11-11T00:00:00Z") });
+    log.teamsStatus({ ...base, lastTeamsCall: at("2026-11-11T00:01:01Z"), lastSignedInCall: at("2026-11-11T00:00:00Z") });
     expect(events(lines)).toEqual([
       "teams v=0.3.62 role=none tabs=1 captured=yes services=chatsvc stale=no account=first",
       "teams v=0.3.62 role=none tabs=1 captured=yes services=chatsvc stale=yes account=same",
