@@ -8,13 +8,16 @@ import { Client } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerTools } from "../../src/tools.js";
 import { bridgeHarness, TOKEN, type BridgeHarness } from "../helpers/bridgeHarness.js";
-import { createFakeChrome, loadWorker, ME_OID, openedSockets, type FakeChrome, type SentRequest, type Worker } from "../helpers/fakeChrome.js";
+import { BASES, createFakeChrome, loadWorker, ME_OID, never, openedSockets, reply, type FakeChrome, type SentRequest, type Worker } from "../helpers/fakeChrome.js";
 import { until } from "../helpers/timing.js";
 
 const ME = `8:orgid:${ME_OID}`;
 const ALEX = "8:orgid:00000000-0000-4000-8000-00000000000a";
 const GROUP = "19:contoso-launch@thread.v2";
 const POSTED_AT = Date.parse("2026-12-01T09:00:00Z");
+/** The posted message's id, as Teams' Location header names it (not the same number as its time here). */
+const MESSAGE_ID = "1796115600123";
+const LOCATION = `${BASES.chatsvc}/v1/users/ME/conversations/48:notes/messages/${MESSAGE_ID}`;
 
 let h: BridgeHarness | undefined;
 
@@ -33,7 +36,7 @@ const csa = () => ({
   ],
 });
 const mt = (req: SentRequest) => (/fetchShortProfile/.test(req.path) ? [{ mri: ME, displayName: "Pat Lee", email: "pat.lee@contoso.example" }] : undefined);
-const chatsvc = (req: SentRequest) => (req.method === "POST" ? { OriginalArrivalTime: POSTED_AT } : undefined);
+const chatsvc = (req: SentRequest) => (req.method === "POST" ? reply(201, { OriginalArrivalTime: POSTED_AT }, { location: LOCATION }) : undefined);
 
 /** Every POST the worker sent to Teams, by service and path. */
 const allPosts = (fake: FakeChrome) => fake.sent.filter((r) => r.method === "POST" && !/fetchShortProfile/.test(r.path)).map((r) => `${r.service} ${decodeURIComponent(r.path)}`);
@@ -57,7 +60,7 @@ describe("send_to_self in the extension", () => {
   it("posts to 48:notes, makes no other post, opens no window, and answers with the message's id and time", async () => {
     const { fake, worker } = await setup();
     const { reply } = await request(worker, "sendToSelf", { text: "Remember the slides" });
-    expect(reply).toMatchObject({ ok: true, result: { sent: true, id: String(POSTED_AT), time: new Date(POSTED_AT).toISOString() } });
+    expect(reply).toMatchObject({ ok: true, result: { sent: true, id: MESSAGE_ID, time: new Date(POSTED_AT).toISOString() } });
     expect(allPosts(fake)).toEqual(["chatsvc /v1/users/ME/conversations/48:notes/messages"]);
     expect(fake.spies.windowsCreate).not.toHaveBeenCalled();
     const body = fake.sent.find((r) => r.method === "POST" && r.service === "chatsvc")!.body as { content: string; properties: { mentions: string; files: string } };
@@ -135,6 +138,76 @@ describe("send_to_self in the extension", () => {
   });
 });
 
+/** Why a send_to_self request posted nothing: its error, or the reason of a sent: false answer. */
+const failure = (r: { ok: boolean; result?: { sent?: boolean; reason?: string }; error?: string }) => (r.ok ? (r.result?.sent === false ? r.result.reason : undefined) : r.error);
+const chatPosts = (fake: FakeChrome) => fake.sent.filter((r) => r.service === "chatsvc" && r.method === "POST");
+
+describe("send_to_self never opens a tab or waits (review of #311)", () => {
+  it("the message id comes from the Location header; a Location or time that isn't a number gives null, not a made-up id", async () => {
+    const odd = (req: SentRequest) => (req.method === "POST" ? reply(201, { OriginalArrivalTime: "soon" }, { location: `${BASES.chatsvc}/v1/users/ME/conversations/48:notes/messages/abc` }) : undefined);
+    const { worker } = await setup({ services: { csa, mt, chatsvc: odd } });
+    const { reply: r } = await request(worker, "sendToSelf", { text: "Note" });
+    expect(r).toMatchObject({ ok: true, result: { sent: true, id: null, time: null } });
+  });
+
+  it("an expired session (Teams answers 401): fails at once, says nothing was sent, opens no tab and doesn't post again", async () => {
+    const expired = (req: SentRequest) => (req.method === "POST" ? reply(401, { message: "Unauthorized" }) : undefined);
+    const { fake, worker } = await setup({ services: { csa, mt, chatsvc: expired } });
+    const { reply: r, ms } = await request(worker, "sendToSelf", { text: "Note" });
+    expect(failure(r)).toMatch(/^Nothing was sent: the Teams session expired; open Teams on the PC and try again/);
+    expect(ms).toBeLessThan(1_000);
+    expect(fake.spies.tabsCreate).not.toHaveBeenCalled();
+    expect(chatPosts(fake)).toHaveLength(1); // the one Teams refused, never sent again
+  });
+
+  it("the Teams tab closes between the check and the post: no tab is opened and nothing is posted", async () => {
+    let closed = false;
+    const closing = (req: SentRequest) => {
+      if (!closed && /fetchShortProfile/.test(req.path)) {
+        closed = true;
+        fake.closeTab(1);
+      }
+      return mt(req);
+    };
+    const { fake, worker } = await setup({ services: { csa, mt: closing, chatsvc } });
+    const { reply: r } = await request(worker, "sendToSelf", { text: "Note" });
+    expect(closed).toBe(true);
+    expect(failure(r)).toMatch(/no Teams tab open/);
+    expect(fake.spies.tabsCreate).not.toHaveBeenCalled();
+    expect(chatPosts(fake)).toEqual([]);
+  });
+
+  it("withdrawn before the post goes out: nothing is posted afterwards", async () => {
+    let held = () => {};
+    const looking = new Promise<void>((r) => (held = r));
+    const holding = (req: SentRequest) => {
+      if (!/fetchShortProfile/.test(req.path)) return mt(req);
+      held();
+      return never();
+    };
+    const { fake, worker } = await setup({ services: { csa, mt: holding, chatsvc } });
+    const replies: any[] = [];
+    const done = worker.dispatch({ type: "request", id: "r1", method: "sendToSelf", params: { text: "Note" }, timeoutMs: 120_000 }, (m) => replies.push(m));
+    await looking;
+    await worker.dispatch({ type: "cancel", id: "r1" }, () => {});
+    await done;
+    expect(replies[0]).toMatchObject({ id: "r1" });
+    expect(failure(replies[0])).toBeTruthy();
+    expect(chatPosts(fake)).toEqual([]);
+  });
+
+  it("Teams throttles: fails at once saying nothing was sent and when to retry, and the next call doesn't wait out the throttle", async () => {
+    const throttled = (req: SentRequest) => (req.method === "POST" ? reply(429, { message: "Too many requests" }, { headers: { "retry-after": "30" } }) : undefined);
+    const { fake, worker } = await setup({ services: { csa, mt, chatsvc: throttled } });
+    const first = await request(worker, "sendToSelf", { text: "Note" });
+    expect(failure(first.reply)).toMatch(/^Nothing was sent: Teams is throttling; try again in 30 s/);
+    const second = await request(worker, "sendToSelf", { text: "Note" });
+    expect(failure(second.reply)).toMatch(/^Nothing was sent: Teams is throttling; try again in \d+ s/);
+    expect(second.ms).toBeLessThan(1_000);
+    expect(chatPosts(fake)).toHaveLength(1);
+  });
+});
+
 /** A server with the tools, over a scripted bridge that answers sendToSelf with `answer`. */
 async function toolsWith(answer: (params: unknown) => Promise<unknown>, autoSendTo?: string[]) {
   const calls: { method: string; params: any }[] = [];
@@ -171,6 +244,14 @@ describe("the send_to_self tool", () => {
     expect(calls).toEqual([{ method: "sendToSelf", params: { text: "Note" } }]);
     expect(r.isError).toBeFalsy();
     expect(JSON.parse(r.content[0].text)).toMatchObject({ sent: true, id: "1764579600000", time: "2026-12-01T09:00:00.000Z" });
+  });
+
+  it("whitespace-only text is refused before anything reaches the extension", async () => {
+    const { client, calls } = await toolsWith(async () => ({ sent: true }));
+    const r = (await client.callTool({ name: "send_to_self", arguments: { text: "  \n " } })) as ToolResult;
+    await client.close();
+    expect(r.isError).toBe(true);
+    expect(calls).toEqual([]);
   });
 
   it("text over 4,000 characters is refused before anything reaches the extension", async () => {
@@ -253,6 +334,19 @@ describe("send_to_self and the extension's features (ADR 0003)", () => {
     const r = await sendToSelf(hub);
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(/reload_extension/);
+    expect(ext.requests().filter((q) => q.method === "sendToSelf")).toEqual([]);
+  });
+
+  it("a peer's call to an extension without sendToSelf is refused too, before it reaches the extension", async () => {
+    h = await bridgeHarness();
+    const hub = await h.session();
+    const ext = await h.extension({ version: "1.2.5", capabilities: { features: ["cancelSend", "sizeCheck"], maxMessageBytes: 64 * 1024 * 1024 }, handle: answers });
+    await until(() => hub.connected, 3_000, "the hub sees the extension");
+    const peer = await h.session();
+    await until(() => peer.connected, 3_000, "the peer sees the extension");
+    const r = await sendToSelf(peer);
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/too old for send_to_self/);
     expect(ext.requests().filter((q) => q.method === "sendToSelf")).toEqual([]);
   });
 
