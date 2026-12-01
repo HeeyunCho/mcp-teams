@@ -1,6 +1,6 @@
 {
   "name": "mcp-teams",
-  "version": "0.3.114",
+  "version": "0.3.115",
   "description": "MCP server that lets AI assistants work with Microsoft Teams (web) through a Chrome/Edge extension bridge",
   "keywords": [
     "mcp",
