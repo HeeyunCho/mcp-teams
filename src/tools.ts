@@ -365,7 +365,7 @@ export function registerTools(server: McpServer, bridge: ExtensionBridge, config
       inputSchema: z.object({
         conversation,
         limit: z.number().int().min(1).max(200).default(30).describe("How many messages (channel: posts, each with its replies)"),
-        cursor: z.string().max(4096).optional().describe("Continue from olderCursor of a previous call on the same conversation (opaque; pass it exactly as returned)"),
+        cursor: z.string().max(4096).optional().describe("Continue from olderCursor of a previous call on the same conversation (opaque; pass it exactly as returned). It works only as the Teams account it was read as, until the browser restarts; if it is refused, read again without a cursor"),
         before: z.string().optional().describe("Only messages older than this time (ISO 8601, e.g. olderBefore from a previous call). Prefer cursor for paging"),
         reply_to: z.string().optional().describe("Channel only: the id of a post, to read its thread"),
         include_system: z.boolean().default(false).describe("Also return events such as members added or calls started"),

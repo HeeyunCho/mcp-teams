@@ -1461,6 +1461,32 @@ const SEARCH_REQUEST_BUDGET = 100;
 const SEARCH_ANSWER_MARGIN_MS = 10_000;
 const MESSAGES_ACCOUNT_CHANGED = ACCOUNT_CHANGED_WHILE("messages were read", "reads them as that account");
 
+// chrome.storage.session: the random key read_messages cursors are tagged with (#183 item 5).
+// Made once and kept while the browser runs (a restart of this worker keeps it). A browser
+// restart or an extension reload makes a new one, so the cursors made before are refused once.
+const CURSOR_KEY_STORE = "cursorKey";
+const CURSOR_REFUSED = "This cursor was made as another Teams account, or before the browser restarted; read again without a cursor.";
+const CURSOR_SESSION_UNKNOWN =
+  "This cursor can't be used now: Teams' current session isn't known to be the account the cursor was made as (it may be another one); read again without a cursor.";
+const NO_ACCOUNT_NO_CURSOR = "Older history exists, but no Teams account is known yet, so no olderCursor was given: page on with olderBefore as before.";
+let cursorKeyQueue = Promise.resolve(); // one at a time, so two first reads don't make two keys
+
+/**
+ * The cursor key (see teams.isCursorKey), made if there is none yet. One that isn't a key
+ * (storage corrupted) is replaced: the cursors made under it are then refused, as after a restart.
+ */
+function cursorKey() {
+  const key = cursorKeyQueue.then(async () => {
+    const held = (await chrome.storage.session.get(CURSOR_KEY_STORE))[CURSOR_KEY_STORE];
+    if (teams.isCursorKey(held)) return held;
+    const made = teams.newCursorKey();
+    await chrome.storage.session.set({ [CURSOR_KEY_STORE]: made });
+    return made;
+  });
+  cursorKeyQueue = key.catch(() => {});
+  return key;
+}
+
 /** The conversation id chatsvc pages: the conversation, or one channel post's thread. */
 const messagesTarget = (id, threadId) => (threadId ? `${id};messageid=${threadId}` : id);
 
@@ -1472,9 +1498,11 @@ const messagesTarget = (id, threadId) => (threadId ? `${id};messageid=${threadId
  * messages older than `olderThan` ({ time, id }, see teams.compareMessageKeys) if given.
  * `meter` ({ spent }), if given, counts each page requested. `switches`: accountSwitches when
  * the read began, if before this (a caller that looked the conversation up first), so a switch
- * landing in between is caught too (#77).
+ * landing in between is caught too (#77). `account`: the oid a cursor was checked against, if
+ * reading on from one (#183 item 5): a page is then read only with a session of that user, never
+ * with one of another user or whose token names none (it may be anyone's).
  */
-async function fetchMessagePages(id, { limit, olderThan, includeSystem, threadId, from, ctx = null, maxPages = MAX_PAGES, meter = null, switches = accountSwitches }) {
+async function fetchMessagePages(id, { limit, olderThan, includeSystem, threadId, from, ctx = null, maxPages = MAX_PAGES, meter = null, switches = accountSwitches, account }) {
   const target = messagesTarget(id, threadId);
   const first = from ?? `/v1/users/ME/conversations/${encodeURIComponent(target)}/messages?view=${encodeURIComponent(MESSAGES_VIEW)}&pageSize=${Math.min(200, Math.max(20, limit * 2))}&startTime=1`;
   let path = first;
@@ -1487,6 +1515,7 @@ async function fetchMessagePages(id, { limit, olderThan, includeSystem, threadId
   // (since `switches` was taken).
   let readAs; // the oid the pages are read as, from the first session used
   const sameAccount = (cap) => {
+    if (account !== undefined && (cap.oid ?? null) !== account) throw new Error(CURSOR_SESSION_UNKNOWN);
     if (readAs === undefined) readAs = cap.oid ?? null;
     if ((cap.oid ?? null) !== readAs) throw new Error(MESSAGES_ACCOUNT_CHANGED);
   };
@@ -1572,14 +1601,32 @@ export const handlers = {
     // A cursor resumes at the page that held the oldest message returned last time, and
     // only takes what is older than that message (by time, then id).
     const from = cursor ? teams.readMessagesCursor(cursor, messagesTarget(conv.id, threadId)) : null;
+    // The account this read is made as, tied to its cursors by an account tag no one can read
+    // it from (#183 item 5). A cursor made as another account (or under the cursor key from
+    // before a browser restart, or with no tag: an older extension's) is refused before any
+    // page is read, and so is any cursor while no account is known. A switch landing after
+    // `switches` was taken fails the read in fetchMessagePages, and a cursor's pages are read
+    // only with a session of this account. The tag is worked out once, and only when needed.
+    const account = (await signedInOid()) ?? null;
+    let tag;
+    const thisAccountsTag = async () => (tag ??= await teams.accountTag(await cursorKey(), account));
+    if (from && (!account || from.tag !== (await thisAccountsTag()))) throw new Error(CURSOR_REFUSED);
     if (from) before = from.before ?? undefined;
     const mark = from ? { time: from.before, id: from.id } : { time: before ?? null, id: null };
     const olderThan = mark.time != null || mark.id != null ? mark : null;
-    const { raw, linkOf, first, next, capped, pages } = await fetchMessagePages(conv.id, { limit, olderThan, includeSystem, threadId, from: from?.path, ctx, switches });
+    const { raw, linkOf, first, next, capped, pages } = await fetchMessagePages(conv.id, { limit, olderThan, includeSystem, threadId, from: from?.path, ctx, switches, ...(from ? { account } : {}) });
     const { messages, more, oldest } = teams.newestEntries(raw, { limit, includeSystem, channel: conv.kind === "channel" && !threadId });
-    let olderCursor = null;
-    if (oldest && (more || next)) olderCursor = teams.messagesCursor(linkOf.get(oldest.id) ?? first, oldest.time, oldest.id);
-    else if (!oldest && next) olderCursor = teams.messagesCursor(next, olderThan?.time ?? null, olderThan?.id ?? null);
+    // Where an olderCursor would resume: [link, time, id]. With no account known, none is handed out.
+    let resumeAt = null;
+    if (oldest && (more || next)) resumeAt = [linkOf.get(oldest.id) ?? first, oldest.time, oldest.id];
+    else if (!oldest && next) resumeAt = [next, olderThan?.time ?? null, olderThan?.id ?? null];
+    const olderCursor = resumeAt && account ? teams.messagesCursor(...resumeAt, await thisAccountsTag()) : null;
+    const notes = [
+      capped && messages.length < limit
+        ? `Stopped after reading ${pages} pages (${MAX_PAGES} at most per call)${before ? ` without reaching all messages older than ${before}` : ""}.${olderCursor ? " Older history exists: pass olderCursor as cursor to go on." : ""}`
+        : null,
+      resumeAt && !account ? NO_ACCOUNT_NO_CURSOR : null,
+    ].filter(Boolean);
     return {
       conversation: conv,
       count: messages.length,
@@ -1587,12 +1634,8 @@ export const handlers = {
       messages: teams.capText(messages, maxLength),
       ...(more || raw.length ? { olderBefore: oldest?.time ?? null } : {}),
       ...(olderCursor ? { olderCursor } : {}),
-      ...(capped && messages.length < limit
-        ? {
-            truncated: true,
-            note: `Stopped after reading ${pages} pages (${MAX_PAGES} at most per call)${before ? ` without reaching all messages older than ${before}` : ""}. Older history exists: pass olderCursor as cursor to go on.`,
-          }
-        : {}),
+      ...(capped && messages.length < limit ? { truncated: true } : {}),
+      ...(notes.length ? { note: notes.join(" ") } : {}),
     };
   },
 
