@@ -1,15 +1,17 @@
 # Cuts a release when run by hand (#317): bumps the version, commits and tags it, then
 # publishes that version to npm. Merging into main doesn't release; CI tests pull requests.
 #
-#   gh workflow run version.yml -f level=auto     # or patch, minor, major, republish
+#   gh workflow run version.yml --ref main -f level=auto     # or patch, minor, major, republish
 #
 # auto takes the bump level from the messages of the commits since the last vX.Y.Z tag (see
 # scripts/bump-version.mjs); patch, minor and major apply that level, e.g. for a milestone.
 # A release whose publish failed leaves its tag without an npm version: every later run refuses
-# to bump until `republish` has published that tag's tree. With nothing committed since the last
-# tag a run bumps nothing. Publishing uses npm trusted publishing
-# (OIDC): npm trusts this workflow file of this repository, so there is no npm token and every
-# release carries provenance.
+# to bump until `republish` has published that tag's tree (or, if it never can be, the tag is
+# deleted). With nothing committed since the last tag a run bumps nothing.
+#
+# Publishing uses npm trusted publishing (OIDC): npm trusts this workflow file of this repository,
+# so there is no npm token and every release carries provenance. The provenance names the commit
+# the run started from (main's tip), not the release commit or, for republish, the tag.
 name: Version bump
 
 on:
@@ -69,12 +71,17 @@ jobs:
             if [ "$LEVEL" = republish ]; then echo "::error::No vX.Y.Z tag to republish."; exit 1; fi
             exit 0
           fi
-          if npm view "mcp-teams@${LAST#v}" version >/dev/null 2>&1; then
+          # Only E404 means "not on npm"; any other failure (network, registry) stops the run.
+          if npm view "mcp-teams@${LAST#v}" version >/dev/null 2>"$RUNNER_TEMP/npm-view.err"; then
             if [ "$LEVEL" = republish ]; then echo "::error::$LAST is already on npm: nothing to republish."; exit 1; fi
+          elif ! grep -q E404 "$RUNNER_TEMP/npm-view.err"; then
+            cat "$RUNNER_TEMP/npm-view.err" >&2
+            echo "::error::Couldn't ask npm whether $LAST is published; try again later."
+            exit 1
           elif [ "$LEVEL" = republish ]; then
             git checkout -q "$LAST"
           else
-            echo "::error::$LAST is tagged but not on npm (its publish failed): run with level=republish first."
+            echo "::error::$LAST is tagged but not on npm (its publish failed): run with level=republish first. If that tag can't be published, delete it (git push origin :refs/tags/$LAST) and release again."
             exit 1
           fi
 

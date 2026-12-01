@@ -18,7 +18,7 @@ Until 0.3.113 every merge into `main` ran `version.yml`, which bumped, tagged an
 - `auto` applies the commit-message rules (`scripts/bump-version.mjs`) to the commits since the last `vX.Y.Z` tag reachable from `main`. `ext-vX.Y.Z` tags don't count: they belong to the extension's own line (ADR 0003), which is unchanged.
 - `patch`, `minor` and `major` apply that level, and to the extension too when it changed.
 - With nothing committed since the last `v` tag, nothing is bumped.
-- A tag whose version isn't on npm is a release whose publish failed. Any run then refuses to bump, and `republish` checks that tag out and publishes it as tagged, so a version is never skipped even when other changes merged after it.
+- A tag whose version isn't on npm is a release whose publish failed. Any run then refuses to bump, and `republish` checks that tag out and publishes it as tagged, so a version is never skipped even when other changes merged after it. A tag that can never be published (the failure is in its own tree) is deleted by hand, and the next run releases past it.
 - The workflow runs on `main` only; on any other branch it fails instead of being skipped quietly.
 - Usually there is one release per working session (at handoff), or one right away for an urgent fix. A merged change waits on `main` until then.
 
