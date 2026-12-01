@@ -1469,6 +1469,8 @@ const CURSOR_REFUSED = "This cursor was made as another Teams account, or before
 const CURSOR_SESSION_UNKNOWN =
   "This cursor can't be used now: Teams' current session isn't known to be the account the cursor was made as (it may be another one); read again without a cursor.";
 const NO_ACCOUNT_NO_CURSOR = "Older history exists, but no Teams account is known yet, so no olderCursor was given: page on with olderBefore as before.";
+/** The same, when this read has no olderBefore either (every message read was left out): nothing to page on with yet. */
+const NO_ACCOUNT_NOTHING_TO_PAGE = "Older history exists, but no Teams account is known yet and this read gave no olderBefore, so there is nothing to page on with: read again shortly, once Teams has shown who is signed in.";
 let cursorKeyQueue = Promise.resolve(); // one at a time, so two first reads don't make two keys
 
 /**
@@ -1625,7 +1627,7 @@ export const handlers = {
       capped && messages.length < limit
         ? `Stopped after reading ${pages} pages (${MAX_PAGES} at most per call)${before ? ` without reaching all messages older than ${before}` : ""}.${olderCursor ? " Older history exists: pass olderCursor as cursor to go on." : ""}`
         : null,
-      resumeAt && !account ? NO_ACCOUNT_NO_CURSOR : null,
+      resumeAt && !account ? ((more || raw.length) && oldest?.time ? NO_ACCOUNT_NO_CURSOR : NO_ACCOUNT_NOTHING_TO_PAGE) : null,
     ].filter(Boolean);
     return {
       conversation: conv,

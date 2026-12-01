@@ -127,7 +127,7 @@ describe("3.1: one storage write and one tab lookup per call", () => {
     const { fake, worker } = await chromeLikeWorker();
     expect(await call(worker, "listChats", {})).toMatchObject({ ok: true }); // the list, and Alex's name
     // The cursor key (#183 item 5) is written by the browser session's first read, once; this one isn't the first.
-    fake.session.set("cursorKey", btoa("k".repeat(32)));
+    fake.session.set("cursorKey", Buffer.alloc(32, 7).toString("base64url")); // a valid key (32 bytes, base64url)
     await settle();
 
     const counts = await countsOf(fake, () => call(worker, "readMessages", { conversation: CHAT, limit: PAGES * PAGE }));
