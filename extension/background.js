@@ -285,9 +285,18 @@ const callsFilter = {
   types: ["xmlhttprequest", "other", "media"],
 };
 
-function noteTeamsCall(details) {
+/**
+ * Not a call from the background tab opened to recapture a session (#103): it isn't the user's tab, and
+ * its signed-in calls would hide that the user's own tab is stuck at sign-in. Its id is read from
+ * chrome.storage.session (helperTabId) on each call, so a restarted worker still knows it; the time is
+ * taken before that read. If the read fails, the call counts.
+ */
+async function noteTeamsCall(details) {
   if (!teams.isTeamsOrigin(details.initiator)) return;
-  return noteCall(details);
+  const at = Date.now();
+  const helper = await helperTabId().catch(() => null);
+  if (helper != null && details.tabId === helper) return;
+  return noteCall(details, at);
 }
 
 /**
@@ -314,8 +323,8 @@ function teamsCalls() {
   return callsQueue.then(() => calls);
 }
 
-function noteCall(details) {
-  const call = { at: Date.now(), host: new URL(details.url).host };
+function noteCall(details, at) {
+  const call = { at, host: new URL(details.url).host };
   // Signed in: credentials to a service whose session a capture would store (not e.g. Graph or authsvc).
   const signedIn = !!teams.serviceOf(details.url) && !!teams.pickHeaders(details.requestHeaders);
   return teamsCalls().then((held) => {
