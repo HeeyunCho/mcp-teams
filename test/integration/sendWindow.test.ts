@@ -413,6 +413,7 @@ describe("editing the message in the confirmation window", () => {
     expect(await first).toEqual({ ok: true });
     await expect(call).resolves.toMatchObject({ sent: true, edited: true, text: "Version one" });
     expect(posts(fake)).toBe(1);
+    expect(posted(fake)[0]).toContain("Version one");
   });
 
   it("line endings a textarea changes (CR LF to LF) aren't an edit: the AI's text is posted, not flagged", async () => {
@@ -423,6 +424,9 @@ describe("editing the message in the confirmation window", () => {
     const r = (await call) as Record<string, unknown>;
     expect(r).toMatchObject({ sent: true });
     expect(r).not.toHaveProperty("edited");
+    // The AI's own text went out: its three lines, as the post makes of any line endings.
+    expect(posted(fake)).toHaveLength(1);
+    expect(posted(fake)[0]).toMatch(/Line one.*Line two.*Line three/s);
   });
 
   it("a failed post of an edited text tells the AI it was edited, and to what", async () => {
