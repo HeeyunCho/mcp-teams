@@ -3,7 +3,7 @@
 // Only the time and the host are kept, never a URL, header value or token.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sessionNote, type TeamsStatus } from "../../src/sessionNote.js";
-import { BASES, createFakeChrome, loadWorker, openedSockets, type FakeChrome } from "../helpers/fakeChrome.js";
+import { BASES, TEAMS_ORIGIN, createFakeChrome, loadWorker, openedSockets, type FakeChrome } from "../helpers/fakeChrome.js";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -167,6 +167,33 @@ describe("#103: the Teams tab's last calls", () => {
       lastSignedInCall: { at: "2026-10-01T10:00:05.000Z", host: "teams.cloud.microsoft" },
     });
     expect(sessionNote(status, Date.now())).toBeNull();
+  });
+
+  // The background tab the worker opens to recapture a session (recorded under "recaptureHelperTab") isn't
+  // the user's tab: its signed-in calls would hide that the user's own tab is stuck at sign-in.
+  it("a signed-in call from the background recovery tab leaves the last signed-in call as it was; the same call from the user's tab updates it", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const fake = createFakeChrome({ captured: [] });
+    fake.tabs.push({ id: 200, url: `${TEAMS_ORIGIN}/`, status: "complete", active: false });
+    fake.session.set("recaptureHelperTab", 200);
+    const worker = await loadWorker(fake);
+    worker.registerListeners();
+    const bearer = [{ name: "Authorization", value: "Bearer fictional-token" }];
+    const chats = `${BASES.chatsvc}/v1/users/ME/conversations?view=fictional`;
+    at("2026-10-01T10:00:00Z");
+    await teamsCalls(fake, "https://teams.cloud.microsoft/diagnostics/network");
+    at("2026-10-01T10:00:05Z");
+    await fake.fire("beforeSendHeaders", { url: chats, tabId: 200, requestHeaders: bearer });
+    expect(await worker.handlers.status({})).toMatchObject({
+      lastTeamsCall: { at: "2026-10-01T10:00:00.000Z", host: "teams.cloud.microsoft" },
+      lastSignedInCall: null,
+    });
+    at("2026-10-01T10:00:10Z");
+    await fake.fire("beforeSendHeaders", { url: chats, tabId: 1, requestHeaders: bearer });
+    expect(await worker.handlers.status({})).toMatchObject({
+      lastTeamsCall: { at: "2026-10-01T10:00:10.000Z", host: "teams.cloud.microsoft" },
+      lastSignedInCall: { at: "2026-10-01T10:00:10.000Z", host: "teams.cloud.microsoft" },
+    });
   });
 
   // #218: the last calls don't depend on the api_traffic hosts, which the manifest no longer requests:
