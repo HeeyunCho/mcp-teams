@@ -1,19 +1,27 @@
-# Bumps the version on every change merged into main, commits and tags it, then
-# publishes that version to npm. The bump level comes from the pushed commit messages
-# (see scripts/bump-version.mjs). Publishing uses npm trusted publishing (OIDC): npm
-# trusts this workflow file of this repository, so there is no npm token and every
-# release carries provenance. Publishing happens here, not in a workflow on the tag,
-# because pushes made with GITHUB_TOKEN don't start other workflows.
+# Cuts a release when run by hand (#317): bumps the version, commits and tags it, then
+# publishes that version to npm. Merging into main doesn't release; CI tests pull requests.
+#
+#   gh workflow run version.yml --ref main -f level=auto     # or patch, minor, major, republish
+#
+# auto takes the bump level from the messages of the commits since the last vX.Y.Z tag (see
+# scripts/bump-version.mjs); patch, minor and major apply that level, e.g. for a milestone.
+# A release whose publish failed leaves its tag without an npm version: every later run refuses
+# to bump until `republish` has published that tag's tree (or, if it never can be, the tag is
+# deleted). With nothing committed since the last tag a run bumps nothing.
+#
+# Publishing uses npm trusted publishing (OIDC): npm trusts this workflow file of this repository,
+# so there is no npm token and every release carries provenance. The provenance names the commit
+# the run started from (main's tip), not the release commit or, for republish, the tag.
 name: Version bump
 
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - "**.md"
-      - "docs/images/**"
-  # Run by hand to publish the version on main when its publish failed.
   workflow_dispatch:
+    inputs:
+      level:
+        description: "auto (from the commit messages since the last release), patch, minor, major, or republish (the last tag, when its publish failed)"
+        type: choice
+        options: [auto, patch, minor, major, republish]
+        default: auto
 
 permissions:
   contents: write
@@ -25,11 +33,17 @@ concurrency:
 
 jobs:
   bump:
-    # The release commit is pushed with a deploy key, which starts this workflow again;
-    # this condition skips that run.
-    if: "github.event_name == 'workflow_dispatch' || !startsWith(github.event.head_commit.message, 'chore(release):')"
     runs-on: ubuntu-latest
     steps:
+      # Releases come from main only (a run on another branch would push its commits to main).
+      # A failed run, not a skipped one, so a run on the wrong branch doesn't look like a release.
+      - name: Only from main
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Releases run on main only, not $GITHUB_REF: gh workflow run version.yml --ref main"
+            exit 1
+          fi
+
       # main only takes pull requests (repository ruleset "Protect main"). The release
       # commit and tag are pushed with a deploy key, the ruleset's only bypass: a personal
       # repository's ruleset can't exempt GitHub Actions itself.
@@ -45,29 +59,62 @@ jobs:
           cache: npm
           registry-url: https://registry.npmjs.org
 
+      # The last release is the nearest vX.Y.Z tag on main (ext-vX.Y.Z is the extension's own line).
+      # A tag whose version isn't on npm is a release whose publish failed: republish checks that
+      # tag out to publish it as tagged; any other level refuses, so the version is never skipped.
+      - name: Check the last release
+        env:
+          LEVEL: ${{ inputs.level }}
+        run: |
+          LAST=$(git describe --tags --match 'v[0-9]*' --abbrev=0 HEAD 2>/dev/null || true)
+          if [ -z "$LAST" ]; then
+            if [ "$LEVEL" = republish ]; then echo "::error::No vX.Y.Z tag to republish."; exit 1; fi
+            exit 0
+          fi
+          # Only E404 means "not on npm"; any other failure (network, registry) stops the run.
+          if npm view "mcp-teams@${LAST#v}" version >/dev/null 2>"$RUNNER_TEMP/npm-view.err"; then
+            if [ "$LEVEL" = republish ]; then echo "::error::$LAST is already on npm: nothing to republish."; exit 1; fi
+          elif ! grep -q E404 "$RUNNER_TEMP/npm-view.err"; then
+            cat "$RUNNER_TEMP/npm-view.err" >&2
+            echo "::error::Couldn't ask npm whether $LAST is published; try again later."
+            exit 1
+          elif [ "$LEVEL" = republish ]; then
+            git checkout -q "$LAST"
+          else
+            echo "::error::$LAST is tagged but not on npm (its publish failed): run with level=republish first. If that tag can't be published, delete it (git push origin :refs/tags/$LAST) and release again."
+            exit 1
+          fi
+
       - run: npm ci
 
       - run: npm test
 
       - name: Bump version
-        if: github.event_name == 'push'
+        if: inputs.level != 'republish'
         id: bump
         env:
-          BEFORE: ${{ github.event.before }}
+          LEVEL: ${{ inputs.level }}
         run: |
-          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            # The first push has no parent commit to compare with.
-            if git cat-file -e "HEAD~1^{commit}" 2>/dev/null; then RANGE="HEAD~1..HEAD"; else RANGE="HEAD"; fi
-          else
-            RANGE="$BEFORE..HEAD"
+          # The last release: the nearest vX.Y.Z tag on main (ext-vX.Y.Z is the extension's own line).
+          LAST=$(git describe --tags --match 'v[0-9]*' --abbrev=0 HEAD 2>/dev/null || true)
+          if [ -n "$LAST" ] && [ "$(git rev-list --count "$LAST..HEAD")" = 0 ]; then
+            echo "Nothing committed since $LAST: no new version." >&2
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          if [ -n "$LAST" ]; then RANGE="$LAST..HEAD"; else RANGE="HEAD"; fi
           # Prints version=X.Y.Z (the package) and extension=X.Y.Z (#219: the extension's own line,
           # empty when nothing under extension/ changed since its ext-v tag), the step's outputs.
-          BUMPED=$(git log --format=%B%x00 "$RANGE" | node scripts/bump-version.mjs)
-          echo "$BUMPED" >> "$GITHUB_OUTPUT"
+          # A level other than patch, minor or major (auto) bumps by the commit messages.
+          # The messages go through a file: an explicit level never reads them, and a pipe it leaves
+          # unread could fail the step with SIGPIPE under pipefail.
+          MESSAGES=$(mktemp)
+          git log --format=%B%x00 "$RANGE" > "$MESSAGES"
+          BUMPED=$(node scripts/bump-version.mjs "${LEVEL:-auto}" < "$MESSAGES")
+          { echo "release=true"; echo "$BUMPED"; } >> "$GITHUB_OUTPUT"
 
       - name: Commit and tag
-        if: github.event_name == 'push'
+        if: steps.bump.outputs.release == 'true'
         env:
           VERSION: ${{ steps.bump.outputs.version }}
           EXTENSION: ${{ steps.bump.outputs.extension }}
@@ -83,7 +130,7 @@ jobs:
           git commit -am "$MESSAGE"
           for TAG in "${TAGS[@]}"; do git tag "$TAG"; done
           # Atomic: if main has moved on, the tags must not land without it. A refused push fails
-          # this run, so nothing is published; the next push's run releases these commits too.
+          # this run, so nothing is published; run it again to release from the new main.
           git push --atomic origin HEAD:main "${TAGS[@]}"
 
       # npm test built dist/ before the bump, so its dist/build.json still names the previous version,

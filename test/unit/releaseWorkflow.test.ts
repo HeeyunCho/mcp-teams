@@ -145,8 +145,8 @@ describe.skipIf(process.platform === "win32")("version.yml Bump version, then Co
     const work = clone("work");
     const output = join(root, "github-output");
     writeFileSync(output, "");
-    runStep("Bump version", work, { BEFORE: seed, GITHUB_OUTPUT: output });
-    expect(readFileSync(output, "utf8")).toBe("version=0.2.18\nextension=0.2.16\n"); // the extension has no ext-v tag yet: released as it is (#219)
+    runStep("Bump version", work, { LEVEL: "auto", GITHUB_OUTPUT: output });
+    expect(readFileSync(output, "utf8")).toBe("release=true\nversion=0.2.18\nextension=0.2.16\n"); // the extension has no ext-v tag yet: released as it is (#219)
 
     runStep("Commit and tag", work, { VERSION: "0.2.18" });
     expect(git(origin, "log", "-1", "--format=%s", "main")).toBe("chore(release): v0.2.18");
@@ -175,7 +175,7 @@ describe.skipIf(process.platform === "win32")("#219: version.yml and the extensi
     const work = clone("work");
     const output = join(root, "github-output");
     writeFileSync(output, "");
-    runStep("Bump version", work, { BEFORE: seed, GITHUB_OUTPUT: output });
+    runStep("Bump version", work, { LEVEL: "auto", GITHUB_OUTPUT: output });
     return { work, output: readFileSync(output, "utf8") };
   }
 
@@ -202,7 +202,7 @@ describe.skipIf(process.platform === "win32")("#219: version.yml and the extensi
   it("a release that touches only src/ leaves extension/manifest.json alone and tags the package only", () => {
     tagExtension();
     const { work, output } = mergeAndBump("src/index.ts", "export {};\n", "fix: server only");
-    expect(output).toBe("version=0.2.17\nextension=\n");
+    expect(output).toBe("release=true\nversion=0.2.17\nextension=\n");
     expect(git(work, "status", "--porcelain", "--", "extension")).toBe("");
 
     runStep("Commit and tag", work, { VERSION: "0.2.17", EXTENSION: "" });
@@ -214,7 +214,7 @@ describe.skipIf(process.platform === "win32")("#219: version.yml and the extensi
   it("a release that changes a file under extension/ bumps the extension by that change's commits and tags it", () => {
     tagExtension();
     const { work, output } = mergeAndBump("extension/popup.js", "// new\n", "fix(extension): popup");
-    expect(output).toBe("version=0.2.17\nextension=0.2.17\n");
+    expect(output).toBe("release=true\nversion=0.2.17\nextension=0.2.17\n");
 
     runStep("Commit and tag", work, { VERSION: "0.2.17", EXTENSION: "0.2.17" });
     expect(git(origin, "log", "-1", "--format=%s", "main")).toBe("chore(release): v0.2.17 (extension 0.2.17)");
@@ -226,7 +226,98 @@ describe.skipIf(process.platform === "win32")("#219: version.yml and the extensi
     tagExtension();
     const manifest = JSON.stringify({ version: "0.2.16", version_name: "0.2.16-local" }, null, 2);
     const { output } = mergeAndBump("extension/manifest.json", manifest, "chore: version name by hand");
-    expect(output).toBe("version=0.2.17\nextension=\n");
+    expect(output).toBe("release=true\nversion=0.2.17\nextension=\n");
+  });
+});
+
+// #317: a release is cut by hand, from the commits since the last vX.Y.Z tag, at the level asked for.
+describe.skipIf(process.platform === "win32")("#317: version.yml releases on demand", { timeout: TIMEOUT_MS }, () => {
+  /** Runs Bump version in a fresh clone of origin with `level`; returns the clone and the step's output. */
+  function bumpAt(level: string) {
+    const work = clone("work");
+    const output = join(root, "github-output");
+    writeFileSync(output, "");
+    runStep("Bump version", work, { LEVEL: level, GITHUB_OUTPUT: output });
+    return { work, output: readFileSync(output, "utf8") };
+  }
+
+  /** Tags origin's main as it is now with `tags` (e.g. the package's v0.2.16 and the extension's ext-v0.2.16). */
+  let releases = 0;
+  function release(...tags: string[]) {
+    const tagger = clone(`tagger-${++releases}`);
+    for (const tag of tags) git(tagger, "tag", tag);
+    git(tagger, "push", "-q", "origin", ...tags);
+  }
+
+  it("bumps by the commits since the last v tag only", () => {
+    const other = clone("other");
+    merge(other, "feat!: before the last release");
+    release("v0.2.16", "ext-v0.2.16");
+    merge(other, "fix: after it");
+
+    expect(bumpAt("auto").output).toBe("release=true\nversion=0.2.17\nextension=\n");
+  });
+
+  it("reads the range from the last v tag, not from a later ext-v tag", () => {
+    const other = clone("other");
+    release("v0.2.16");
+    merge(other, "feat!: after the last release");
+    release("ext-v0.2.16");
+
+    expect(bumpAt("auto").output).toBe("release=true\nversion=0.3.0\nextension=\n");
+  });
+
+  it("applies an explicit level whatever the commits say", () => {
+    release("v0.2.16", "ext-v0.2.16");
+    merge(clone("other"), "fix: small");
+
+    const { work, output } = bumpAt("minor");
+    expect(output).toBe("release=true\nversion=0.3.0\nextension=\n");
+    expect(JSON.parse(readFileSync(join(work, "package.json"), "utf8")).version).toBe("0.3.0");
+  });
+
+  it("bumps nothing when nothing was committed since the last v tag", () => {
+    release("v0.2.16", "ext-v0.2.16");
+
+    const { work, output } = bumpAt("auto");
+    expect(output).toBe("release=false\n");
+    expect(git(work, "status", "--porcelain")).toBe("");
+  });
+
+  it("commits and tags only when Bump version released, and republish skips the bump", () => {
+    const yml = readFileSync(".github/workflows/version.yml", "utf8");
+    expect(yml).toMatch(/^ {8}if: steps\.bump\.outputs\.release == 'true'$/m);
+    expect(yml).toMatch(/- name: Bump version\n {8}if: inputs\.level != 'republish'$/m);
+  });
+
+  it("fails, not skips, a run on a branch other than main", () => {
+    expect(() => runStep("Only from main", clone("work"), { GITHUB_REF: "refs/heads/feature" })).toThrow(/main only/);
+    expect(() => runStep("Only from main", clone("main"), { GITHUB_REF: "refs/heads/main" })).not.toThrow();
+  });
+
+  it("an explicit level reads no messages, and a long history doesn't fail the step", () => {
+    const other = clone("other");
+    for (let i = 0; i < 30; i++) git(other, "commit", "-q", "--allow-empty", "-m", `fix: ${"x".repeat(4_000)} ${i}`);
+    git(other, "push", "-q", "origin", "HEAD:main");
+    expect(bumpAt("patch").output).toBe("release=true\nversion=0.2.17\nextension=0.2.16\n");
+  });
+});
+
+describe("#317: version.yml triggers", () => {
+  /** The top-level `on:` block of version.yml. */
+  const triggers = () => {
+    const yml = readFileSync(".github/workflows/version.yml", "utf8");
+    return /^on:\n((?: .*\n|\n)*)/m.exec(yml)?.[1] ?? "";
+  };
+
+  it("runs only by hand, never on a push", () => {
+    expect(triggers()).toMatch(/^ {2}workflow_dispatch:/m);
+    expect(triggers()).not.toMatch(/^ {2}push:/m);
+  });
+
+  it("takes a level of auto, patch, minor, major or republish, auto by default", () => {
+    expect(triggers()).toMatch(/options: \[auto, patch, minor, major, republish\]/);
+    expect(triggers()).toMatch(/default: auto/);
   });
 });
 
