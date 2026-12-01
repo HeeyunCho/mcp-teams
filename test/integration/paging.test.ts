@@ -50,7 +50,7 @@ afterEach(() => {
 
 describe("read_messages paging", () => {
   it("1.1: reading 10 pages of 30 with the cursor costs at most 2 chatsvc requests per page, contiguous and without duplicates", async () => {
-    const fake = createFakeChrome({ services: { csa, chatsvc } });
+    const fake = createFakeChrome({ services: { csa, chatsvc }, namedSessions: true });
     const worker = await loadWorker(fake);
     const seen: number[] = [];
     const perPage: number[] = [];
@@ -69,7 +69,7 @@ describe("read_messages paging", () => {
   });
 
   it("1.1: paging by `before` past the 20-page cap says so and returns a cursor, never a silent empty page", async () => {
-    const fake = createFakeChrome({ services: { csa, chatsvc } });
+    const fake = createFakeChrome({ services: { csa, chatsvc }, namedSessions: true });
     const worker = await loadWorker(fake);
     // 4,000 messages are newer than this; 20 pages of 60 cover only 1,200 of them.
     const r = await worker.handlers.readMessages({ conversation: CHAT, limit: 30, before: timeOf(1_001) });
@@ -86,7 +86,7 @@ describe("read_messages paging", () => {
   });
 
   it("1.1: a cursor is for one conversation; giving it with `before` is an error", async () => {
-    const fake = createFakeChrome({ services: { csa, chatsvc } });
+    const fake = createFakeChrome({ services: { csa, chatsvc }, namedSessions: true });
     const worker = await loadWorker(fake);
     const r = await worker.handlers.readMessages({ conversation: CHAT, limit: 30 });
     await expect(worker.handlers.readMessages({ conversation: CHAT, cursor: r.olderCursor, before: timeOf(10) })).rejects.toThrow(/either/i);
@@ -157,7 +157,7 @@ describe("read_messages paging at page boundaries", () => {
     // ordering them as strings would put "1001" before "988".
     const at = (n: number) => new Date(START + Math.floor(n / 4)).toISOString();
     const msgs: Raw[] = countdown(100).map((n) => ({ ...message(n), id: String(n * 13), originalarrivaltime: at(n) }));
-    const fake = createFakeChrome({ services: { csa, chatsvc: pagedChatsvc({ [CHAT]: msgs }) } });
+    const fake = createFakeChrome({ services: { csa, chatsvc: pagedChatsvc({ [CHAT]: msgs }) }, namedSessions: true });
     const pages = await readAll(fake, { conversation: CHAT, limit: 3 });
     expect(newestFirst(pages)).toEqual(countdown(100));
     expect(Math.max(...pages.map((p) => p.requests))).toBeLessThanOrEqual(2);
@@ -170,7 +170,7 @@ describe("read_messages paging at page boundaries", () => {
       if (n % 5 === 1) delete m.originalarrivaltime;
       return m;
     });
-    const fake = createFakeChrome({ services: { csa, chatsvc: pagedChatsvc({ [CHAT]: msgs }) } });
+    const fake = createFakeChrome({ services: { csa, chatsvc: pagedChatsvc({ [CHAT]: msgs }) }, namedSessions: true });
     const pages = await readAll(fake, { conversation: CHAT, limit: 5 }, 30);
     expect(newestFirst(pages)).toEqual(countdown(50));
   });
@@ -179,7 +179,7 @@ describe("read_messages paging at page boundaries", () => {
     const ROOT = String(START);
     const link = `https://emea.ng.msg.teams.microsoft.com/v1/users/ME/conversations/${CHANNEL};messageid=${ROOT}`;
     const thread: Raw[] = countdown(95).map((n) => ({ ...message(n), conversationLink: link }));
-    const fake = createFakeChrome({ services: { csa: channelCsa, chatsvc: pagedChatsvc({ [`${CHANNEL};messageid=${ROOT}`]: thread }) } });
+    const fake = createFakeChrome({ services: { csa: channelCsa, chatsvc: pagedChatsvc({ [`${CHANNEL};messageid=${ROOT}`]: thread }) }, namedSessions: true });
     const pages = await readAll(fake, { conversation: CHANNEL, threadId: ROOT, limit: 10 });
     expect(newestFirst(pages)).toEqual(countdown(95));
     expect(pages.length).toBe(10);
@@ -211,7 +211,7 @@ describe("read_messages paging at page boundaries", () => {
       }
     }
     all.sort((a, b) => Number(b.id) - Number(a.id)); // newest first, as chatsvc returns them
-    const fake = createFakeChrome({ services: { csa: channelCsa, chatsvc: pagedChatsvc({ [CHANNEL]: all }) } });
+    const fake = createFakeChrome({ services: { csa: channelCsa, chatsvc: pagedChatsvc({ [CHANNEL]: all }) }, namedSessions: true });
     const pages = await readAll(fake, { conversation: CHANNEL, limit: 4 });
 
     const ids = pages.flatMap((p) => flatten(p.messages).map((m) => m.id));

@@ -330,6 +330,7 @@ describe("77.1: read_messages never returns pages read as two accounts", () => {
   const offsetOf = (req: SentRequest) => Number(new URLSearchParams(req.path.split("?")[1] ?? "").get("syncState") ?? 0);
   const pageRequests = (fake: ReturnType<typeof createFakeChrome>) => fake.sent.filter((r) => messagesOf(r) === encodeURIComponent(CHAT));
   const CHANGED = /account changed while messages were read/;
+  const CURSOR_REFUSED = /made as another Teams account, or before the browser restarted; read again without a cursor/;
 
   /**
    * Tenant services where Alpha launch pages as above for whichever account asks. `hook` runs
@@ -440,6 +441,116 @@ describe("77.1: read_messages never returns pages read as two accounts", () => {
     await expect(worker.handlers.readMessages({ conversation: CHAT, limit: 25 })).rejects.toThrow(CHANGED);
     expect(pageRequests(fake).map(accountOf)).toEqual(["a", "a"]);
     expect(fake.sent.map(tenantOf)).not.toContain("b");
+  });
+
+  it("183.5: a cursor from a read as tenant a, used after Teams switched to tenant b, is refused and no page is read for it", async () => {
+    const { fake, worker } = await signedInAsA();
+    const r = await worker.handlers.readMessages({ conversation: CHAT, limit: 10 });
+    expect(typeof r.olderCursor).toBe("string");
+    // Nothing in the cursor names the account it was read as.
+    expect(Buffer.from(r.olderCursor, "base64url").toString()).not.toContain(TENANT.a.oid);
+    expect(r.olderCursor).not.toContain(TENANT.a.oid);
+
+    await switchTo(fake, "b");
+    const switchedAt = pageRequests(fake).length;
+    await expect(worker.handlers.readMessages({ conversation: CHAT, limit: 10, cursor: r.olderCursor })).rejects.toThrow(CURSOR_REFUSED);
+    expect(pageRequests(fake).slice(switchedAt)).toEqual([]);
+  });
+
+  /** The cursor with its fields changed by `edit` (as a caller, or an older extension, could hand one in). */
+  const recode = (cursor: string, edit: (c: Record<string, unknown>) => Record<string, unknown>) =>
+    Buffer.from(JSON.stringify(edit(JSON.parse(Buffer.from(cursor, "base64url").toString())))).toString("base64url");
+
+  it("183.5: the same account pages on with its cursor, all three pages read as tenant a", async () => {
+    const { fake, worker } = await signedInAsA();
+    const one = await worker.handlers.readMessages({ conversation: CHAT, limit: 10 });
+    const two = await worker.handlers.readMessages({ conversation: CHAT, limit: 10, cursor: one.olderCursor });
+    const three = await worker.handlers.readMessages({ conversation: CHAT, limit: 10, cursor: two.olderCursor });
+    expect([one, two, three].flatMap(noteNumbers)).toEqual([...Array.from({ length: 10 }, (_, i) => 21 + i), ...Array.from({ length: 10 }, (_, i) => 11 + i), ...Array.from({ length: 10 }, (_, i) => 1 + i)]);
+    expect(pageRequests(fake).map(accountOf).every((a) => a === "a")).toBe(true);
+  });
+
+  it("183.5: a cursor without an account tag (an older extension's) is refused and no page is read for it", async () => {
+    const { fake, worker } = await signedInAsA();
+    const r = await worker.handlers.readMessages({ conversation: CHAT, limit: 10 });
+    const untagged = recode(r.olderCursor, ({ t, ...rest }) => rest);
+    const before = pageRequests(fake).length;
+    await expect(worker.handlers.readMessages({ conversation: CHAT, limit: 10, cursor: untagged })).rejects.toThrow(CURSOR_REFUSED);
+    expect(pageRequests(fake).length).toBe(before);
+  });
+
+  it("183.5: a cursor whose tag was changed is refused and no page is read for it", async () => {
+    const { fake, worker } = await signedInAsA();
+    const r = await worker.handlers.readMessages({ conversation: CHAT, limit: 10 });
+    const tag = JSON.parse(Buffer.from(r.olderCursor, "base64url").toString()).t as string;
+    const tampered = recode(r.olderCursor, (c) => ({ ...c, t: `${tag[0] === "A" ? "B" : "A"}${tag.slice(1)}` }));
+    const before = pageRequests(fake).length;
+    await expect(worker.handlers.readMessages({ conversation: CHAT, limit: 10, cursor: tampered })).rejects.toThrow(CURSOR_REFUSED);
+    expect(pageRequests(fake).length).toBe(before);
+  });
+
+  it("183.5: after a browser restart (a new session store, a new worker) a cursor from before is refused for the same account; a read without one works", async () => {
+    const before = await signedInAsA();
+    const r = await before.worker.handlers.readMessages({ conversation: CHAT, limit: 10 });
+
+    const { fake, worker } = await signedInAsA(); // chrome.storage.session starts empty again
+    await expect(worker.handlers.readMessages({ conversation: CHAT, limit: 10, cursor: r.olderCursor })).rejects.toThrow(CURSOR_REFUSED);
+    expect(pageRequests(fake)).toEqual([]);
+    expect(noteNumbers(await worker.handlers.readMessages({ conversation: CHAT, limit: 10 }))).toEqual(Array.from({ length: 10 }, (_, i) => 21 + i));
+  });
+
+  it("183.5: a cursor key cleared from chrome.storage.session (the browser restarted under this worker) refuses the cursors made before", async () => {
+    const { fake, worker } = await signedInAsA();
+    const r = await worker.handlers.readMessages({ conversation: CHAT, limit: 10 });
+    expect(fake.session.has("cursorKey")).toBe(true);
+    fake.session.delete("cursorKey");
+    const before = pageRequests(fake).length;
+    await expect(worker.handlers.readMessages({ conversation: CHAT, limit: 10, cursor: r.olderCursor })).rejects.toThrow(CURSOR_REFUSED);
+    expect(pageRequests(fake).length).toBe(before);
+  });
+
+  it("183.5: a chat session whose token names no user (it may be another account's) never reads a page for a cursor", async () => {
+    const { fake, worker } = await signedInAsA();
+    const r = await worker.handlers.readMessages({ conversation: CHAT, limit: 10 });
+    // Teams' next chat request carries a token without a user: stored, but not counted as a switch.
+    const unnamed = `skypetoken=${fakeJwt({ rgn: "emea", iat: ISSUED.b })}`;
+    await fake.fire("beforeSendHeaders", {
+      url: `${BASES.chatsvc}/v1/users/ME/conversations?view=msnp24Equivalent`,
+      initiator: TEAMS_ORIGIN,
+      requestHeaders: [{ name: "Authentication", value: unnamed }],
+    });
+    expect((fake.session.get("capture:chatsvc") as { headers: Record<string, string> }).headers.authentication).toBe(unnamed);
+
+    await expect(worker.handlers.readMessages({ conversation: CHAT, limit: 10, cursor: r.olderCursor })).rejects.toThrow(/isn't known to be the account the cursor was made as.*read again without a cursor/);
+    expect(fake.sent.filter((q) => q.headers.authentication === unnamed)).toEqual([]);
+  });
+
+  it("183.5: while no account is known, a cursor is refused and none is handed out (olderBefore still is)", async () => {
+    const { fake, worker } = await signedInAsA();
+    const r = await worker.handlers.readMessages({ conversation: CHAT, limit: 10 });
+    fake.session.delete("oid"); // no user known
+    const before = pageRequests(fake).length;
+    await expect(worker.handlers.readMessages({ conversation: CHAT, limit: 10, cursor: r.olderCursor })).rejects.toThrow(CURSOR_REFUSED);
+    expect(pageRequests(fake).length).toBe(before);
+
+    const unknown = await worker.handlers.readMessages({ conversation: CHAT, limit: 10 });
+    expect(noteNumbers(unknown)).toEqual(Array.from({ length: 10 }, (_, i) => 21 + i));
+    expect(unknown.olderCursor).toBeUndefined();
+    expect(unknown.olderBefore).toEqual(expect.any(String));
+    expect(unknown.note).toMatch(/no Teams account is known/i);
+  });
+
+  it("183.5: a cursor key in chrome.storage.session that isn't one (not base64) gets the refusal, then a fresh key pages on", async () => {
+    const { fake, worker } = await signedInAsA();
+    const r = await worker.handlers.readMessages({ conversation: CHAT, limit: 10 });
+    fake.session.set("cursorKey", "%% not a key %%");
+    const before = pageRequests(fake).length;
+    await expect(worker.handlers.readMessages({ conversation: CHAT, limit: 10, cursor: r.olderCursor })).rejects.toThrow(CURSOR_REFUSED);
+    expect(pageRequests(fake).length).toBe(before);
+
+    const one = await worker.handlers.readMessages({ conversation: CHAT, limit: 10 });
+    const two = await worker.handlers.readMessages({ conversation: CHAT, limit: 10, cursor: one.olderCursor });
+    expect(noteNumbers(two)).toEqual(Array.from({ length: 10 }, (_, i) => 11 + i));
   });
 
   it("77.1: a 401 on page 2 renewed with a fresh token for the same user still returns all three pages", async () => {
