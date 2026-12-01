@@ -1,8 +1,8 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
-## Resume here (session of 2026-12-01, Mac, night: #318 and #320 merged; release by hand)
+## Resume here (session of 2026-12-01, Mac, night: #318 and #320 merged; 0.3.114 released by hand)
 
-`main` = `2ebf678` (Merge pull request #320). The last published release is still **0.3.113** (extension **1.3.0**), and the Mac runs it. Neither merge started a release run.
+`main` = `d470ae5` (`chore(release): v0.3.114 (extension 1.4.0)`). Neither merge started a release run. **0.3.114** (extension **1.4.0**) was then the first release cut by hand: `level=auto`, run 46752042968, all steps green, including "Check the last release" (the npm step no test covers). npm showed it as `latest` about 3 minutes after the publish step.
 
 - **#318 merged** as `6a2309c` (Closes #317): **releases are cut by hand.**
   - `gh workflow run version.yml --ref main -f level=auto|patch|minor|major|republish`. `version.yml` has no push trigger, so merging no longer publishes.
@@ -17,7 +17,7 @@
   - **The first review's blocker:** during a post, typing or Undo re-enabled Send, and the worker didn't refuse a second `confirm:decide`, so a message could post twice. Fixed: the worker refuses `decide` while `p.sending`, and the window goes read-only with Send off once clicked. A test fails without the guard. Line-ending-only changes (CRLF → LF from the textarea) no longer count as edits. A fresh re-review found no blockers.
   - `confirm.js` (the window's DOM) has no test harness; it needs a live look.
 - **`send_to_self` verified live** by the maintainer on 0.3.113, after a `/mcp` reconnect. Until then this Claude Code session's tool list was from before 0.3.113.
-- **Release 0.3.114 (extension 1.4.0) is pending the maintainer's OK.**
+- **The Mac runs 0.3.114.** `npm i -g` at 21:52:08Z; at 21:52:29Z the manager restarted `teams` ("launch target changed", 31725 → **82823**), and `get_version` shows server 0.3.114, extension **1.4.0**, `restartNeeded: false`.
 - **Open PRs:** #316 (the working rules below came from it; it will be closed as superseded), and Dependabot's #321 (`ws` 8.23.0) and #322 (`cross-spawn` 7.1.2). **Open issues (14):** #304, #217, #186, #183, #173, #123, #122, #111, #103, #96, #77, #35, #25, #23.
 
 **Working rules** (carried over from #316, still valid):
@@ -32,7 +32,7 @@
 - Live Teams checks are read-only by default (counts and hosts, no sends unless asked). `api_traffic` paths can contain the user's address, so don't quote them.
 - Suggested skills: `tdd`, `code-review`, `teams:troubleshoot`, `domain-modeling` (ADRs, for example #304 or #217), `grilling` (the open decisions), `orchestration` (only long parallel work such as #304 or #123).
 
-**Next:** the release (`level=auto` → 0.3.114, extension 1.4.0), then `npm i -g mcp-teams@latest` on the Mac; a live look at editing in the window (send to someone, edit, Send); the Windows PC to the new version; then the plan page decisions #183, #35, #23 and #217.
+**Next:** a live look at editing in the window (send to someone, edit, Send); the Windows PC to the new version; then the plan page decisions #183, #35, #23 and #217.
 
 ## Resume here (session of 2026-12-01, Mac, late evening: #307, #313 and #314 merged; send_to_self shipped in 0.3.113)
 
