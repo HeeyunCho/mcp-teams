@@ -1,5 +1,28 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-01, Mac, late evening: #307, #313 and #314 merged; send_to_self shipped in 0.3.113)
+
+`main` = `7c3c705` (`chore(release): v0.3.113 (extension 1.3.0)`). The last release is **0.3.113**, with extension **1.3.0**. #307, #313 and #314 were merged one at a time, each releasing.
+
+- **#307 (#103 R1, `STUCK_MS` = 60 s), reviewed:**
+  - It conflicted with main in `docs/testing.md` after #310. Main was merged into its branch as `5e1b6d4`, keeping both unit-row edits, and the affected tests and CI passed.
+  - **Idle-tab live check** (api_traffic, 19:29:38–19:33:01Z, counts and hosts only, no sends): an idle signed-in tab calls in **bursts about 17 min apart** (19:15:24, then 19:32:26–36), and each burst includes signed-in calls. `lastTeamsCall` and `lastSignedInCall` ended at the same moment. The rule only fires when unsigned calls run more than 60 s past the last signed-in one, so **`STUCK_MS` stays 60 s**.
+  - Known, not fixed: in the ~9 s at the start of a burst, before its first signed-in call, both the old and new rules can briefly read "stuck". A larger `STUCK_MS` wouldn't help.
+  - Merged as `e538499`, released as **v0.3.111** (`2c33b30`).
+- **#313 (Fixes #309):** once a request's deadline has passed, a timed-out fetch names the time limit, whichever timer fired first. The deadlines test is now deterministic (20 of 20 runs). Reviewed with no blockers; merged as `3e7fb38`, released as **v0.3.112** (`323f5c6`, extension **1.2.6**).
+- **#314 (Fixes #311), `send_to_self { text }`:**
+  - It posts only to your own `48:notes`, enforced in the extension too, with no window. Plain text up to 4,000 characters. It answers with the message id (from the Location header) and time, or fails at once with "Nothing was sent: …".
+  - It needs **extension 1.3.0**, a new `sendToSelf` feature (ADR 0003 gate).
+  - **The first review's blocker:** with an expired session, it opened a background tab and waited up to 60 s. That's fixed (a 401 fails at once, and it never opens a tab or waits out throttling), and a fresh re-review confirmed it, plus `send_message` unchanged and 48:notes as the only target.
+  - It also rewords `list_teams` and `list_chats` so no read tool names `send_message`.
+  - Merged as `bed33e9`, released as **v0.3.113** (`7c3c705`, extension **1.3.0**). The Location header id is not yet verified live: no real `send_to_self` has been sent.
+- **The Mac runs 0.3.113.** `npm i -g` at 20:55Z; at 20:55:29Z the manager restarted `teams` (15573 → **31725**, `start v=0.3.113`), and extension **1.3.0** connected at 20:55:34Z.
+- **mcp-servers-f3** (the mcp-local-manager session) was told that `send_to_self` shipped in 0.3.113 with extension 1.3.0. It can now allow it on the remote `expose` gateway, with the user's OK. All three worktrees are removed.
+- **Plan page** rev 25: #103 R1 ready, #309 → #313 and #311 → #314, all with CI green.
+- **testLoad note:** `test/system/testLoad.test.ts`'s signal cases sometimes fail locally inside agent worktrees ("expected 0 to be greater than 0"). They pass on main and in CI; the cause isn't known yet. It is **not** the `.claude/**` exclude, as first thought.
+
+**Next:** one real `send_to_self` (check the id and time); update the Windows PC to 0.3.113 and extension 1.3.0. After that, the plan page's decisions: #183, #35, #23 and #217.
+
 ## Resume here (session of 2026-12-01, Mac, evening: #103 R2 and #305 released, send_to_self approved)
 
 `main` = `origin/main` = `acecd0d` (`chore(release): v0.3.110`) before this PR. The last release is **0.3.110**, with extension **1.2.5**.
