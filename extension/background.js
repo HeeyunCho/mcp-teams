@@ -846,7 +846,11 @@ async function runInTab(tab, url, method, headers, body, ctx = null) {
   if (!res) throw tabFailed("script", "Could not run inside the Teams tab. Reload the Teams tab and try again.", ctx);
   if (res.notHere) throw notSentHere(ctx);
   if (res.status === 0) {
-    ctx?.check(); // the deadline passed: say that rather than "Teams did not answer"
+    // The deadline passed: say that rather than "Teams did not answer". A fetch that timed out gave
+    // up at `deadline`, even if this clock reads a moment earlier (its timer fired first, #309); when
+    // that was the request's own deadline (not REQUEST_TIMEOUT_MS or a view's earlier one), it is the
+    // request's time limit.
+    ctx?.check(res.error === "timeout" ? deadline : undefined);
     // A fetch that failed may have been sent already (a reset connection, no answer in time).
     if (res.error === "timeout") throw unanswered(`Teams did not answer within ${seconds} s. Reload the Teams tab and try again.`);
     throw tabFailed("fetch", `Could not reach Teams: ${res.error}`, ctx);
@@ -2759,9 +2763,10 @@ function requestContext(conn, timeoutMs, sentDeadline) {
       listeners.add(f);
       return () => listeners.delete(f);
     },
-    check() {
+    /** `at`: the moment to judge the deadline at, never earlier than now (a fetch that gave up at its deadline: then, #309). */
+    check(at = Date.now()) {
       // The deadline counts even before its timer fired (e.g. a server deadline that passed on the way).
-      if (!ctx.cancelled && deadline !== null && Date.now() >= deadline) ctx.cancel(limitReached());
+      if (!ctx.cancelled && deadline !== null && Math.max(at, Date.now()) >= deadline) ctx.cancel(limitReached());
       if (ctx.cancelled) throw ctx.reason;
     },
     /** The request ended: its deadline no longer matters. */

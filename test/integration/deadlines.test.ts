@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerTools } from "../../src/tools.js";
 import { bridgeHarness, TOKEN, type BridgeHarness } from "../helpers/bridgeHarness.js";
 import { until } from "../helpers/timing.js";
-import { connectWorker, createFakeChrome, loadWorker, never, openedSockets, stopWorkers, type Worker } from "../helpers/fakeChrome.js";
+import { connectWorker, createFakeChrome, loadWorker, never, openedSockets, stopWorkers, timedOut, type Worker } from "../helpers/fakeChrome.js";
 
 const csa = () => ({ teams: [], chats: [{ id: "19:contoso-launch@thread.v2", title: "Contoso launch", chatType: "chat", members: [] }] });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -79,6 +79,18 @@ describe("deadlines", () => {
     const worker = await loadWorker(fake);
     const replies: any[] = [];
     // The server waited elsewhere first (for a turn): 400 ms of the call's 60 s are left.
+    await worker.dispatch({ type: "request", id: "r1", method: "listChats", params: {}, timeoutMs: 60_000, deadline: Date.now() + 400 }, (r) => replies.push(r));
+    expect(replies).toEqual([expect.objectContaining({ ok: false, error: expect.stringMatching(/time limit \(0\.[34] s\)/) })]);
+    expect(replies[0].error).not.toMatch(/60 s/);
+  });
+
+  it("#309: a fetch that gives up at the request's deadline names the time limit, even if the worker's clock reads a moment earlier", async () => {
+    // The page's fetch timer and the worker's deadline timer end at the same moment, and either may
+    // fire first (a slow Windows runner). Here the page's fetch gives up at once, as if its timer
+    // had fired first, while the worker's clock is still before the deadline.
+    const fake = createFakeChrome({ services: { csa: () => timedOut() } });
+    const worker = await loadWorker(fake);
+    const replies: any[] = [];
     await worker.dispatch({ type: "request", id: "r1", method: "listChats", params: {}, timeoutMs: 60_000, deadline: Date.now() + 400 }, (r) => replies.push(r));
     expect(replies).toEqual([expect.objectContaining({ ok: false, error: expect.stringMatching(/time limit \(0\.[34] s\)/) })]);
     expect(replies[0].error).not.toMatch(/60 s/);
