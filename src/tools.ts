@@ -13,6 +13,10 @@ import type { DiagnosticLog } from "./serverLog.js";
 const SEND_TIMEOUT_MS = 6 * 60_000;
 /** Reading follows paging links, and the first call may open a Teams tab. */
 const READ_TIMEOUT_MS = 120_000;
+/** A note to self waits for no click: one post, plus a throttle wait if Teams asks for one. */
+const SELF_TIMEOUT_MS = 60_000;
+/** The longest send_to_self text (#311); the extension checks the same cap (SELF_NOTE_MAX_CHARS). */
+const SELF_NOTE_MAX_CHARS = 4_000;
 
 const noteOf = (note: string | null) => (note ? { note } : {});
 
@@ -316,7 +320,7 @@ export function registerTools(server: McpServer, bridge: ExtensionBridge, config
     {
       title: "List teams and channels",
       description:
-        "Lists the teams you are a member of, each with its channels. Group chats and meeting chats are not teams, even when they are named like one: list_chats lists those. Use 'Team/Channel' or a channel id as the conversation for read_messages and send_message. The list may be up to a minute old (see refresh). Needs a Teams tab open in the browser: without one it fails at once.",
+        "Lists the teams you are a member of, each with its channels. Group chats and meeting chats are not teams, even when they are named like one: list_chats lists those. Use 'Team/Channel' or a channel id as the conversation parameter of other tools, such as read_messages. The list may be up to a minute old (see refresh). Needs a Teams tab open in the browser: without one it fails at once.",
       inputSchema: z.object({
         include_ids: z.boolean().default(false).describe("Also return team and channel ids (long; 'Team/Channel' names are enough to address channels)"),
         refresh,
@@ -339,7 +343,7 @@ export function registerTools(server: McpServer, bridge: ExtensionBridge, config
     {
       title: "List chats",
       description:
-        "Lists your chats (1:1, group and meeting chats), most recent first, with their title (or the other members' names), the last message and whether it is unread. Returns ids for read_messages and send_message. The list may be up to a minute old, so the last message and unread state can lag; pass refresh: true for the current ones. Needs a Teams tab open in the browser: without one it fails at once.",
+        "Lists your chats (1:1, group and meeting chats), most recent first, with their title (or the other members' names), the last message and whether it is unread. Returns ids for the conversation parameter of other tools, such as read_messages. The list may be up to a minute old, so the last message and unread state can lag; pass refresh: true for the current ones. Needs a Teams tab open in the browser: without one it fails at once.",
       inputSchema: z.object({
         query: z.string().optional().describe("Only chats whose title or a member's name contains these words"),
         unread_only: z.boolean().default(false),
@@ -526,6 +530,31 @@ export function registerTools(server: McpServer, bridge: ExtensionBridge, config
         if (to) throw new Error(`${message} The chat (and the message in it) may have been created if the user had just clicked Send${self}: check with list_chats with refresh: true before sending again.`);
         throw new Error(`${message} The message may have been posted if the user had just clicked Send${self}: check with read_messages before sending again.`);
       }
+    }),
+  );
+
+  register(
+    "send_to_self",
+    {
+      title: "Send a note to yourself",
+      description:
+        "Posts a note to your own notes-to-self chat in Teams, and nowhere else: it has no recipient, chat or channel to choose, so it can't reach anyone else, and it posts at once, without a confirmation window. Plain text up to 4,000 characters; line breaks are kept and links become clickable. Returns the posted message's id and time (time: null with a timeNote when Teams accepted it but its answer couldn't be read: it was still posted, so don't send it again). Fails at once, without waiting, when no Teams tab is open, Teams has no session, or Teams switched accounts moments ago.",
+      inputSchema: z.object({
+        text: z.string().min(1).max(SELF_NOTE_MAX_CHARS).regex(/\S/, "The note is empty.").describe("The note, plain text (at most 4,000 characters)"),
+      }),
+    },
+    safe(async ({ text: note }, extra) => {
+      let r: { sent?: boolean; reason?: string };
+      try {
+        // Only the text: the extension posts to 48:notes whatever else a request carries.
+        r = await bridge.call("sendToSelf", { text: note }, SELF_TIMEOUT_MS, extra.signal);
+      } catch (err) {
+        const message = (err as Error).message;
+        if (isLostCall(message)) throw new Error(`${message} The note may have been posted: check your notes to self (read_messages with conversation 48:notes) before sending it again.`);
+        throw err;
+      }
+      if (r?.sent === false) throw new Error(r.reason ?? "Nothing was sent.");
+      return text(r);
     }),
   );
 }

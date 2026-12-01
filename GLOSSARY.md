@@ -80,6 +80,10 @@ _Avoid_: store copy (the **Store** is the launcher's folder of versions)
 The value a copy of the extension names its browser profile by: a hash of the Teams user it has seen there, keyed with the pairing token, so both copies in one browser profile name the same one. It stands for the browser profile only as far as its Teams account goes; it isn't the browser's own profile id. Not the per-copy `instance`, which differs between two copies in one browser profile.
 _Avoid_: profile id, account hash
 
+**Notes-to-self chat (48:notes)**:
+The signed-in user's own chat with nobody else in it, which Teams names `48:notes`. The only place `send_to_self` posts, and one target `autoSendTo` lets `send_message` post to without the window.
+_Avoid_: self chat, personal chat
+
 ### Teams accounts
 
 **Unsure account**:

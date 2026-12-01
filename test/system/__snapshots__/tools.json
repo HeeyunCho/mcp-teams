@@ -82,7 +82,7 @@
     }
   },
   "list_chats": {
-    "description": "Lists your chats (1:1, group and meeting chats), most recent first, with their title (or the other members' names), the last message and whether it is unread. Returns ids for read_messages and send_message. The list may be up to a minute old, so the last message and unread state can lag; pass refresh: true for the current ones. Needs a Teams tab open in the browser: without one it fails at once.",
+    "description": "Lists your chats (1:1, group and meeting chats), most recent first, with their title (or the other members' names), the last message and whether it is unread. Returns ids for the conversation parameter of other tools, such as read_messages. The list may be up to a minute old, so the last message and unread state can lag; pass refresh: true for the current ones. Needs a Teams tab open in the browser: without one it fails at once.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -139,7 +139,7 @@
     }
   },
   "list_teams": {
-    "description": "Lists the teams you are a member of, each with its channels. Group chats and meeting chats are not teams, even when they are named like one: list_chats lists those. Use 'Team/Channel' or a channel id as the conversation for read_messages and send_message. The list may be up to a minute old (see refresh). Needs a Teams tab open in the browser: without one it fails at once.",
+    "description": "Lists the teams you are a member of, each with its channels. Group chats and meeting chats are not teams, even when they are named like one: list_chats lists those. Use 'Team/Channel' or a channel id as the conversation parameter of other tools, such as read_messages. The list may be up to a minute old (see refresh). Needs a Teams tab open in the browser: without one it fails at once.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -351,6 +351,25 @@
         "subject": {
           "description": "Channel only: a subject for a new post",
           "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema"
+    }
+  },
+  "send_to_self": {
+    "description": "Posts a note to your own notes-to-self chat in Teams, and nowhere else: it has no recipient, chat or channel to choose, so it can't reach anyone else, and it posts at once, without a confirmation window. Plain text up to 4,000 characters; line breaks are kept and links become clickable. Returns the posted message's id and time (time: null with a timeNote when Teams accepted it but its answer couldn't be read: it was still posted, so don't send it again). Fails at once, without waiting, when no Teams tab is open, Teams has no session, or Teams switched accounts moments ago.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000,
+          "pattern": "\\S",
+          "description": "The note, plain text (at most 4,000 characters)"
         }
       },
       "required": [

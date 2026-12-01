@@ -230,14 +230,14 @@ describe("worker connection", () => {
     });
   });
 
-  it("#115: the worker's hello declares its capabilities: cancelSend and sizeCheck (#219), and the largest message it takes", async () => {
+  it("#115: the worker's hello declares its capabilities: cancelSend, sizeCheck (#219) and sendToSelf (#311), and the largest message it takes", async () => {
     const hub = await scriptedHub([]);
     const fake = createFakeChrome({ local: { token: TOKEN, port: hub.port } });
     const worker = await loadWorker(fake);
     worker.registerListeners();
     link = await connectWorker(fake, hub.welcomed);
     const hello = hub.received.find((m) => m.type === "hello");
-    expect(hello.capabilities).toEqual({ features: ["cancelSend", "sizeCheck"], maxMessageBytes: 64 * 1024 * 1024 });
+    expect(hello.capabilities).toEqual({ features: ["cancelSend", "sizeCheck", "sendToSelf"], maxMessageBytes: 64 * 1024 * 1024 });
   });
 
   const keyed = (oid: string) => keyedProfile(TOKEN, oid);

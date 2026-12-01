@@ -1,5 +1,6 @@
 // #219: the server decides what it may ask of the extension from the features the extension
 // declares in hello, so the extension must declare every feature the server checks.
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { EXTENSION_FEATURES, featuresOfExtension, MAX_MESSAGE_BYTES, missingFeatures } from "../../src/bridge.js";
 // @ts-expect-error plain JS module of the extension, without types
@@ -35,6 +36,20 @@ describe("#219: the extension's declared features", () => {
 
   it("an extension that declares features is taken at its word, whatever its version", () => {
     expect(featuresOfExtension({ version: "0.3.79", capabilities: { features: ["sizeCheck"], maxMessageBytes: null } })).toEqual(["sizeCheck"]);
-    expect(missingFeatures({ version: "0.0.1", capabilities: { features: ["cancelSend", "sizeCheck"], maxMessageBytes: null } })).toEqual([]);
+    expect(missingFeatures({ version: "0.0.1", capabilities: { features: ["cancelSend", "sizeCheck", "sendToSelf"], maxMessageBytes: null } })).toEqual([]);
+  });
+
+  it("#311: an extension released before send_to_self lacks sendToSelf, whether it declares features or not", () => {
+    expect(CAPABILITIES.features).toContain("sendToSelf");
+    expect(missingFeatures({ version: "1.2.5", capabilities: { features: ["cancelSend", "sizeCheck"], maxMessageBytes: null } })).toEqual(["sendToSelf"]);
+    expect(missingFeatures({ version: "0.3.79" })).toEqual(["sendToSelf"]);
+  });
+});
+
+describe("#311: send_to_self's length cap", () => {
+  it("is the same 4,000 characters in the server's schema and in the extension", () => {
+    const cap = (file: string) => /const SELF_NOTE_MAX_CHARS = ([\d_]+);/.exec(readFileSync(file, "utf8"))?.[1];
+    expect(cap("src/tools.ts")).toBe("4_000");
+    expect(cap("extension/background.js")).toBe("4_000");
   });
 });

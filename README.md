@@ -31,6 +31,7 @@ AI app ────stdio(MCP)──► mcp-teams server ──ws://127.0.0.1:473
 | `search_transcripts` | Finds lines in the transcripts of your recent meetings that contain all the words of a query, each with the line before it |
 | `api_traffic` | Diagnostic: the endpoints the Teams tab called while recording was on (method, host, path, status, header **names**, auth scheme). Off until the AI turns it on with `record: true`; it stops after 30 minutes or with `record: false`. Header and query **values** are never recorded. It records only in the sideloaded copy (a clone loaded unpacked, or the copy setup installs); the web store copy doesn't request the hosts it watches, so there it answers that it isn't available (see *Development*). |
 | `send_message` | Asks to post in a chat or channel, to reply to a channel post, or to start a chat with people (`to`: one person for a 1:1 chat, several for a group chat, with an optional `title`). **You must click Send.** |
+| `send_to_self` | Posts a note (`text`, plain, up to 4,000 characters) to your own notes-to-self chat, and nowhere else, without the confirmation window. Returns the message's `id` and `time`. See *Notes to yourself*. |
 
 People in `to` are given by name or email and looked up like Teams' people picker; each must mean exactly one person in your organization, otherwise the matches are listed. If a chat with exactly those people already exists (for a group with a `title`, also that title), the message goes there instead of starting another one.
 
@@ -69,7 +70,9 @@ In Claude Code, a skill's name is the server's name followed by the skill's: wit
 | Works when Conditional Access blocks cloud apps | Yes: requests come from your browser | No, if the policy blocks Anthropic's servers |
 | AI apps | Claude Code, Claude Desktop, Cursor, VS Code, Windsurf, Gemini CLI, Antigravity CLI, Codex | Claude only |
 
-### Sending always needs your click
+### Sending needs your click, with two exceptions
+
+The two exceptions: a note to yourself with `send_to_self` (see *Notes to yourself*), and, with `autoSendTo` set, a `send_message` to you alone (see *Configuration*).
 
 The AI can only **request** a send. The extension then opens its own window showing where the message goes (for a new chat: who will be in it, and its title), the post it replies to and the message itself. The message is posted, and a new chat created, only if you click **Send** there. Closing the window, clicking *Don't send*, or waiting 5 minutes all mean nothing is posted.
 
@@ -81,9 +84,21 @@ If the AI stops waiting (it cancels, times out or loses its connection) while th
 
 A send only goes to an extension that can close that window: one that declares the `cancelSend` feature, or, for an extension that declares no features (every one up to 0.3.79), one of 0.2.13 or newer. Otherwise the send is refused: `send_message` says nothing was sent and asks to update the extension. With several browsers, a send goes through when the browser picked for it can close the window. If the bridge is held by another AI session running a version from before this check, that server doesn't check the browser it picks, so this session's sends are refused unless every connected browser can. The server keeps the installed folder up to date, so `reload_extension` (or reloading it on the Extensions page) is usually enough; run `npx mcp-teams setup` if it was loaded from another folder. A copy installed from the Chrome Web Store or Edge Add-ons updates from the store instead.
 
+### Notes to yourself: `send_to_self`
+
+`send_to_self { text }` posts to your own notes-to-self chat in Teams (the one Teams lists as yours, `48:notes`) at once, without the confirmation window and whether or not `autoSendTo` is set. It is meant for an AI that can't wait for a click, such as one reached remotely, and can be allowed on its own because it can only reach you:
+
+- It has no recipient, chat, channel or thread parameter. The extension's own handler posts to `48:notes` and ignores anything else a request carries, so the server is not the only guard.
+- Plain text only, up to 4,000 characters: no attachments and no mentions. Longer text is refused and nothing is posted.
+- It answers with the posted message's `id` (from Teams' answer, `null` if Teams didn't give a readable one) and `time` (`time: null` with a `timeNote` when Teams accepted it but its answer couldn't be read: it was still posted).
+- It never opens a Teams tab, never waits for Teams to bring a new session, and never waits out a throttle. It fails at once, and posts nothing, when no Teams tab is open (also when the tab closes just before the post), Teams has no chat session or its session expired (Teams refused it: open Teams on the PC and try again), Teams hasn't shown who is signed in, Teams switched accounts moments ago (see *Switching accounts*), or Teams is throttling (it says when to try again).
+- A call withdrawn before the post goes out (cancelled, or the AI stopped waiting) posts nothing. Once the post has gone out it runs to the end; if its answer was lost, the AI is told the note may have been posted, to check before sending it again.
+
+It needs an extension that declares the `sendToSelf` feature (extension 1.3.0 or newer). With an older one, `send_to_self` says nothing was sent and asks to update the extension; nothing reaches it. `send_message` is unchanged.
+
 ### Extension versions
 
-The extension has its own version line, from 1.0.0 on (the server's stays at 0.x). Its version only moves when the extension itself changes, and a server works with any extension at or above 0.1.0 and never compares the extension's version with its own. What the server may ask of the extension is decided by the features the extension declares when it connects (`cancelSend`, `sizeCheck`, and one more for each new kind of request); `get_version` shows them, `extensionSupported`, and the `missingFeatures` it lacks. See [ADR 0003](docs/adr/0003-extension-version-line.md).
+The extension has its own version line, from 1.0.0 on (the server's stays at 0.x). Its version only moves when the extension itself changes, and a server works with any extension at or above 0.1.0 and never compares the extension's version with its own. What the server may ask of the extension is decided by the features the extension declares when it connects (`cancelSend`, `sizeCheck`, `sendToSelf`, and one more for each new kind of request); `get_version` shows them, `extensionSupported`, and the `missingFeatures` it lacks. See [ADR 0003](docs/adr/0003-extension-version-line.md).
 
 ### Size limit
 
@@ -230,7 +245,7 @@ The folder itself is `~/.mcp-teams` unless `TEAMS_MCP_HOME` names another one.
 - The bridge listens only on `127.0.0.1`. Web pages can't connect to it, because only extension origins are accepted.
 - The server and the extension prove to each other that they know the pairing token in `~/.mcp-teams/config.json`, without sending it. Setup copies it into the installed extension folder as `pairing.json`; both files can be read only by your user. So a program that takes the port while no AI app runs gets nothing from the extension, and a program posing as the extension gets no calls.
 - Teams' tokens are only ever sent to the service they were captured from.
-- Messages can contain prompt injection. The send-confirmation window is the safeguard, so read it before clicking Send. With `autoSendTo` set, messages to yourself alone skip it (see Configuration).
+- Messages can contain prompt injection. The send-confirmation window is the safeguard, so read it before clicking Send. `send_to_self` skips it, but can only post to your own notes-to-self chat; with `autoSendTo` set, `send_message`'s messages to yourself alone skip it too (see Configuration).
 - The extension asks for `storage`, `scripting`, `webRequest`, `alarms` and `nativeMessaging`, and for five hosts: `teams.cloud.microsoft`, `teams.microsoft.com`, `*.ng.msg.teams.microsoft.com` (Teams' chat service), `substrate.office.com` (search) and `*.sharepoint.com` (meeting transcripts). The web store copy asks for those five hosts only. The sideloaded copy (the one `setup` installs, which keeps the repo's `key`, or a clone loaded unpacked) also asks for the Microsoft hosts `api_traffic` records (see the next point). It doesn't ask for `tabs` (no "Read your browsing history" warning): it finds Teams and SharePoint tabs through the five hosts' permissions, and doesn't see the address of any other tab. The web store copy observes requests only to the five hosts; the sideloaded copy also observes requests to the `api_traffic` hosts, and keeps them only while recording is on. Of requests to the five hosts, either copy keeps only the sessions it replays and the time and host of the Teams tab's last call and last signed-in call (see *When Teams has no session*); the sideloaded copy, while recording, also keeps their `api_traffic` entries (names only, see the next point). It runs requests only in Teams tabs, and in SharePoint tabs to read transcripts.
 - `api_traffic` needs the Microsoft hosts the Teams tab calls (`*.microsoft.com`, `*.office.com`, `*.svc.ms` and similar, `https://` and `wss://`), which only the sideloaded copy's manifest requests; the web store copy's leaves them out, so there it isn't available (see *Development*). In the sideloaded copy, it records only requests made by the Teams tab, only names, and only while recording is on, including WebSocket handshakes (`wss://`) and beacons, never what a socket carries.
 - If you also give an AI direct control of your browser or desktop, it could click the confirmation button itself. Don't combine the two if you rely on the confirmation step.

@@ -495,7 +495,7 @@ async function userTeamsTabs(tabs) {
  */
 async function findTeamsTab(origin, ctx = null) {
   const tabs = await userTeamsTabs(await openTabs(ctx));
-  if (!tabs.length && ctx?.neverOpenTab) throw new Error(NO_TEAMS_TAB);
+  if (!tabs.length && ctx?.neverOpenTab) throw noTeamsTab();
   if (!tabs.length) return knownTab(ctx, await openTeamsTab());
   const sameOrigin = tabs.filter((t) => origin && t.url?.startsWith(origin));
   const pool = sameOrigin.length ? sameOrigin : tabs;
@@ -503,6 +503,13 @@ async function findTeamsTab(origin, ctx = null) {
 }
 
 const NO_TEAMS_TAB = "There is no Teams tab open. Open Teams in your browser, sign in, then try again.";
+/**
+ * The error for no Teams tab: thrown only while a call looks for the tab to run in, before
+ * anything goes to Teams (a post never looks again once sent), so `noTeamsTab` means not sent.
+ */
+const noTeamsTab = () => Object.assign(new Error(NO_TEAMS_TAB), { noTeamsTab: true });
+/** send_to_self's refusal without a Teams tab (#311): it never opens one, and nothing went out. */
+const NO_TAB_NOT_SENT = "Nothing was sent: there is no Teams tab open. Open Teams in your browser, sign in, then try again.";
 
 /**
  * For list_teams and list_chats: with no Teams tab open, say so now rather than open one and wait.
@@ -511,7 +518,7 @@ const NO_TEAMS_TAB = "There is no Teams tab open. Open Teams in your browser, si
 async function requireTeamsTab(ctx) {
   if (ctx) ctx.neverOpenTab = true;
   const tabs = await userTeamsTabs(await openTabs(ctx));
-  if (!tabs.length) throw new Error(NO_TEAMS_TAB);
+  if (!tabs.length) throw noTeamsTab();
 }
 
 // Teams keeps routing for a moment after the page has loaded.
@@ -741,6 +748,9 @@ async function closeLeftoverHelperTab() {
 }
 
 // Exported for the tests: the server recognises the missing-session errors by this wording (src/sessionNote.ts).
+/** A session Teams refused (401) on a call that never waits for a new one (ctx.noRefresh): it was not sent. */
+const SESSION_EXPIRED = "Nothing was sent: the Teams session expired; open Teams on the PC and try again.";
+
 export const SERVICE_HELP = {
   chatsvc: "Teams' chat session is not available. Reload the Teams tab and try again.",
   csa: "Teams' team list session is not available. Reload the Teams tab and try again.",
@@ -983,6 +993,8 @@ async function sendTo(key, tab, findTab, url, method, headers, body, ctx, wait, 
 async function api(service, path, { method = "GET", body, raw = false, withLocation = false, ctx = null, wait = true, repeatable = method === "GET", onCapture, unreadable } = {}) {
   ctx?.check();
   let cap = await getCapture(service);
+  // A call that never waits for a session (ctx.noRefresh, send_to_self) fails at once without one.
+  if (!cap && ctx?.noRefresh) throw Object.assign(new Error(`${SERVICE_HELP[service]} Nothing was sent.`), { notSent: true });
   // Opening a tab or waiting for a session can take a minute; a withdrawn request stops waiting.
   let tab = await guarded(findTeamsTab(cap ? new URL(cap.base).origin : null, ctx), ctx);
   if (!cap) {
@@ -999,6 +1011,8 @@ async function api(service, path, { method = "GET", body, raw = false, withLocat
     // The session (maybe the account) is changing: lists read with it are read again. What
     // only one user may see goes when a capture shows another user (forgetAccount).
     dropSessionLists();
+    // Refused before it ran, so nothing was sent: a call that never waits for a session says so.
+    if (ctx?.noRefresh) throw Object.assign(new Error(SESSION_EXPIRED), { notSent: true });
     // In the tab the request ran in: sendTo may have moved it to another one (#189).
     cap = await refreshSession(service, res.tab, { quickWaitMs: 0, rejected: cap.headers }, ctx);
     if (!cap) throw new Error(SERVICE_HELP[service]);
@@ -1018,7 +1032,8 @@ async function api(service, path, { method = "GET", body, raw = false, withLocat
     try {
       json = res.text ? JSON.parse(res.text) : null;
     } catch {
-      // The location is what matters here.
+      // The location is what matters here; a caller may say what an unreadable answer is.
+      if (unreadable !== undefined) json = unreadable;
     }
     return { json, location: res.location ?? null };
   }
@@ -1915,6 +1930,36 @@ export const handlers = {
     if (!shown) throw new Error(NOT_SHOWN);
     return askUserToConfirm(request, ctx, shown);
   },
+
+  /**
+   * send_to_self (#311): posts `text` to the signed-in user's notes-to-self chat (48:notes), and
+   * nowhere else. Only `text` is read: whatever else the request carries (a conversation, people,
+   * a thread, an allowlist) is ignored, so the target never comes from the request, and this
+   * guarantee doesn't rest on the server. No window, whatever autoSendTo says. Fails at once,
+   * before anything is sent, without a Teams tab, a chat session or a known account, and while
+   * the account is unsure; it never opens a tab or waits for a session.
+   */
+  async sendToSelf(params, ctx) {
+    const text = params?.text;
+    if (typeof text !== "string" || !text.trim()) throw new Error("The message is empty; nothing was sent.");
+    if (text.length > SELF_NOTE_MAX_CHARS) throw new Error(`The message is ${text.length} characters, more than the 4,000 characters a note to self takes; nothing was sent.`);
+    await requireTeamsTab(ctx).catch((err) => {
+      throw err?.noTeamsTab ? new Error(NO_TAB_NOT_SENT) : err;
+    });
+    if (!(await getCapture("chatsvc"))) throw new Error(`${SERVICE_HELP.chatsvc} Nothing was sent.`);
+    const account = await signedInAccount();
+    if (!account) throw new Error(`${NOT_SHOWN} Nothing was sent.`);
+    const unsure = await accountUnsure();
+    if (unsure) throw new Error(UNSURE_SEND(unsure));
+    const post = postContext(ctx);
+    return postWithoutWindow(async () => {
+      const { answer, location } = await postMessage({ conversation: NOTES_TO_SELF, text }, account, { ctx: post, wait: false, withLocation: true, onPosting: post.posting });
+      // Only a time in ms (as Teams gives it) is taken; anything else counts as unreadable.
+      const at = answer && answer !== UNREADABLE ? answer.OriginalArrivalTime : null;
+      const readable = at == null || /^\d+$/.test(String(at)) ? answer : UNREADABLE;
+      return { ...postedAnswer(NOTES_TO_SELF, readable), id: teams.messageIdFrom(location) };
+    }, account, selfFailure);
+  },
 };
 
 /**
@@ -1982,9 +2027,20 @@ async function sendMessage({ conversation, newChat, people, text, threadId, subj
     }
     return { ...r, newChat: true, conversationId: id };
   }
+  const { answer } = await postMessage({ conversation, text, threadId, subject }, account);
+  return postedAnswer(conversation, answer);
+}
+
+/**
+ * Posts one message in an existing conversation as `account` (see asConfirmed). Resolves with
+ * Teams' answer (UNREADABLE when it isn't JSON) and, with `withLocation`, the Location it gave.
+ * `ctx`, `wait`: as for api (send_message's post has neither: once clicked, it runs to the end).
+ * `onPosting`: called once the post is about to go out (after asConfirmed passed).
+ */
+async function postMessage({ conversation, text, threadId, subject }, account, { ctx = null, wait = true, withLocation = false, onPosting } = {}) {
   const target = threadId ? `${conversation.id};messageid=${threadId}` : conversation.id;
   const me = await myMri();
-  if (me) await lookupNames([me]);
+  if (me) await lookupNames([me], ctx);
   const body = {
     id: "-1",
     type: "Message",
@@ -2001,11 +2057,20 @@ async function sendMessage({ conversation, newChat, people, text, threadId, subj
     postType: "Standard",
     crossPostChannels: [],
   };
-  // Teams took the message (2xx) even when its answer can't be read: reported as sent, so
-  // nothing invites posting it again, with its time marked as unconfirmed. The same holds when
-  // the answer's time isn't a date.
-  const r = await api("chatsvc", `/v1/users/ME/conversations/${encodeURIComponent(target)}/messages`, { method: "POST", body, onCapture: asConfirmed(account), unreadable: UNREADABLE });
+  const confirmed = asConfirmed(account);
+  const onCapture = onPosting ? async (cap) => (await confirmed(cap), onPosting()) : confirmed;
+  const path = `/v1/users/ME/conversations/${encodeURIComponent(target)}/messages`;
+  const r = await api("chatsvc", path, { method: "POST", body, ctx, wait, withLocation, onCapture, unreadable: UNREADABLE });
   dropList(); // its last message changed: a list_chats right after must not show the old one
+  return withLocation ? { answer: r.json, location: r.location } : { answer: r, location: null };
+}
+
+/**
+ * The answer for a posted message. Teams took it (2xx) even when its answer can't be read:
+ * reported as sent, so nothing invites posting it again, with its time marked as unconfirmed.
+ * The same holds when the answer's time isn't a date.
+ */
+function postedAnswer(conversation, r) {
   const sent = { sent: true, conversation: conversation.title ?? conversation.id };
   const at = r && r !== UNREADABLE ? r.OriginalArrivalTime : null;
   const time = teams.isoTime(at);
@@ -2024,6 +2089,8 @@ async function sendMessage({ conversation, newChat, people, text, threadId, subj
  * chat whose members aren't known, a failed lookup) gets the window as usual.
  */
 const NOTES_TO_SELF = { id: "48:notes", kind: "self", title: "Notes to self" };
+/** The longest text send_to_self posts (#311): a note, not a document. The server's schema has the same cap. */
+const SELF_NOTE_MAX_CHARS = 4_000;
 const AUTO_SENT_NOTE = "Sent without confirmation (auto-send to self): it went only to you, and your address is in autoSendTo in the mcp-teams config.";
 let myAddressCache = null; // { me, addresses }
 let autoSending = 0; // auto-sends being posted (reload waits for them as for a window)
@@ -2089,17 +2156,66 @@ async function isMeAlone(conv, me, allow, ctx) {
  */
 async function sendWithoutConfirming(request, ctx, account) {
   if (ctx?.cancelled) return WITHDRAWN;
+  const r = await postWithoutWindow(() => sendMessage(request, account), account);
+  return r.sent === false ? { sent: false, autoSent: true, reason: r.reason } : { ...r, autoSent: true, note: AUTO_SENT_NOTE };
+}
+
+/**
+ * The core of a post without the window (an auto-send, send_to_self): `post()` runs only while
+ * Teams still shows `account` and the account isn't unsure, and reload waits for it. Resolves
+ * with its answer, or { sent: false, reason } (`failure`: why, from the error).
+ */
+async function postWithoutWindow(post, account, failure = sendFailure) {
   autoSending++;
   try {
-    if ((await signedInAccount()) !== account) return { sent: false, autoSent: true, reason: ACCOUNT_CHANGED };
+    if ((await signedInAccount()) !== account) return { sent: false, reason: ACCOUNT_CHANGED };
     const unsure = await accountUnsure();
-    if (unsure) return { sent: false, autoSent: true, reason: UNSURE_SEND(unsure) };
-    return { ...(await sendMessage(request, account)), autoSent: true, note: AUTO_SENT_NOTE };
+    if (unsure) return { sent: false, reason: UNSURE_SEND(unsure) };
+    return await post();
   } catch (err) {
-    return { sent: false, autoSent: true, reason: sendFailure(err) };
+    return { sent: false, reason: failure(err) };
   } finally {
     autoSending--;
   }
+}
+
+/**
+ * What send_to_self's post runs under (#311): it never opens a Teams tab (neverOpenTab) nor waits
+ * for a session (noRefresh), and it follows `ctx`'s withdrawal until posting() says the post is
+ * going out. After that it runs to the end, so its outcome is reported, as after a click.
+ */
+function postContext(ctx) {
+  let posting = false;
+  return {
+    neverOpenTab: true,
+    noRefresh: true,
+    tabs: null,
+    deadline: ctx?.deadline ?? null,
+    get cancelled() {
+      return !posting && !!ctx?.cancelled;
+    },
+    get reason() {
+      return ctx?.reason ?? null;
+    },
+    onCancel: (f) => (ctx ? ctx.onCancel(() => !posting && f()) : () => {}),
+    check() {
+      if (!posting) ctx?.check();
+    },
+    posting() {
+      if (!posting) ctx?.check(); // withdrawn before it went out: nothing is sent
+      posting = true;
+    },
+  };
+}
+
+/** Why send_to_self posted nothing: a throttle or a refused session says so plainly; anything else as for a send. */
+function selfFailure(err) {
+  if (err?.throttled) return `Nothing was sent: Teams is throttling; try again in ${busySeconds(err.until - Date.now())} s.`;
+  if (err?.notSent) return err.message;
+  // The tab closed after the check, before the post went out (a tab failing under the post itself
+  // is a tabFailed error, which says it may have been posted).
+  if (err?.noTeamsTab) return NO_TAB_NOT_SENT;
+  return sendFailure(err);
 }
 
 // ------------------------------------------------------------ send confirmation

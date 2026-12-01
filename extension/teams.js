@@ -828,6 +828,12 @@ export function findExistingChat(chats, memberMris, meMri, title) {
 }
 
 /** The new thread's id from chatsvc's answer to creating it (Location header or body). */
+/** A posted message's id from the post's Location header (…/messages/<id>), or null when it isn't a number. */
+export function messageIdFrom(location) {
+  const id = /\/messages\/([^/?#]+)(?:[?#]|$)/.exec(location ?? "")?.[1];
+  return id && /^\d+$/.test(id) ? id : null;
+}
+
 export function threadIdFrom(location, json) {
   const fromLocation = /\/threads\/([^/?]+)/.exec(location ?? "")?.[1];
   const id = fromLocation ? decodeURIComponent(fromLocation) : (json?.id ?? json?.threadId ?? null);
