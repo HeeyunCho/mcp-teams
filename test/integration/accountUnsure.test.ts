@@ -241,6 +241,21 @@ describe("#77: reads and status while the account is unsure", () => {
     expect(v.teams.droppedOldCaptures.count).toBe(1);
   });
 
+  it("a probe (npm run probe) reads Teams too, so it carries the note (#183)", async () => {
+    const { fake, worker } = await switchedToSam();
+    await teamsRetries(fake, "alex", OLD);
+    fake.local.set("devProbe", true);
+
+    const replies: { ok: boolean; result?: { status: number; accountNote?: string } }[] = [];
+    await worker.dispatch({ type: "request", id: "r1", method: "probe", params: { service: "csa", path: "/api/v1/teams/users/me" }, timeoutMs: 60_000 }, (r) =>
+      replies.push(r as (typeof replies)[number]),
+    );
+
+    expect(replies).toHaveLength(1);
+    expect(replies[0].ok).toBe(true);
+    expect(replies[0].result!.accountNote).toMatch(/Teams switched accounts moments ago.*14:00:30/);
+  });
+
   it("a read when the account isn't unsure carries no note", async () => {
     const { worker } = await switchedToSam();
     const replies: { ok: boolean; result?: object }[] = [];

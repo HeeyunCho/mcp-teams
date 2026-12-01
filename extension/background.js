@@ -945,15 +945,16 @@ const originOf = (tab) => (tab?.url ? new URL(tab.url).origin : null);
  * Returns pageFetch's answer with `tab`: the tab it ran in, which is not `tab` when the read
  * moved to another one (api refreshes a session refused there for that tab, #189).
  *
- * `oid`: whose headers they are. Before they go after a wait (for the gate, also on the first
- * attempt, since another request's 429 may have shut it) or again (in the other tab), that user
- * must still be the signed-in one; otherwise the call fails as account changed (#77) and the
+ * `cap`: the capture the headers come from; its `oid` is whose they are. Before they go after a
+ * wait (for the gate, also on the first attempt, since another request's 429 may have shut it)
+ * or again (in the other tab), that user must still be the signed-in one; otherwise the call fails as account changed (#77) and the
  * previous user's headers are never sent (again).
  *
  * `recheck`: the caller's own check (api's onCapture, e.g. asConfirmed for a post), run again
  * then too, since what it refuses (the account unsure, #77) may have begun during the wait.
  */
-async function sendTo(key, tab, findTab, url, method, headers, body, ctx, wait, repeatable = method === "GET", oid = null, recheck = null) {
+async function sendTo(key, tab, findTab, url, method, headers, body, ctx, { wait, repeatable = method === "GET", cap = null, recheck = null } = {}) {
+  const oid = cap?.oid;
   let foundAgain = false;
   for (let attempt = 0, repeat = false; ; repeat = true) {
     const waited = await passGate(key, ctx, wait);
@@ -1004,7 +1005,7 @@ async function api(service, path, { method = "GET", body, raw = false, withLocat
   const urlFor = (c) => teams.serviceUrl(path, c.base);
   const findTab = () => findTeamsTab(new URL(cap.base).origin, ctx);
   await onCapture?.(cap); // may refuse the session (it throws), before anything is sent
-  let res = await sendTo(gateKey(service, cap.base), tab, findTab, urlFor(cap), method, cap.headers, body, ctx, wait, repeatable, cap.oid, onCapture && (() => onCapture(cap)));
+  let res = await sendTo(gateKey(service, cap.base), tab, findTab, urlFor(cap), method, cap.headers, body, ctx, { wait, repeatable, cap, recheck: onCapture && (() => onCapture(cap)) });
   if (res.status === 401) {
     // Rejected before running (expired token), so trying once more is safe. A 403 is a
     // real answer (e.g. no longer a member of that chat).
@@ -1020,7 +1021,7 @@ async function api(service, path, { method = "GET", body, raw = false, withLocat
     if (ctx) ctx.tabs = null;
     tab = await guarded(findTab(), ctx);
     await onCapture?.(cap);
-    res = await sendTo(gateKey(service, cap.base), tab, findTab, urlFor(cap), method, cap.headers, body, ctx, wait, repeatable, cap.oid, onCapture && (() => onCapture(cap)));
+    res = await sendTo(gateKey(service, cap.base), tab, findTab, urlFor(cap), method, cap.headers, body, ctx, { wait, repeatable, cap, recheck: onCapture && (() => onCapture(cap)) });
   }
   if (raw) return res;
   if (res.status >= 400) {
@@ -1333,7 +1334,7 @@ async function sharepointGet(url, ctx = null) {
   ctx?.check();
   const origin = new URL(url).origin;
   const findTab = () => sharepointTab(origin, ctx);
-  return sendTo(gateKey("sharepoint", origin), await guarded(findTab(), ctx), findTab, url, "GET", {}, null, ctx, true);
+  return sendTo(gateKey("sharepoint", origin), await guarded(findTab(), ctx), findTab, url, "GET", {}, null, ctx, { wait: true });
 }
 
 // "<accountKey of chatsvc>\n<transcript URL>" -> slim transcript (teams.slimTranscript: only the
@@ -2977,7 +2978,9 @@ function withdrawAll(conn) {
 }
 
 /** The handlers that read Teams for the AI: their answers carry a note while the account is unsure (#77). */
-const READS = new Set(["listTeams", "listChats", "readMessages", "searchMessages", "findPeople", "listMeetings", "getMeeting", "readTranscript", "searchTranscripts"]);
+export const READS = new Set(["listTeams", "listChats", "readMessages", "searchMessages", "findPeople", "listMeetings", "getMeeting", "readTranscript", "searchTranscripts", "probe"]);
+/** The other handlers: no note. Every handler is in exactly one of the two (test/unit/readsList.test.ts, #183). */
+export const NOT_READS = new Set(["status", "apiTraffic", "reload", "requestSend", "sendToSelf"]);
 
 /**
  * Runs one request from the server with its handler and sends back the response.
