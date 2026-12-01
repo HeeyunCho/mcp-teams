@@ -104,7 +104,7 @@ describe("send_to_self in the extension", () => {
   it("with no Teams tab open, fails at once: opens no tab and sends nothing", async () => {
     const { fake, worker } = await setup({ teamsTab: false });
     const { reply, ms } = await request(worker, "sendToSelf", { text: "Note" });
-    expect(reply).toMatchObject({ ok: false, error: expect.stringContaining("no Teams tab open") });
+    expect(reply).toMatchObject({ ok: false, error: expect.stringMatching(/^Nothing was sent: there is no Teams tab open/) });
     expect(ms).toBeLessThan(1_000);
     expect(fake.spies.tabsCreate).not.toHaveBeenCalled();
     expect(fake.sent).toHaveLength(0);
@@ -172,9 +172,28 @@ describe("send_to_self never opens a tab or waits (review of #311)", () => {
     const { fake, worker } = await setup({ services: { csa, mt: closing, chatsvc } });
     const { reply: r } = await request(worker, "sendToSelf", { text: "Note" });
     expect(closed).toBe(true);
-    expect(failure(r)).toMatch(/no Teams tab open/);
+    expect(failure(r)).toMatch(/^Nothing was sent: there is no Teams tab open/);
     expect(fake.spies.tabsCreate).not.toHaveBeenCalled();
     expect(chatPosts(fake)).toEqual([]);
+  });
+
+  it("the Teams tab closes while the post runs: it may have been posted, so the answer says so and nothing is sent again", async () => {
+    let posting = () => {};
+    const started = new Promise<void>((r) => (posting = r));
+    const hanging = (req: SentRequest) => {
+      if (req.method !== "POST") return undefined;
+      posting();
+      return never();
+    };
+    const { fake, worker } = await setup({ services: { csa, mt, chatsvc: hanging } });
+    const result = request(worker, "sendToSelf", { text: "Note" });
+    await started;
+    fake.closeTab(1);
+    const { reply: r } = await result;
+    expect(failure(r)).toMatch(/may have been posted/);
+    expect(failure(r)).not.toMatch(/^Nothing was sent/);
+    expect(fake.spies.tabsCreate).not.toHaveBeenCalled();
+    expect(chatPosts(fake)).toHaveLength(1);
   });
 
   it("withdrawn before the post goes out: nothing is posted afterwards", async () => {
