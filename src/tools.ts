@@ -540,7 +540,7 @@ export function registerTools(server: McpServer, bridge: ExtensionBridge, config
       description:
         "Posts a note to your own notes-to-self chat in Teams, and nowhere else: it has no recipient, chat or channel to choose, so it can't reach anyone else, and it posts at once, without a confirmation window. Plain text up to 4,000 characters; line breaks are kept and links become clickable. Returns the posted message's id and time (time: null with a timeNote when Teams accepted it but its answer couldn't be read: it was still posted, so don't send it again). Fails at once, without waiting, when no Teams tab is open, Teams has no session, or Teams switched accounts moments ago.",
       inputSchema: z.object({
-        text: z.string().min(1).max(SELF_NOTE_MAX_CHARS).describe("The note, plain text (at most 4,000 characters)"),
+        text: z.string().min(1).max(SELF_NOTE_MAX_CHARS).regex(/\S/, "The note is empty.").describe("The note, plain text (at most 4,000 characters)"),
       }),
     },
     safe(async ({ text: note }, extra) => {

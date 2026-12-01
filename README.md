@@ -70,9 +70,9 @@ In Claude Code, a skill's name is the server's name followed by the skill's: wit
 | Works when Conditional Access blocks cloud apps | Yes: requests come from your browser | No, if the policy blocks Anthropic's servers |
 | AI apps | Claude Code, Claude Desktop, Cursor, VS Code, Windsurf, Gemini CLI, Antigravity CLI, Codex | Claude only |
 
-### Sending always needs your click
+### Sending needs your click, with two exceptions
 
-Except for a note to yourself with `send_to_self` (see *Notes to yourself*), and with `autoSendTo` set (see *Configuration*).
+The two exceptions: a note to yourself with `send_to_self` (see *Notes to yourself*), and, with `autoSendTo` set, a `send_message` to you alone (see *Configuration*).
 
 The AI can only **request** a send. The extension then opens its own window showing where the message goes (for a new chat: who will be in it, and its title), the post it replies to and the message itself. The message is posted, and a new chat created, only if you click **Send** there. Closing the window, clicking *Don't send*, or waiting 5 minutes all mean nothing is posted.
 
@@ -90,8 +90,9 @@ A send only goes to an extension that can close that window: one that declares t
 
 - It has no recipient, chat, channel or thread parameter. The extension's own handler posts to `48:notes` and ignores anything else a request carries, so the server is not the only guard.
 - Plain text only, up to 4,000 characters: no attachments and no mentions. Longer text is refused and nothing is posted.
-- It answers with the posted message's `id` and `time` (`time: null` with a `timeNote` when Teams accepted it but its answer couldn't be read: it was still posted).
-- It fails at once, without opening a tab or waiting for a session, when no Teams tab is open, Teams has no chat session, Teams hasn't shown who is signed in, or Teams switched accounts moments ago (see *Switching accounts*). Nothing is posted then.
+- It answers with the posted message's `id` (from Teams' answer, `null` if Teams didn't give a readable one) and `time` (`time: null` with a `timeNote` when Teams accepted it but its answer couldn't be read: it was still posted).
+- It never opens a Teams tab, never waits for Teams to bring a new session, and never waits out a throttle. It fails at once, and posts nothing, when no Teams tab is open (also when the tab closes just before the post), Teams has no chat session or its session expired (Teams refused it: open Teams on the PC and try again), Teams hasn't shown who is signed in, Teams switched accounts moments ago (see *Switching accounts*), or Teams is throttling (it says when to try again).
+- A call withdrawn before the post goes out (cancelled, or the AI stopped waiting) posts nothing. Once the post has gone out it runs to the end; if its answer was lost, the AI is told the note may have been posted, to check before sending it again.
 
 It needs an extension that declares the `sendToSelf` feature (extension 1.3.0 or newer). With an older one, `send_to_self` says nothing was sent and asks to update the extension; nothing reaches it. `send_message` is unchanged.
 

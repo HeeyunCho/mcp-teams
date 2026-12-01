@@ -404,6 +404,9 @@ export const missingFeatures = (e: Declaring): string[] => {
 /** False for an extension whose readable version is below MIN_EXTENSION; an unreadable one (a dev build) is served. */
 export const extensionSupported = (e: Pick<ExtensionInfo, "version">): boolean => !isNewer(MIN_EXTENSION, e.version);
 
+/** The browser an extension runs in (ExtensionInfo.browser) for a message, or "browser" when it didn't say. */
+const browserName = (browser: unknown) => (typeof browser === "string" && browser.trim() ? browser.trim() : "browser");
+
 /** What to do about an old extension, for a copy mcp-teams installed and for a web store copy. */
 const UPDATE_EXTENSION =
   "Update the extension: a copy mcp-teams installed updates with reload_extension (it loads the version mcp-teams put in its folder; run `npx mcp-teams setup` if it was loaded from another folder), and one from the Chrome Web Store or Edge Add-ons updates from the store (chrome://extensions, Update).";
@@ -433,13 +436,14 @@ export const NOT_SENT = Object.freeze({
    * `browser`: the one it runs in (ExtensionInfo.browser), named when the extension said it.
    */
   extensionTooOld: (version: unknown, browser?: unknown) =>
-    `Nothing was sent: the ${typeof browser === "string" && browser.trim() ? browser.trim() : "browser"} extension (${String(version)}) doesn't declare cancelSend (for one that declares no features: it is older than ${MIN_SEND_EXTENSION}), so it can't close its confirmation window when the AI stops waiting, and a late click could still post. ${UPDATE_EXTENSION} Then send again.`,
+    `Nothing was sent: the ${browserName(browser)} extension (${String(version)}) doesn't declare cancelSend (for one that declares no features: it is older than ${MIN_SEND_EXTENSION}), so it can't close its confirmation window when the AI stops waiting, and a late click could still post. ${UPDATE_EXTENSION} Then send again.`,
   /**
    * A method the extension doesn't declare (METHOD_FEATURES): it would fail as unknown, or, worse,
-   * an older extension could answer it some other way. Nothing reached it.
+   * an older extension could answer it some other way. Nothing reached it. `tool`: the tool that
+   * needs it (runCall always names one; the default keeps every reason callable with one argument).
    */
   extensionLacks: (version: unknown, browser?: unknown, tool = "this call") =>
-    `Nothing was sent: the ${typeof browser === "string" && browser.trim() ? browser.trim() : "browser"} extension (${String(version)}) is too old for ${tool}. ${UPDATE_EXTENSION} Then try again.`,
+    `Nothing was sent: the ${browserName(browser)} extension (${String(version)}) is too old for ${tool}. ${UPDATE_EXTENSION} Then try again.`,
   /** Any call but status and reload, on an extension below MIN_EXTENSION (#219). */
   extensionUnsupported: (version: unknown) => `Nothing was sent: ${unsupportedExtension(version)}`,
 });
@@ -449,17 +453,20 @@ export function unsupportedExtension(version: unknown): string {
   return `the browser extension (${String(version)}) is older than ${MIN_EXTENSION}, the oldest mcp-teams works with. ${UPDATE_EXTENSION}`;
 }
 
-/** True when an extension closes its confirmation window on a cancel: it has cancelSend (see featuresOfExtension). */
+/** True when an extension has `feature` (see featuresOfExtension). */
+const hasFeature = (e: Declaring | undefined, feature: string): boolean => featuresOfExtension(e).includes(feature);
+
+/** True when an extension closes its confirmation window on a cancel: it has cancelSend. */
 export function closesSendWindow(e: Declaring | undefined): boolean {
-  return featuresOfExtension(e).includes("cancelSend");
+  return hasFeature(e, "cancelSend");
 }
 
 /**
- * The extension to name when a send is refused: of those that can't close the window, one whose
- * version can't be read, else the oldest (the first of equals). Undefined when there are none.
+ * The extension to name when a call is refused for lacking `feature`: of those that lack it, one
+ * whose version can't be read, else the oldest (the first of equals). Undefined when there are none.
  */
-function oldestTooOld(extensions: ExtensionInfo[]): ExtensionInfo | undefined {
-  const tooOld = extensions.filter((e) => !closesSendWindow(e));
+function oldestLacking(extensions: ExtensionInfo[], feature: string): ExtensionInfo | undefined {
+  const tooOld = extensions.filter((e) => !hasFeature(e, feature));
   const unreadable = tooOld.find((e) => !isReadableVersion(e.version));
   if (unreadable) return unreadable;
   let oldest: ExtensionInfo | undefined;
@@ -1941,13 +1948,14 @@ export class ExtensionBridge {
   }
 
   /**
-   * On a peer: true when a send must be refused here. A hub that doesn't say it checks sends (one
-   * from before #22) relays them to a browser the peer can't foresee, so every browser it reported
-   * must close the window, and it must have reported one. A hub that checks is left to do so.
+   * On a peer: true when a call that needs `feature` must be refused here. A hub that doesn't check
+   * it (`hubChecks` false: for a send, one from before #22) relays the call to a browser the peer
+   * can't foresee, so every browser it reported must have the feature, and it must have reported
+   * one. A hub that checks is left to do so.
    */
-  private peerMustRefuseSend(): boolean {
-    const everyOneCloses = this.extensions.length > 0 && this.extensions.every((e) => closesSendWindow(e));
-    return !this.hubChecksSend && !everyOneCloses;
+  private peerMustRefuse(feature: string, hubChecks: boolean): boolean {
+    const everyOneHas = this.extensions.length > 0 && this.extensions.every((e) => hasFeature(e, feature));
+    return !hubChecks && !everyOneHas;
   }
 
   private async runCall<T>(session: BridgeSocket | null, method: string, params: unknown, timeoutMs: number, signal?: AbortSignal, deadline?: number): Promise<T> {
@@ -1973,21 +1981,21 @@ export class ExtensionBridge {
     if (method === "requestSend") {
       if (picked) {
         if (!closesSendWindow(picked)) throw new Error(NOT_SENT.extensionTooOld(picked.version, picked.browser));
-      } else if (this.peerMustRefuseSend()) {
-        const oldest = oldestTooOld(this.extensions);
+      } else if (this.peerMustRefuse("cancelSend", this.hubChecksSend)) {
+        const oldest = oldestLacking(this.extensions, "cancelSend");
         throw new Error(NOT_SENT.extensionTooOld(oldest?.version ?? "unknown", oldest?.browser));
       }
     }
-    // A method only newer extensions have: the hub checks the one it picked; a peer refuses when
-    // no browser its hub reported has it (a hub from before the method relays it unchecked, and
-    // an extension without it then fails it as unknown, having sent nothing).
+    // A method only newer extensions have: the hub checks the one it picked. A hub doesn't say
+    // whether it checks such a method (one from before it relays it unchecked), so a peer asks
+    // every browser its hub reported to have the feature.
     const needs = METHOD_FEATURES[method];
     if (needs) {
-      const has = (e: Declaring) => featuresOfExtension(e).includes(needs.feature);
-      if (picked && !has(picked)) throw new Error(NOT_SENT.extensionLacks(picked.version, picked.browser, needs.tool));
-      if (!picked && this.role === "peer" && this.extensions.length && !this.extensions.some(has)) {
-        const e = this.extensions[0];
-        throw new Error(NOT_SENT.extensionLacks(e.version, e.browser, needs.tool));
+      if (picked) {
+        if (!hasFeature(picked, needs.feature)) throw new Error(NOT_SENT.extensionLacks(picked.version, picked.browser, needs.tool));
+      } else if (this.role === "peer" && this.peerMustRefuse(needs.feature, false)) {
+        const oldest = oldestLacking(this.extensions, needs.feature);
+        throw new Error(NOT_SENT.extensionLacks(oldest?.version ?? "unknown", oldest?.browser, needs.tool));
       }
     }
     let result: T;

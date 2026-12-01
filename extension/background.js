@@ -741,6 +741,9 @@ async function closeLeftoverHelperTab() {
 }
 
 // Exported for the tests: the server recognises the missing-session errors by this wording (src/sessionNote.ts).
+/** A session Teams refused (401) on a call that never waits for a new one (ctx.noRefresh): it was not sent. */
+const SESSION_EXPIRED = "Nothing was sent: the Teams session expired; open Teams on the PC and try again.";
+
 export const SERVICE_HELP = {
   chatsvc: "Teams' chat session is not available. Reload the Teams tab and try again.",
   csa: "Teams' team list session is not available. Reload the Teams tab and try again.",
@@ -979,6 +982,8 @@ async function sendTo(key, tab, findTab, url, method, headers, body, ctx, wait, 
 async function api(service, path, { method = "GET", body, raw = false, withLocation = false, ctx = null, wait = true, repeatable = method === "GET", onCapture, unreadable } = {}) {
   ctx?.check();
   let cap = await getCapture(service);
+  // A call that never waits for a session (ctx.noRefresh, send_to_self) fails at once without one.
+  if (!cap && ctx?.noRefresh) throw Object.assign(new Error(`${SERVICE_HELP[service]} Nothing was sent.`), { notSent: true });
   // Opening a tab or waiting for a session can take a minute; a withdrawn request stops waiting.
   let tab = await guarded(findTeamsTab(cap ? new URL(cap.base).origin : null, ctx), ctx);
   if (!cap) {
@@ -995,6 +1000,8 @@ async function api(service, path, { method = "GET", body, raw = false, withLocat
     // The session (maybe the account) is changing: lists read with it are read again. What
     // only one user may see goes when a capture shows another user (forgetAccount).
     dropSessionLists();
+    // Refused before it ran, so nothing was sent: a call that never waits for a session says so.
+    if (ctx?.noRefresh) throw Object.assign(new Error(SESSION_EXPIRED), { notSent: true });
     // In the tab the request ran in: sendTo may have moved it to another one (#189).
     cap = await refreshSession(service, res.tab, { quickWaitMs: 0, rejected: cap.headers }, ctx);
     if (!cap) throw new Error(SERVICE_HELP[service]);
@@ -1014,7 +1021,8 @@ async function api(service, path, { method = "GET", body, raw = false, withLocat
     try {
       json = res.text ? JSON.parse(res.text) : null;
     } catch {
-      // The location is what matters here.
+      // The location is what matters here; a caller may say what an unreadable answer is.
+      if (unreadable !== undefined) json = unreadable;
     }
     return { json, location: res.location ?? null };
   }
@@ -1930,16 +1938,14 @@ export const handlers = {
     if (!account) throw new Error(`${NOT_SHOWN} Nothing was sent.`);
     const unsure = await accountUnsure();
     if (unsure) throw new Error(UNSURE_SEND(unsure));
-    ctx?.check(); // withdrawn meanwhile: nothing was sent
-    // Once started, the post runs to the end, as an auto-send does (reload waits for it).
-    autoSending++;
-    try {
-      return await sendMessage({ conversation: NOTES_TO_SELF, text }, account, { withId: true });
-    } catch (err) {
-      return { sent: false, reason: sendFailure(err) };
-    } finally {
-      autoSending--;
-    }
+    const post = postContext(ctx);
+    return postWithoutWindow(async () => {
+      const { answer, location } = await postMessage({ conversation: NOTES_TO_SELF, text }, account, { ctx: post, wait: false, withLocation: true, onPosting: post.posting });
+      // Only a time in ms (as Teams gives it) is taken; anything else counts as unreadable.
+      const at = answer && answer !== UNREADABLE ? answer.OriginalArrivalTime : null;
+      const readable = at == null || /^\d+$/.test(String(at)) ? answer : UNREADABLE;
+      return { ...postedAnswer(NOTES_TO_SELF, readable), id: teams.messageIdFrom(location) };
+    }, account, selfFailure);
   },
 };
 
@@ -1987,11 +1993,8 @@ const asConfirmed = (account) => async (cap) => {
 const UNREADABLE = Symbol("unreadable answer");
 const TIME_UNCONFIRMED = "Posted: Teams accepted the message, but its answer couldn't be read, so the time isn't confirmed.";
 
-/**
- * Posts a confirmed message; `account`: who confirmed it (see asConfirmed). `withId`: the answer
- * also carries the posted message's id (send_to_self; send_message's answer stays as it was).
- */
-async function sendMessage({ conversation, newChat, people, text, threadId, subject }, account, { withId = false } = {}) {
+/** Posts a confirmed message; `account`: who confirmed it (see asConfirmed). */
+async function sendMessage({ conversation, newChat, people, text, threadId, subject }, account) {
   if (newChat) {
     let id;
     try {
@@ -2011,9 +2014,20 @@ async function sendMessage({ conversation, newChat, people, text, threadId, subj
     }
     return { ...r, newChat: true, conversationId: id };
   }
+  const { answer } = await postMessage({ conversation, text, threadId, subject }, account);
+  return postedAnswer(conversation, answer);
+}
+
+/**
+ * Posts one message in an existing conversation as `account` (see asConfirmed). Resolves with
+ * Teams' answer (UNREADABLE when it isn't JSON) and, with `withLocation`, the Location it gave.
+ * `ctx`, `wait`: as for api (send_message's post has neither: once clicked, it runs to the end).
+ * `onPosting`: called once the post is about to go out (after asConfirmed passed).
+ */
+async function postMessage({ conversation, text, threadId, subject }, account, { ctx = null, wait = true, withLocation = false, onPosting } = {}) {
   const target = threadId ? `${conversation.id};messageid=${threadId}` : conversation.id;
   const me = await myMri();
-  if (me) await lookupNames([me]);
+  if (me) await lookupNames([me], ctx);
   const body = {
     id: "-1",
     type: "Message",
@@ -2030,18 +2044,25 @@ async function sendMessage({ conversation, newChat, people, text, threadId, subj
     postType: "Standard",
     crossPostChannels: [],
   };
-  // Teams took the message (2xx) even when its answer can't be read: reported as sent, so
-  // nothing invites posting it again, with its time marked as unconfirmed. The same holds when
-  // the answer's time isn't a date.
-  const r = await api("chatsvc", `/v1/users/ME/conversations/${encodeURIComponent(target)}/messages`, { method: "POST", body, onCapture: asConfirmed(account), unreadable: UNREADABLE });
+  const confirmed = asConfirmed(account);
+  const onCapture = onPosting ? async (cap) => (await confirmed(cap), onPosting()) : confirmed;
+  const path = `/v1/users/ME/conversations/${encodeURIComponent(target)}/messages`;
+  const r = await api("chatsvc", path, { method: "POST", body, ctx, wait, withLocation, onCapture, unreadable: UNREADABLE });
   dropList(); // its last message changed: a list_chats right after must not show the old one
+  return withLocation ? { answer: r.json, location: r.location } : { answer: r, location: null };
+}
+
+/**
+ * The answer for a posted message. Teams took it (2xx) even when its answer can't be read:
+ * reported as sent, so nothing invites posting it again, with its time marked as unconfirmed.
+ * The same holds when the answer's time isn't a date.
+ */
+function postedAnswer(conversation, r) {
   const sent = { sent: true, conversation: conversation.title ?? conversation.id };
   const at = r && r !== UNREADABLE ? r.OriginalArrivalTime : null;
   const time = teams.isoTime(at);
-  // Teams' id for a message is its arrival time in ms, which the answer carries.
-  const id = withId ? { id: time ? String(at) : null } : {};
-  if (r === UNREADABLE || (at && !time)) return { ...sent, ...id, time: null, timeNote: TIME_UNCONFIRMED };
-  return { ...sent, ...id, time };
+  if (r === UNREADABLE || (at && !time)) return { ...sent, time: null, timeNote: TIME_UNCONFIRMED };
+  return { ...sent, time };
 }
 
 // ------------------------------------------------------------ auto-send to self (autoSendTo)
@@ -2122,17 +2143,63 @@ async function isMeAlone(conv, me, allow, ctx) {
  */
 async function sendWithoutConfirming(request, ctx, account) {
   if (ctx?.cancelled) return WITHDRAWN;
+  const r = await postWithoutWindow(() => sendMessage(request, account), account);
+  return r.sent === false ? { sent: false, autoSent: true, reason: r.reason } : { ...r, autoSent: true, note: AUTO_SENT_NOTE };
+}
+
+/**
+ * The core of a post without the window (an auto-send, send_to_self): `post()` runs only while
+ * Teams still shows `account` and the account isn't unsure, and reload waits for it. Resolves
+ * with its answer, or { sent: false, reason } (`failure`: why, from the error).
+ */
+async function postWithoutWindow(post, account, failure = sendFailure) {
   autoSending++;
   try {
-    if ((await signedInAccount()) !== account) return { sent: false, autoSent: true, reason: ACCOUNT_CHANGED };
+    if ((await signedInAccount()) !== account) return { sent: false, reason: ACCOUNT_CHANGED };
     const unsure = await accountUnsure();
-    if (unsure) return { sent: false, autoSent: true, reason: UNSURE_SEND(unsure) };
-    return { ...(await sendMessage(request, account)), autoSent: true, note: AUTO_SENT_NOTE };
+    if (unsure) return { sent: false, reason: UNSURE_SEND(unsure) };
+    return await post();
   } catch (err) {
-    return { sent: false, autoSent: true, reason: sendFailure(err) };
+    return { sent: false, reason: failure(err) };
   } finally {
     autoSending--;
   }
+}
+
+/**
+ * What send_to_self's post runs under (#311): it never opens a Teams tab (neverOpenTab) nor waits
+ * for a session (noRefresh), and it follows `ctx`'s withdrawal until posting() says the post is
+ * going out. After that it runs to the end, so its outcome is reported, as after a click.
+ */
+function postContext(ctx) {
+  let posting = false;
+  return {
+    neverOpenTab: true,
+    noRefresh: true,
+    tabs: null,
+    deadline: ctx?.deadline ?? null,
+    get cancelled() {
+      return !posting && !!ctx?.cancelled;
+    },
+    get reason() {
+      return ctx?.reason ?? null;
+    },
+    onCancel: (f) => (ctx ? ctx.onCancel(() => !posting && f()) : () => {}),
+    check() {
+      if (!posting) ctx?.check();
+    },
+    posting() {
+      if (!posting) ctx?.check(); // withdrawn before it went out: nothing is sent
+      posting = true;
+    },
+  };
+}
+
+/** Why send_to_self posted nothing: a throttle or a refused session says so plainly; anything else as for a send. */
+function selfFailure(err) {
+  if (err?.throttled) return `Nothing was sent: Teams is throttling; try again in ${busySeconds(err.until - Date.now())} s.`;
+  if (err?.notSent) return err.message;
+  return sendFailure(err);
 }
 
 // ------------------------------------------------------------ send confirmation
