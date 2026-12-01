@@ -1,5 +1,39 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-01, Mac, night: #318 and #320 merged; 0.3.114 released by hand)
+
+`main` = `d470ae5` (`chore(release): v0.3.114 (extension 1.4.0)`). Neither merge started a release run. **0.3.114** (extension **1.4.0**) was then the first release cut by hand: `level=auto`, run 46752042968, all steps green, including "Check the last release" (the npm step no test covers). npm showed it as `latest` about 3 minutes after the publish step.
+
+- **#318 merged** as `6a2309c` (Closes #317): **releases are cut by hand.**
+  - `gh workflow run version.yml --ref main -f level=auto|patch|minor|major|republish`. `version.yml` has no push trigger, so merging no longer publishes.
+  - `auto` bumps from the commit messages since the last `vX.Y.Z` tag. Milestones take an explicit level: 0.4.0 for the native host (#123), 0.5.0 for the launcher (#304). `feat:` stays a patch on 0.x.
+  - A tag whose npm publish failed blocks further bumps until `level=republish` publishes that tag. Only npm E404 counts as unpublished; any other npm error stops the run. An unpublishable tag is deleted by hand. Runs off `main` fail.
+  - ADR 0005 (`docs/adr/0005-release-on-demand.md`) records why: 113 releases of 0.3.x in six weeks, 35 of them shipping no code.
+  - Reviewed twice by a fresh subagent, no blockers; the review points were fixed. The "Check the last release" npm step has no test and is first exercised by a real run.
+- **#320 merged** as `2ebf678` (Closes #319): **edit before Send.**
+  - The send confirmation window lets the user edit a message to other people before Send (textarea, an "Edited" marker, Undo edits). Notes to self (`48:notes`) stay read-only, and the worker refuses edits to them.
+  - An empty edit, one over 28,000 characters, or a non-text edit is refused with the window kept open.
+  - The AI gets `edited: true` and `text` (the user's version) with the outcome, sent or not. `send_message`'s description says to resend the user's text after a failed edited send.
+  - **The first review's blocker:** during a post, typing or Undo re-enabled Send, and the worker didn't refuse a second `confirm:decide`, so a message could post twice. Fixed: the worker refuses `decide` while `p.sending`, and the window goes read-only with Send off once clicked. A test fails without the guard. Line-ending-only changes (CRLF → LF from the textarea) no longer count as edits. A fresh re-review found no blockers.
+  - `confirm.js` (the window's DOM) has no test harness; it needs a live look.
+- **`send_to_self` verified live** by the maintainer on 0.3.113, after a `/mcp` reconnect. Until then this Claude Code session's tool list was from before 0.3.113.
+- **The Mac runs 0.3.114.** `npm i -g` at 21:52:08Z; at 21:52:29Z the manager restarted `teams` ("launch target changed", 31725 → **82823**), and `get_version` shows server 0.3.114, extension **1.4.0**, `restartNeeded: false`.
+- **Open PRs:** #316 (the working rules below came from it; it will be closed as superseded), and Dependabot's #321 (`ws` 8.23.0) and #322 (`cross-spawn` 7.1.2). **Open issues (14):** #304, #217, #186, #183, #173, #123, #122, #111, #103, #96, #77, #35, #25, #23.
+
+**Working rules** (carried over from #316, still valid):
+- The user sends tasks in batches of three, with standing rules: the lightest safe way to run each, worktree subagents for file changes, `/code-review` by fresh subagents (never the author), merges with `--match-head-commit`, and a report of how each task ran. Review findings go back to the author through SendMessage; a send-safety blocker gets a fresh re-review.
+- Commit with `git commit -F <file>`, since a hook blocks some words in inline Bash. A push typed while on `main` is blocked by the git guardrail, even to another branch: switch branch in one command, push in the next.
+- PR titles and commit subjects say "closes #N" or "fix: #N" only when the issue should close on merge; otherwise "Part of #N" in the body.
+- Before merging a stale PR, check it with `git merge-tree --write-tree --name-only main <branch>` (#307 conflicted in `docs/testing.md` after #310).
+- Merging no longer releases (#318). Merge one at a time, cut a release by hand when wanted, and wait for npm to show the version before installing.
+- Agent worktrees stay locked after their agent ends: `git worktree unlock`, then `git worktree remove --force`, only after the PR merged.
+- Give each subagent its own `mktemp -d` folder for commit messages and logs; agents sharing the session scratchpad overwrote each other's files.
+- Never wait with `until ! pgrep -f "<text>"` (it matches itself); wait in the foreground or with `gh pr checks --watch` / `gh run watch`. `testLoad.test.ts`'s signal cases can fail locally in agent worktrees: noise there, not a regression.
+- Live Teams checks are read-only by default (counts and hosts, no sends unless asked). `api_traffic` paths can contain the user's address, so don't quote them.
+- Suggested skills: `tdd`, `code-review`, `teams:troubleshoot`, `domain-modeling` (ADRs, for example #304 or #217), `grilling` (the open decisions), `orchestration` (only long parallel work such as #304 or #123).
+
+**Next:** a live look at editing in the window (send to someone, edit, Send); the Windows PC to the new version; then the plan page decisions #183, #35, #23 and #217.
+
 ## Resume here (session of 2026-12-01, Mac, late evening: #307, #313 and #314 merged; send_to_self shipped in 0.3.113)
 
 `main` = `7c3c705` (`chore(release): v0.3.113 (extension 1.3.0)`). The last release is **0.3.113**, with extension **1.3.0**. #307, #313 and #314 were merged one at a time, each releasing.
