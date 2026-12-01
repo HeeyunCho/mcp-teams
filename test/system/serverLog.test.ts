@@ -9,8 +9,8 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Client } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
-import { until } from "../helpers/timing.js";
 import { requireBuild } from "../helpers/requireBuild.js";
+import { until } from "../helpers/timing.js";
 
 requireBuild(); // #305: says to build first when dist/ is missing
 

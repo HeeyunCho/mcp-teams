@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { alive, childrenOf } from "../helpers/processes.js";
-import { until } from "../helpers/timing.js";
 import { requireBuild } from "../helpers/requireBuild.js";
+import { until } from "../helpers/timing.js";
 
 requireBuild(); // #305: says to build first when dist/ is missing
 
