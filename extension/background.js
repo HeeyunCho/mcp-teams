@@ -2763,10 +2763,10 @@ function requestContext(conn, timeoutMs, sentDeadline) {
       listeners.add(f);
       return () => listeners.delete(f);
     },
-    /** `now`: when to judge the deadline by (a fetch that gave up at its deadline: then, #309). */
-    check(now = Date.now()) {
+    /** `at`: the moment to judge the deadline at, never earlier than now (a fetch that gave up at its deadline: then, #309). */
+    check(at = Date.now()) {
       // The deadline counts even before its timer fired (e.g. a server deadline that passed on the way).
-      if (!ctx.cancelled && deadline !== null && Math.max(now, Date.now()) >= deadline) ctx.cancel(limitReached());
+      if (!ctx.cancelled && deadline !== null && Math.max(at, Date.now()) >= deadline) ctx.cancel(limitReached());
       if (ctx.cancelled) throw ctx.reason;
     },
     /** The request ended: its deadline no longer matters. */
