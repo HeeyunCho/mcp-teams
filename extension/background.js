@@ -947,8 +947,8 @@ const originOf = (tab) => (tab?.url ? new URL(tab.url).origin : null);
  *
  * `cap`: the capture the headers come from; its `oid` is whose they are. Before they go after a
  * wait (for the gate, also on the first attempt, since another request's 429 may have shut it)
- * or again (in the other tab), that user must still be the signed-in one; otherwise the call fails as account changed (#77) and the
- * previous user's headers are never sent (again).
+ * or again (in the other tab), that user must still be the signed-in one; otherwise the call
+ * fails as account changed (#77) and the previous user's headers are never sent (again).
  *
  * `recheck`: the caller's own check (api's onCapture, e.g. asConfirmed for a post), run again
  * then too, since what it refuses (the account unsure, #77) may have begun during the wait.
