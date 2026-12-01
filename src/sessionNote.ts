@@ -25,6 +25,13 @@ const FINISH_SIGN_IN = "open the Teams tab and finish signing in (an account pic
 export const IDLE_MS = 5 * 60_000;
 
 /**
+ * A tab that keeps calling but made no signed-in call for longer than this looks stuck at sign-in
+ * (#103 R1): a signed-in page makes one every few seconds, so a minute is plenty, and IDLE_MS (how
+ * long a silent tab takes to count as asleep) was too long to say so.
+ */
+export const STUCK_MS = 60_000;
+
+/**
  * Where the note goes: get_version's output, or the error of a call that found no session. The worker
  * fails such a call only after it waited for the session: for the user's Teams tab while that is
  * still loading, else (after a few seconds) for its own recovery, a background Teams tab.
@@ -39,7 +46,7 @@ export function sessionNote(status: TeamsStatus | null | undefined, now: number,
   const signedIn = status.lastSignedInCall ?? null;
   // Stuck at sign-in: no signed-in call, or none for a while although the tab keeps calling (a
   // signed-in page makes unsigned calls too, between signed-in ones every few seconds).
-  if (last && (!signedIn || Date.parse(last.at) - Date.parse(signedIn.at) > IDLE_MS)) {
+  if (last && (!signedIn || Date.parse(last.at) - Date.parse(signedIn.at) > STUCK_MS)) {
     const stuck = `The Teams tab hasn't made a signed-in call since ${signedIn ? signedIn.at : SINCE_START}; its last call (${last.at}, ${last.host}) wasn't signed in. `;
     // No signed-in call since the extension started: right after a browser start or an extension
     // load, a tab that signed in before the extension listened looks like this until the extension's

@@ -18,7 +18,7 @@ import { CONFIG_DIR } from "./config.js";
 import { errorFields, hubLog, logVersion, type Log, type LogFields } from "./hubLog.js";
 import type { RestartState } from "./buildInfo.js";
 import type { LoopDelay, LoopDelayMonitor } from "./loopDelay.js";
-import { IDLE_MS, isMissingSession } from "./sessionNote.js";
+import { isMissingSession, STUCK_MS } from "./sessionNote.js";
 
 /** Where every server logs: next to config.json (TEAMS_MCP_HOME moves both, for tests). */
 export const SERVER_LOG_FILE = join(CONFIG_DIR, "server.log");
@@ -154,7 +154,7 @@ const WAITS_FOR_USER = new Set(["send_message"]);
 
 /**
  * Whether the Teams session looks stale (yes/no), as get_version's note judges "stuck at sign-in"
- * (sessionNote.ts): the tab keeps calling but made no signed-in call for IDLE_MS. captured=yes
+ * (sessionNote.ts): the tab keeps calling but made no signed-in call for STUCK_MS. captured=yes
  * survives an expired token, so this is the sign that it went bad. Unknown (left out) for an
  * extension from before #103, which reports no calls.
  */
@@ -163,7 +163,7 @@ function staleOf(st: any): "yes" | "no" | undefined {
   const last = Date.parse(st.lastTeamsCall?.at);
   const signedIn = Date.parse(st.lastSignedInCall?.at);
   if (!Number.isFinite(last)) return "no";
-  return !Number.isFinite(signedIn) || last - signedIn > IDLE_MS ? "yes" : "no";
+  return !Number.isFinite(signedIn) || last - signedIn > STUCK_MS ? "yes" : "no";
 }
 
 /** What a failed tool call's error was, from a fixed set: its message is never logged. */

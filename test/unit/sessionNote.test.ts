@@ -87,6 +87,26 @@ describe("#103: sessionNote names why there is no session", () => {
   });
 });
 
+// #103 R1: a signed-in Teams page makes a signed-in call every few seconds, so a tab that keeps calling
+// without one for 90 s is stuck; 5 minutes (how long a silent tab takes to count as asleep) was too long.
+describe("#103 R1: how long without a signed-in call counts as stuck", () => {
+  const signedIn = { at: "2026-10-01T10:00:00.000Z", host: "teams.cloud.microsoft" };
+
+  it("a tab still calling 90 s after its last signed-in call looks stuck at sign-in", () => {
+    const status = uncaptured({ lastTeamsCall: { at: "2026-10-01T10:01:30.000Z", host: "go.trouter.teams.microsoft.com" }, lastSignedInCall: signedIn });
+    expect(sessionNote(status, at("2026-10-01T10:01:31Z"))).toBe(
+      "The Teams tab hasn't made a signed-in call since 2026-10-01T10:00:00.000Z; its last call (2026-10-01T10:01:30.000Z, go.trouter.teams.microsoft.com) wasn't signed in. It looks stuck at sign-in: open the Teams tab and finish signing in (an account picker, a sign-in page or a prompt may be waiting there).",
+    );
+  });
+
+  it("a tab still calling 30 s after its last signed-in call is not stuck (a capture problem)", () => {
+    const status = uncaptured({ lastTeamsCall: { at: "2026-10-01T10:00:30.000Z", host: "go.trouter.teams.microsoft.com" }, lastSignedInCall: signedIn });
+    expect(sessionNote(status, at("2026-10-01T10:00:31Z"))).toBe(
+      "The Teams tab made a signed-in call at 2026-10-01T10:00:00.000Z (teams.cloud.microsoft), but no chat session was captured. Refresh the Teams tab or reload the extension; if that doesn't help, this looks like a capture problem: please report it. In the sideloaded copy, add api_traffic output (call it with record: true, use Teams for a minute, then call it again); the web store copy doesn't record it.",
+    );
+  });
+});
+
 describe("#103: sessionNote is null when there is nothing to explain", () => {
   it("once the chat session is captured, without a Teams tab, or from an extension that doesn't report its last calls", () => {
     const call = { at: "2026-10-01T10:00:08.000Z", host: "teams.cloud.microsoft" };
