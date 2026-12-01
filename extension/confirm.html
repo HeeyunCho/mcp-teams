@@ -17,10 +17,16 @@
     #send { background: #5b4dd6; color: #fff; border-color: #5b4dd6; font-weight: 600; }
     button:disabled { opacity: .5; cursor: default; }
     .err { color: #b3261e; }
+    textarea { box-sizing: border-box; width: 100%; min-height: 200px; max-height: 340px; resize: vertical; background: #fff; border: 1px solid #ddd; padding: 10px; font: 13px/1.45 system-ui, sans-serif; }
+    textarea:focus { outline: 2px solid #5b4dd6; outline-offset: -1px; }
+    .msghead { display: flex; align-items: baseline; gap: 10px; margin: 0 0 6px; }
+    .note { color: #555; font-size: 12px; }
+    .edited { color: #8a5a00; font-weight: 600; }
+    .link { border: 0; padding: 0; background: none; color: #5b4dd6; text-decoration: underline; font-size: 12px; }
   </style>
 </head>
 <body>
-  <header>An AI assistant wants to post this message in Teams. Check it before sending.</header>
+  <header>An AI assistant wants to post this message in Teams. Check it, and edit it if you like, before sending.</header>
   <main id="main">Loading…</main>
   <footer>
     <span id="status" class="err" style="margin-right:auto"></span>
