@@ -284,10 +284,22 @@ describe.skipIf(process.platform === "win32")("#317: version.yml releases on dem
     expect(git(work, "status", "--porcelain")).toBe("");
   });
 
-  it("commits and tags only when Bump version released, and only main may run", () => {
+  it("commits and tags only when Bump version released, and republish skips the bump", () => {
     const yml = readFileSync(".github/workflows/version.yml", "utf8");
     expect(yml).toMatch(/^ {8}if: steps\.bump\.outputs\.release == 'true'$/m);
-    expect(yml).toMatch(/^ {4}if: github\.ref == 'refs\/heads\/main'$/m);
+    expect(yml).toMatch(/- name: Bump version\n {8}if: inputs\.level != 'republish'$/m);
+  });
+
+  it("fails, not skips, a run on a branch other than main", () => {
+    expect(() => runStep("Only from main", clone("work"), { GITHUB_REF: "refs/heads/feature" })).toThrow(/main only/);
+    expect(() => runStep("Only from main", clone("main"), { GITHUB_REF: "refs/heads/main" })).not.toThrow();
+  });
+
+  it("an explicit level reads no messages, and a long history doesn't fail the step", () => {
+    const other = clone("other");
+    for (let i = 0; i < 30; i++) git(other, "commit", "-q", "--allow-empty", "-m", `fix: ${"x".repeat(4_000)} ${i}`);
+    git(other, "push", "-q", "origin", "HEAD:main");
+    expect(bumpAt("patch").output).toBe("release=true\nversion=0.2.17\nextension=0.2.16\n");
   });
 });
 
@@ -303,8 +315,8 @@ describe("#317: version.yml triggers", () => {
     expect(triggers()).not.toMatch(/^ {2}push:/m);
   });
 
-  it("takes a level of auto, patch, minor or major, auto by default", () => {
-    expect(triggers()).toMatch(/options: \[auto, patch, minor, major\]/);
+  it("takes a level of auto, patch, minor, major or republish, auto by default", () => {
+    expect(triggers()).toMatch(/options: \[auto, patch, minor, major, republish\]/);
     expect(triggers()).toMatch(/default: auto/);
   });
 });

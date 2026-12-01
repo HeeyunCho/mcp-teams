@@ -5,7 +5,7 @@ date: 2026-12-01
 
 # Releases are cut by hand, not on every merge
 
-Until 0.3.113 every merge into `main` ran `version.yml`, which bumped, tagged and published a release. From #317 a merge only lands the change, and a release is a deliberate run: `gh workflow run version.yml -f level=auto|patch|minor|major`, on `main` only. The maintainer chose this on 2026-12-01.
+Until 0.3.113 every merge into `main` ran `version.yml`, which bumped, tagged and published a release. From #317 a merge only lands the change, and a release is a deliberate run: `gh workflow run version.yml -f level=auto|patch|minor|major` (or `republish`), on `main` only. The maintainer chose this on 2026-12-01.
 
 ## Why
 
@@ -17,7 +17,9 @@ Until 0.3.113 every merge into `main` ran `version.yml`, which bumped, tagged an
 
 - `auto` applies the commit-message rules (`scripts/bump-version.mjs`) to the commits since the last `vX.Y.Z` tag reachable from `main`. `ext-vX.Y.Z` tags don't count: they belong to the extension's own line (ADR 0003), which is unchanged.
 - `patch`, `minor` and `major` apply that level, and to the extension too when it changed.
-- With nothing committed since the last `v` tag, nothing is bumped. The run then publishes that version if npm doesn't have it, which is how a failed publish is retried.
+- With nothing committed since the last `v` tag, nothing is bumped.
+- A tag whose version isn't on npm is a release whose publish failed. Any run then refuses to bump, and `republish` checks that tag out and publishes it as tagged, so a version is never skipped even when other changes merged after it.
+- The workflow runs on `main` only; on any other branch it fails instead of being skipped quietly.
 - Usually there is one release per working session (at handoff), or one right away for an urgent fix. A merged change waits on `main` until then.
 
 ## Considered
