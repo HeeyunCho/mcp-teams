@@ -1,5 +1,32 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-01, Mac, evening: #103 R2 and #305 released, send_to_self approved)
+
+`main` = `origin/main` = `acecd0d` (`chore(release): v0.3.110`) before this PR. The last release is **0.3.110**, with extension **1.2.5**.
+
+- **#308 (#103 R2) merged** as `d9b2050` (`--match-head-commit f5f2add…`), released as **v0.3.109** (`88d90d3`, extension **1.2.5**).
+  - The recovery (helper) tab's calls no longer move `lastTeamsCall` / `lastSignedInCall`, and a late-noted older call never moves them back.
+  - Its worktree and branch are removed.
+- **#310 merged** as `aeb0bd0` (`--match-head-commit ba75137…`), released as **v0.3.110** (`acecd0d`). It closes **#305**: a system test run directly without a build fails once per file, with `dist/<file> is missing: run npm run build first`. Its worktree and branch are removed.
+- **The Mac runs 0.3.110.**
+  - `npm i -g` at 19:28:20Z. At 19:28:28Z `manager.log` shows `launch target changed name=teams`, then `server restart`, and pid 41464 was replaced by **15573**, which logged `start v=0.3.110`.
+  - The 0.3.109 install earlier did the same: 19:00:11Z, pid **40519**.
+- **#307 (#103 R1, `STUCK_MS` = 60 s)** is open, CI green, waiting on the idle-tab live check. The question is whether an idle signed-in Teams tab makes a signed-in call at least once a minute. Worktree `.claude/worktrees/agent-aeec3ef047c9f6582` is kept until it merges.
+- **#309 opened:** `deadlines.test.ts:77` (#188 time limit) flaked on `test-windows` for #306. The fetch's own "did not answer within 0.4 s" timeout beat the deadline message. A `/tdd` worktree subagent is making it deterministic.
+- **#311 opened, approved by the maintainer:** `send_to_self { text }`.
+  - It posts only to your own `48:notes` chat. It has no target parameter and needs no Send click. Plain text, capped at 4,000 characters. It returns the message id and time, and fails fast with no session or tab.
+  - It also rewords `list_teams` and `list_chats` so no read tool names `send_message`.
+  - Requested by the mcp-local-manager session for its remote `expose` gateway (mcp-local-manager#173). That session adds the tool to the remote allowlist only after the release; I'll tell it the version.
+  - A `/tdd` worktree subagent is building it.
+- **Plan page** rev 22:
+  - #103 R2 is marked merged and R1 as #307;
+  - #21 and #22 are marked closed;
+  - #305 is marked closed by #310;
+  - #309 and #311 are added as in progress.
+- **Leftover loops killed:** two wait loops from the #299 subagent had run for about 24 h. `until ! pgrep -f "gh pr checks 299"` matches its own command line, so it never ends. Subagent briefs now say to wait in the foreground or with `--watch`.
+
+**Next:** the #307 live check, then merge #307; review and merge the #309 and #311 PRs; then tell the mcp-local-manager session the `send_to_self` version.
+
 ## Resume here (session of 2026-12-01, Mac: close-now items done, plan page decisions refreshed, #103 in progress)
 
 `main` = `origin/main` = `60261f2` before this PR. The last release is still **0.3.108** (extension 1.2.4). No Teams calls were made this session.
