@@ -495,7 +495,7 @@ async function userTeamsTabs(tabs) {
  */
 async function findTeamsTab(origin, ctx = null) {
   const tabs = await userTeamsTabs(await openTabs(ctx));
-  if (!tabs.length && ctx?.neverOpenTab) throw new Error(NO_TEAMS_TAB);
+  if (!tabs.length && ctx?.neverOpenTab) throw noTeamsTab();
   if (!tabs.length) return knownTab(ctx, await openTeamsTab());
   const sameOrigin = tabs.filter((t) => origin && t.url?.startsWith(origin));
   const pool = sameOrigin.length ? sameOrigin : tabs;
@@ -503,6 +503,13 @@ async function findTeamsTab(origin, ctx = null) {
 }
 
 const NO_TEAMS_TAB = "There is no Teams tab open. Open Teams in your browser, sign in, then try again.";
+/**
+ * The error for no Teams tab: thrown only while a call looks for the tab to run in, before
+ * anything goes to Teams (a post never looks again once sent), so `noTeamsTab` means not sent.
+ */
+const noTeamsTab = () => Object.assign(new Error(NO_TEAMS_TAB), { noTeamsTab: true });
+/** send_to_self's refusal without a Teams tab (#311): it never opens one, and nothing went out. */
+const NO_TAB_NOT_SENT = "Nothing was sent: there is no Teams tab open. Open Teams in your browser, sign in, then try again.";
 
 /**
  * For list_teams and list_chats: with no Teams tab open, say so now rather than open one and wait.
@@ -511,7 +518,7 @@ const NO_TEAMS_TAB = "There is no Teams tab open. Open Teams in your browser, si
 async function requireTeamsTab(ctx) {
   if (ctx) ctx.neverOpenTab = true;
   const tabs = await userTeamsTabs(await openTabs(ctx));
-  if (!tabs.length) throw new Error(NO_TEAMS_TAB);
+  if (!tabs.length) throw noTeamsTab();
 }
 
 // Teams keeps routing for a moment after the page has loaded.
@@ -1932,7 +1939,9 @@ export const handlers = {
     const text = params?.text;
     if (typeof text !== "string" || !text.trim()) throw new Error("The message is empty; nothing was sent.");
     if (text.length > SELF_NOTE_MAX_CHARS) throw new Error(`The message is ${text.length} characters, more than the 4,000 characters a note to self takes; nothing was sent.`);
-    await requireTeamsTab(ctx);
+    await requireTeamsTab(ctx).catch((err) => {
+      throw err?.noTeamsTab ? new Error(NO_TAB_NOT_SENT) : err;
+    });
     if (!(await getCapture("chatsvc"))) throw new Error(`${SERVICE_HELP.chatsvc} Nothing was sent.`);
     const account = await signedInAccount();
     if (!account) throw new Error(`${NOT_SHOWN} Nothing was sent.`);
@@ -2199,6 +2208,9 @@ function postContext(ctx) {
 function selfFailure(err) {
   if (err?.throttled) return `Nothing was sent: Teams is throttling; try again in ${busySeconds(err.until - Date.now())} s.`;
   if (err?.notSent) return err.message;
+  // The tab closed after the check, before the post went out (a tab failing under the post itself
+  // is a tabFailed error, which says it may have been posted).
+  if (err?.noTeamsTab) return NO_TAB_NOT_SENT;
   return sendFailure(err);
 }
 
