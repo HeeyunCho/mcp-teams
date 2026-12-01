@@ -76,6 +76,8 @@ The two exceptions: a note to yourself with `send_to_self` (see *Notes to yourse
 
 The AI can only **request** a send. The extension then opens its own window showing where the message goes (for a new chat: who will be in it, and its title), the post it replies to and the message itself. The message is posted, and a new chat created, only if you click **Send** there. Closing the window, clicking *Don't send*, or waiting 5 minutes all mean nothing is posted.
 
+You can edit the message in the window before clicking *Send* (a message to other people; a note to yourself is posted as written). The window shows when your version differs from the AI's, and *Undo edits* brings the AI's text back. The AI is told the outcome with `edited: true` and the `text` you sent, so it knows what was posted, not just what it wrote.
+
 ![You ask your AI app to reply in a Teams channel; mcp-teams reads the thread, then the extension's confirmation window shows the message, and it is posted only after you click Send](docs/images/send-flow.gif)
 
 <img src="docs/images/confirm-send.png" width="480" alt="The confirmation window: the channel, the post it replies to, the message, and the Don't send and Send buttons">

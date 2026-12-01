@@ -2306,6 +2306,29 @@ function sendFailure(err) {
       : `Sending failed: ${err.message}`;
 }
 
+/** Whether two texts are the same but for their line endings (CR LF, CR or LF). */
+const sameLines = (a, b) => a.replace(/\r\n?/g, "\n") === String(b).replace(/\r\n?/g, "\n");
+
+/** The longest message send_message posts; the server's schema has the same cap. */
+export const SEND_MAX_CHARS = 28_000;
+
+/**
+ * The request as the user confirmed it: `text` is what the window's message box held when Send was
+ * clicked (undefined: the window had no box, as before editing existed). Only a send to other people
+ * can be edited; notes to self are posted as the AI wrote them. Returns `{ request, edited }`, or
+ * `{ error }` for a text that can't be sent, which the window shows while it stays open.
+ */
+export function editedRequest(request, text) {
+  if (text === undefined) return { request, edited: false };
+  if (typeof text !== "string") return { error: "The message must be text." };
+  // A textarea turns CR LF and a lone CR into LF; as posted (textToHtml) they are the same line breaks.
+  if (sameLines(text, request.text)) return { request, edited: false };
+  if (request.conversation?.kind === "self") return { error: "A note to yourself is sent as written; it can't be edited here." };
+  if (!text.trim()) return { error: "The message is empty." };
+  if (text.length > SEND_MAX_CHARS) return { error: `The message is longer than ${SEND_MAX_CHARS.toLocaleString("en-US")} characters.` };
+  return { request: { ...request, text }, edited: true };
+}
+
 function onWindowRemoved(windowId) {
   for (const p of pendingSends.values()) {
     if (p.windowId === windowId) p.finish({ sent: false, reason: "The user closed the confirmation window; nothing was sent." });
@@ -2321,23 +2344,34 @@ function onConfirmMessage(msg, sender, sendResponse) {
     return;
   }
   if (msg.type === "confirm:decide" && p) {
+    // Clicked again while its post runs (a double click, or Send again after an edit): one post only.
+    if (p.sending) {
+      sendResponse({ ok: false, error: "This message is already being sent." });
+      return;
+    }
     (async () => {
       if (!msg.approve) {
         p.finish({ sent: false, reason: "The user declined; nothing was sent." });
         return sendResponse({ ok: true });
       }
+      // The user may have edited the text (a send to others only): a refused edit leaves the window open.
+      const edit = editedRequest(p.request, msg.text);
+      if (edit.error) return sendResponse({ ok: false, error: edit.error, editRefused: true });
+      const { request, edited } = edit;
+      // What the AI is told besides the outcome: the text the user chose, which it didn't write.
+      const asEdited = (r) => (edited ? { ...r, edited: true, text: request.text } : r);
       // From here on the post runs to the end: a withdrawal no longer closes the window.
       p.sending = true;
       // Confirmed as one account, clicked after Teams switched to another: its session would post it.
       if ((await signedInAccount()) !== p.account) {
-        p.finish({ sent: false, reason: ACCOUNT_CHANGED }, true);
+        p.finish(asEdited({ sent: false, reason: ACCOUNT_CHANGED }), true);
         return sendResponse({ ok: false, error: ACCOUNT_CHANGED });
       }
       try {
-        p.finish(await sendMessage(p.request, p.account), true);
+        p.finish(asEdited(await sendMessage(request, p.account)), true);
         sendResponse({ ok: true });
       } catch (err) {
-        p.finish({ sent: false, reason: sendFailure(err) }, true);
+        p.finish(asEdited({ sent: false, reason: sendFailure(err) }), true);
         sendResponse({ ok: false, error: err.message });
       }
     })();
