@@ -72,6 +72,8 @@ export interface SentRequest {
 export type Answer = (req: SentRequest) => unknown;
 
 export const TEAMS_ORIGIN = "https://teams.cloud.microsoft";
+/** Where the worker records the background (helper) tab it opened to recapture a session (chrome.storage.session). */
+export const HELPER_TAB_KEY = "recaptureHelperTab";
 /** The signed-in user (fictional). */
 export const ME_OID = "00000000-0000-4000-8000-000000000001";
 /** Where each service lives, as Teams' own requests show it (captured session). */
@@ -318,14 +320,23 @@ export function createFakeChrome({
   const webRequestBefore: WebRequestListener[] = [];
   const webRequestCompleted: WebRequestListener[] = [];
   const webRequestListener = (fn: Fn, filter: { urls: string[]; types?: string[] }): WebRequestListener => ({ fn, urls: filter.urls, patterns: filter.urls.map(patternToRegExp), types: filter.types });
-  type WebRequestDetails = { url: string; method?: string; type?: string; initiator?: string; requestHeaders?: { name: string; value: string }[]; statusCode?: number };
+  type WebRequestDetails = {
+    url: string;
+    method?: string;
+    type?: string;
+    initiator?: string;
+    /** The tab that made the request (default 1, the user's Teams tab). */
+    tabId?: number;
+    requestHeaders?: { name: string; value: string }[];
+    statusCode?: number;
+  };
   /**
    * Reports a request, as Chrome does, only on a host the extension holds (#218), and only to listeners
    * whose filter matches its URL and its type (when the filter gives types).
    */
   async function fireWebRequest(kind: "beforeSendHeaders" | "completed", details: WebRequestDetails) {
     const list = kind === "completed" ? webRequestCompleted : webRequestBefore;
-    const full = { method: "GET", requestHeaders: [], type: "xmlhttprequest", initiator: TEAMS_ORIGIN, ...details };
+    const full = { method: "GET", requestHeaders: [], type: "xmlhttprequest", initiator: TEAMS_ORIGIN, tabId: 1, ...details };
     if (!holds(full.url)) return;
     for (const l of list) if (l.patterns.some((p) => p.test(full.url)) && (!l.types || l.types.includes(full.type))) await l.fn(full);
   }
