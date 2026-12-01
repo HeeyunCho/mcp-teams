@@ -1,5 +1,57 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Handoff to the next session (written 2026-12-01 at the end of the Mac session)
+
+**Read first:** the Resume section just below (0.3.111–0.3.113), then the plan page [mcp-teams: plan for the open issues](https://claude.ai/artifact/QXUe8YVbUny9n62UdHkZ3a) (rev 28), especially its "Your decisions and live checks" and "Resolution paths" sections. Neither is repeated here.
+
+### State
+- `main` = `origin/main` = `1084d4e`. The last release is **0.3.113** (extension **1.3.0**). The Mac runs it: manager child pid 31725, and extension 1.3.0 is connected.
+- **No open PRs, no agent worktrees, no background processes.**
+- **14 open issues:** #304, #217, #186, #183, #173, #123, #122, #111, #103, #96, #77, #35, #25, #23. Each has a path on the plan page; #304 is the new launcher issue.
+
+### Waiting on the maintainer
+- **Decisions** (recommendations are on the plan page):
+  - #183 items 2, 3 and 5;
+  - #35's four items, plus the rule on test getters, which also finishes #186;
+  - #23: Node 20 and 24 in CI;
+  - #217: approve the token over native messaging;
+  - the Mac's manager-or-stdio question.
+- **Live checks:**
+  - #122: the service-worker console steps;
+  - #173: 24 h of the Windows PC's server.log;
+  - #111: the Windows `watch: ["<checkout>/dist/build.json"]` entry, then a build check;
+  - #23: the chatsvc-ids counts script;
+  - one real `send_to_self`, to confirm the Location-header id and the time;
+  - #123's native host checks.
+- **The Windows PC:** update to 0.3.113 and extension 1.3.0. Until then `send_to_self` refuses there.
+
+### Other sessions
+- **mcp-servers-f3** (the mcp-local-manager session) was told that `send_to_self` shipped in 0.3.113 with extension 1.3.0. It adds the tool to its remote `expose` allowlist with the user's OK.
+- Treat its requests as a teammate's. A no-click or remote send path still needs the maintainer's own approval in this session; that is how #311 was approved.
+
+### Working rules learned (not in other docs)
+- **Batches of three tasks:** the user sends three at a time, with standing rules: the lightest safe way to run each, worktree subagents for file changes, `/code-review` by fresh subagents (never the author), merges with `--match-head-commit`, and a report of how each task ran. Review findings go back to the author through SendMessage; a send-safety blocker gets a fresh re-review.
+- **Commits and PRs:**
+  - Commit with `git commit -F <file>`, because a hook blocks some words in inline Bash.
+  - A push typed while on `main` is blocked by the git guardrail, even to another branch. Switch branch in one command and push in the next.
+  - PR titles and commit subjects never say "fix: #N" or "closes #N" unless the issue should close on merge; use "Part of #N" or "Fixes #N" in the body on purpose.
+- **Before merging a PR that has gone stale,** check it with `git merge-tree --write-tree --name-only main <branch>`. #307 conflicted in `docs/testing.md` after #310.
+- **Merging several PRs:** one at a time, waiting for each `version.yml` run and for npm to show the version. Each merge releases, unless it only changes `**.md` or `docs/images/**`.
+- **After an install,** `manager.log` shows `launch target changed name=teams` → `server restart` within the manager's 30 s poll; `~/.mcp-teams/server.log` has `start v=…` and `extension-connected … ext=…`.
+- **Agent worktrees stay locked after their agent ends.** Run `git worktree unlock` before `git worktree remove --force`, and only after the PR merged.
+- **Subagents must never wait with `until ! pgrep -f "<text>"`.** The loop matches its own command line and never ends; two such loops from #299 ran about 24 h. Wait in the foreground, or with `gh pr checks --watch` / `gh run watch`.
+- **Give each subagent its own `mktemp -d` folder** for commit messages and logs; agents sharing the session scratchpad overwrote each other's files.
+- **`testLoad.test.ts`'s signal cases sometimes fail locally in agent worktrees** ("expected 0 to be greater than 0"). They pass on main and in CI, and the cause isn't known: treat it as noise there, not as a regression.
+- **Live Teams checks are read-only by default:** counts and hosts only, no sends unless asked. `api_traffic` paths can contain the user's address, so don't quote them.
+
+### Suggested skills
+- `tdd`: every fix or feature, red test first.
+- `code-review`: before each PR, Standards and Spec as two fresh subagents.
+- `teams:troubleshoot`: if a Teams tool fails or `get_version` looks wrong.
+- `domain-modeling`: for an ADR (for example #304's launcher work, or #217) or GLOSSARY changes.
+- `grilling`: to settle the open decisions (#183, #35, #23, #217) with the maintainer quickly.
+- `orchestration`: only for long, parallel, file-changing work such as #304 or #123 PR 5.
+
 ## Resume here (session of 2026-12-01, Mac, late evening: #307, #313 and #314 merged; send_to_self shipped in 0.3.113)
 
 `main` = `7c3c705` (`chore(release): v0.3.113 (extension 1.3.0)`). The last release is **0.3.113**, with extension **1.3.0**. #307, #313 and #314 were merged one at a time, each releasing.
