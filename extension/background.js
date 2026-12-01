@@ -2306,6 +2306,9 @@ function sendFailure(err) {
       : `Sending failed: ${err.message}`;
 }
 
+/** Whether two texts are the same but for their line endings (CR LF, CR or LF). */
+const sameLines = (a, b) => a.replace(/\r\n?/g, "\n") === String(b).replace(/\r\n?/g, "\n");
+
 /** The longest message send_message posts; the server's schema has the same cap. */
 export const SEND_MAX_CHARS = 28_000;
 
@@ -2316,8 +2319,10 @@ export const SEND_MAX_CHARS = 28_000;
  * `{ error }` for a text that can't be sent, which the window shows while it stays open.
  */
 export function editedRequest(request, text) {
-  if (text === undefined || text === request.text) return { request, edited: false };
+  if (text === undefined) return { request, edited: false };
   if (typeof text !== "string") return { error: "The message must be text." };
+  // A textarea turns CR LF and a lone CR into LF; as posted (textToHtml) they are the same line breaks.
+  if (sameLines(text, request.text)) return { request, edited: false };
   if (request.conversation?.kind === "self") return { error: "A note to yourself is sent as written; it can't be edited here." };
   if (!text.trim()) return { error: "The message is empty." };
   if (text.length > SEND_MAX_CHARS) return { error: `The message is longer than ${SEND_MAX_CHARS.toLocaleString("en-US")} characters.` };
@@ -2339,6 +2344,11 @@ function onConfirmMessage(msg, sender, sendResponse) {
     return;
   }
   if (msg.type === "confirm:decide" && p) {
+    // Clicked again while its post runs (a double click, or Send again after an edit): one post only.
+    if (p.sending) {
+      sendResponse({ ok: false, error: "This message is already being sent." });
+      return;
+    }
     (async () => {
       if (!msg.approve) {
         p.finish({ sent: false, reason: "The user declined; nothing was sent." });

@@ -400,6 +400,31 @@ describe("editing the message in the confirmation window", () => {
     expect(posts(fake)).toBe(0);
   });
 
+  it("a second Send while the first post runs posts nothing more (review of #319)", async () => {
+    let release!: (v: unknown) => void;
+    const held = new Promise((r) => (release = r));
+    const { hub, fake } = await setup(() => held);
+    const call = hub.call("requestSend", SEND, 60_000);
+    const w = await windowOpened(fake);
+    const first = sendAs(fake, w.id, "Version one");
+    await vi.waitFor(() => expect(posts(fake)).toBe(1));
+    expect(await sendAs(fake, w.id, "Version two")).toMatchObject({ ok: false, error: expect.stringMatching(/already being sent/) });
+    release({ OriginalArrivalTime: Date.parse("2026-10-01T09:00:00Z") });
+    expect(await first).toEqual({ ok: true });
+    await expect(call).resolves.toMatchObject({ sent: true, edited: true, text: "Version one" });
+    expect(posts(fake)).toBe(1);
+  });
+
+  it("line endings a textarea changes (CR LF to LF) aren't an edit: the AI's text is posted, not flagged", async () => {
+    const { hub, fake } = await setup();
+    const call = hub.call("requestSend", { conversation: CHAT, text: "Line one\r\nLine two\rLine three" }, 60_000);
+    const w = await windowOpened(fake);
+    await sendAs(fake, w.id, "Line one\nLine two\nLine three");
+    const r = (await call) as Record<string, unknown>;
+    expect(r).toMatchObject({ sent: true });
+    expect(r).not.toHaveProperty("edited");
+  });
+
   it("a failed post of an edited text tells the AI it was edited, and to what", async () => {
     const { hub, fake } = await setup(() => reply(500, "boom"));
     const call = hub.call("requestSend", SEND, 60_000);

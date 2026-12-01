@@ -53,8 +53,11 @@ async function load() {
     const undo = el("button", "Undo edits", "link");
     undo.type = "button";
     undo.hidden = true;
+    // A textarea reads CR LF and a lone CR back as LF: that alone isn't an edit.
+    const original = r.text.replace(/\r\n?/g, "\n");
     const update = () => {
-      const changed = box.value !== r.text;
+      if (sending) return;
+      const changed = box.value !== original;
       state.textContent = changed ? "Edited: your version will be sent." : "You can edit the message before sending.";
       state.className = changed ? "edited" : "note";
       undo.hidden = !changed;
@@ -62,6 +65,7 @@ async function load() {
       $("status").textContent = "";
     };
     undo.addEventListener("click", () => {
+      if (sending) return;
       box.value = r.text;
       update();
       box.focus();
@@ -74,8 +78,14 @@ async function load() {
   $("send").disabled = false;
 }
 
+/** Set once Send or Don't send was clicked: the text can't change and Send stays off from then on. */
+let sending = false;
+
 async function decide(approve) {
+  sending = true;
   $("send").disabled = $("cancel").disabled = true;
+  const box = $("text");
+  if (box) box.readOnly = true;
   $("status").textContent = approve ? "Sending…" : "";
   // The message box's text, when the window has one: what the user chose to send.
   const text = approve ? $("text")?.value : undefined;
@@ -84,7 +94,10 @@ async function decide(approve) {
     $("status").textContent = res.error;
     // A refused edit leaves the request waiting: let the user fix it and send again.
     if (res.editRefused) {
-      $("send").disabled = $("cancel").disabled = false;
+      sending = false;
+      if (box) box.readOnly = false;
+      $("send").disabled = !box?.value.trim();
+      $("cancel").disabled = false;
     }
   }
   // On success the background closes this window.
