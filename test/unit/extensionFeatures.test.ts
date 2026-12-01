@@ -35,6 +35,12 @@ describe("#219: the extension's declared features", () => {
 
   it("an extension that declares features is taken at its word, whatever its version", () => {
     expect(featuresOfExtension({ version: "0.3.79", capabilities: { features: ["sizeCheck"], maxMessageBytes: null } })).toEqual(["sizeCheck"]);
-    expect(missingFeatures({ version: "0.0.1", capabilities: { features: ["cancelSend", "sizeCheck"], maxMessageBytes: null } })).toEqual([]);
+    expect(missingFeatures({ version: "0.0.1", capabilities: { features: ["cancelSend", "sizeCheck", "sendToSelf"], maxMessageBytes: null } })).toEqual([]);
+  });
+
+  it("#311: an extension released before send_to_self lacks sendToSelf, whether it declares features or not", () => {
+    expect(CAPABILITIES.features).toContain("sendToSelf");
+    expect(missingFeatures({ version: "1.2.5", capabilities: { features: ["cancelSend", "sizeCheck"], maxMessageBytes: null } })).toEqual(["sendToSelf"]);
+    expect(missingFeatures({ version: "0.3.79" })).toEqual(["sendToSelf"]);
   });
 });
