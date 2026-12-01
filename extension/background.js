@@ -1911,6 +1911,36 @@ export const handlers = {
     if (!shown) throw new Error(NOT_SHOWN);
     return askUserToConfirm(request, ctx, shown);
   },
+
+  /**
+   * send_to_self (#311): posts `text` to the signed-in user's notes-to-self chat (48:notes), and
+   * nowhere else. Only `text` is read: whatever else the request carries (a conversation, people,
+   * a thread, an allowlist) is ignored, so the target never comes from the request, and this
+   * guarantee doesn't rest on the server. No window, whatever autoSendTo says. Fails at once,
+   * before anything is sent, without a Teams tab, a chat session or a known account, and while
+   * the account is unsure; it never opens a tab or waits for a session.
+   */
+  async sendToSelf(params, ctx) {
+    const text = params?.text;
+    if (typeof text !== "string" || !text.trim()) throw new Error("The message is empty; nothing was sent.");
+    if (text.length > SELF_NOTE_MAX_CHARS) throw new Error(`The message is ${text.length} characters, more than the 4,000 characters a note to self takes; nothing was sent.`);
+    await requireTeamsTab(ctx);
+    if (!(await getCapture("chatsvc"))) throw new Error(`${SERVICE_HELP.chatsvc} Nothing was sent.`);
+    const account = await signedInAccount();
+    if (!account) throw new Error(`${NOT_SHOWN} Nothing was sent.`);
+    const unsure = await accountUnsure();
+    if (unsure) throw new Error(UNSURE_SEND(unsure));
+    ctx?.check(); // withdrawn meanwhile: nothing was sent
+    // Once started, the post runs to the end, as an auto-send does (reload waits for it).
+    autoSending++;
+    try {
+      return await sendMessage({ conversation: NOTES_TO_SELF, text }, account, { withId: true });
+    } catch (err) {
+      return { sent: false, reason: sendFailure(err) };
+    } finally {
+      autoSending--;
+    }
+  },
 };
 
 /**
@@ -1957,8 +1987,11 @@ const asConfirmed = (account) => async (cap) => {
 const UNREADABLE = Symbol("unreadable answer");
 const TIME_UNCONFIRMED = "Posted: Teams accepted the message, but its answer couldn't be read, so the time isn't confirmed.";
 
-/** Posts a confirmed message; `account`: who confirmed it (see asConfirmed). */
-async function sendMessage({ conversation, newChat, people, text, threadId, subject }, account) {
+/**
+ * Posts a confirmed message; `account`: who confirmed it (see asConfirmed). `withId`: the answer
+ * also carries the posted message's id (send_to_self; send_message's answer stays as it was).
+ */
+async function sendMessage({ conversation, newChat, people, text, threadId, subject }, account, { withId = false } = {}) {
   if (newChat) {
     let id;
     try {
@@ -2005,8 +2038,10 @@ async function sendMessage({ conversation, newChat, people, text, threadId, subj
   const sent = { sent: true, conversation: conversation.title ?? conversation.id };
   const at = r && r !== UNREADABLE ? r.OriginalArrivalTime : null;
   const time = teams.isoTime(at);
-  if (r === UNREADABLE || (at && !time)) return { ...sent, time: null, timeNote: TIME_UNCONFIRMED };
-  return { ...sent, time };
+  // Teams' id for a message is its arrival time in ms, which the answer carries.
+  const id = withId ? { id: time ? String(at) : null } : {};
+  if (r === UNREADABLE || (at && !time)) return { ...sent, ...id, time: null, timeNote: TIME_UNCONFIRMED };
+  return { ...sent, ...id, time };
 }
 
 // ------------------------------------------------------------ auto-send to self (autoSendTo)
@@ -2020,6 +2055,8 @@ async function sendMessage({ conversation, newChat, people, text, threadId, subj
  * chat whose members aren't known, a failed lookup) gets the window as usual.
  */
 const NOTES_TO_SELF = { id: "48:notes", kind: "self", title: "Notes to self" };
+/** The longest text send_to_self posts (#311): a note, not a document. The server's schema has the same cap. */
+const SELF_NOTE_MAX_CHARS = 4_000;
 const AUTO_SENT_NOTE = "Sent without confirmation (auto-send to self): it went only to you, and your address is in autoSendTo in the mcp-teams config.";
 let myAddressCache = null; // { me, addresses }
 let autoSending = 0; // auto-sends being posted (reload waits for them as for a window)

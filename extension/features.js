@@ -11,6 +11,7 @@ import { MAX_MESSAGE_BYTES } from "./chunks.js";
  * request or response shape, gets a feature in the same change.
  * - "cancelSend": closes a send's confirmation window on {type:"cancel"} (#22).
  * - "sizeCheck": answers a reply too large for its connection with a short error instead (#193).
+ * - "sendToSelf": the sendToSelf method (send_to_self, #311), which posts only to notes to self.
  * ("native" is only for a native host's port, declared by the host.)
  *
  * maxMessageBytes: the largest message it takes, the server's own MAX_MESSAGE_BYTES (64 MiB, #169;
@@ -18,4 +19,4 @@ import { MAX_MESSAGE_BYTES } from "./chunks.js";
  * the extension receives, on native messaging too (the host's chunks are joined up to it,
  * CHUNK_MAX_CHARS); what it sends there is capped at Chrome's 64 MiB (NATIVE_MAX_MESSAGE_BYTES).
  */
-export const CAPABILITIES = Object.freeze({ features: Object.freeze(["cancelSend", "sizeCheck"]), maxMessageBytes: MAX_MESSAGE_BYTES });
+export const CAPABILITIES = Object.freeze({ features: Object.freeze(["cancelSend", "sizeCheck", "sendToSelf"]), maxMessageBytes: MAX_MESSAGE_BYTES });

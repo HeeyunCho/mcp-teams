@@ -341,7 +341,9 @@ const UNQUEUED = new Set(["status", "reload", "reloadAll", "requestSend"]);
 /** The calls an extension below MIN_EXTENSION still gets (#219): enough to see it and update it. */
 const BELOW_FLOOR_ALLOWED = new Set(["status", "reload", "reloadAll"]);
 /** Calls the extension fails without a Teams tab open (requireTeamsTab in extension/background.js). */
-const NEEDS_TEAMS_TAB = new Set(["listTeams", "listChats"]);
+const NEEDS_TEAMS_TAB = new Set(["listTeams", "listChats", "sendToSelf"]);
+/** Calls that post: a late answer still counts for cancelGraceMs (see withdraw), so a post that went out is reported. */
+const POSTS = new Set(["requestSend", "sendToSelf"]);
 
 /**
  * The protocol features of the extension that the server checks before relying on them (#219),
@@ -351,8 +353,14 @@ const NEEDS_TEAMS_TAB = new Set(["listTeams", "listChats"]);
  * shape, gets one here in the same change.
  * - "cancelSend": closes a send's confirmation window on {type:"cancel"} (#22). Sends need it.
  * - "sizeCheck": answers a reply too large for its connection with a short error instead (#193).
+ * - "sendToSelf": the sendToSelf method (send_to_self, #311), which posts only to notes to self.
  */
-export const EXTENSION_FEATURES: Readonly<Record<string, string>> = Object.freeze({ cancelSend: "0.2.13", sizeCheck: "0.3.78" });
+export const EXTENSION_FEATURES: Readonly<Record<string, string>> = Object.freeze({ cancelSend: "0.2.13", sizeCheck: "0.3.78", sendToSelf: "1.3.0" });
+
+/** Request methods that only an extension declaring the feature has (ADR 0003): the hub never sends them to one without it. */
+const METHOD_FEATURES: Readonly<Record<string, { feature: string; tool: string }>> = Object.freeze({
+  sendToSelf: { feature: "sendToSelf", tool: "send_to_self" },
+});
 
 /** The oldest extension that closes a send's confirmation window, for one that declares no features. */
 export const MIN_SEND_EXTENSION = EXTENSION_FEATURES.cancelSend;
@@ -426,6 +434,12 @@ export const NOT_SENT = Object.freeze({
    */
   extensionTooOld: (version: unknown, browser?: unknown) =>
     `Nothing was sent: the ${typeof browser === "string" && browser.trim() ? browser.trim() : "browser"} extension (${String(version)}) doesn't declare cancelSend (for one that declares no features: it is older than ${MIN_SEND_EXTENSION}), so it can't close its confirmation window when the AI stops waiting, and a late click could still post. ${UPDATE_EXTENSION} Then send again.`,
+  /**
+   * A method the extension doesn't declare (METHOD_FEATURES): it would fail as unknown, or, worse,
+   * an older extension could answer it some other way. Nothing reached it.
+   */
+  extensionLacks: (version: unknown, browser?: unknown, tool = "this call") =>
+    `Nothing was sent: the ${typeof browser === "string" && browser.trim() ? browser.trim() : "browser"} extension (${String(version)}) is too old for ${tool}. ${UPDATE_EXTENSION} Then try again.`,
   /** Any call but status and reload, on an extension below MIN_EXTENSION (#219). */
   extensionUnsupported: (version: unknown) => `Nothing was sent: ${unsupportedExtension(version)}`,
 });
@@ -1964,6 +1978,18 @@ export class ExtensionBridge {
         throw new Error(NOT_SENT.extensionTooOld(oldest?.version ?? "unknown", oldest?.browser));
       }
     }
+    // A method only newer extensions have: the hub checks the one it picked; a peer refuses when
+    // no browser its hub reported has it (a hub from before the method relays it unchecked, and
+    // an extension without it then fails it as unknown, having sent nothing).
+    const needs = METHOD_FEATURES[method];
+    if (needs) {
+      const has = (e: Declaring) => featuresOfExtension(e).includes(needs.feature);
+      if (picked && !has(picked)) throw new Error(NOT_SENT.extensionLacks(picked.version, picked.browser, needs.tool));
+      if (!picked && this.role === "peer" && this.extensions.length && !this.extensions.some(has)) {
+        const e = this.extensions[0];
+        throw new Error(NOT_SENT.extensionLacks(e.version, e.browser, needs.tool));
+      }
+    }
     let result: T;
     if (this.role === "hub" && !UNQUEUED.has(method)) {
       // The call's time limit includes its wait for a turn.
@@ -2059,7 +2085,7 @@ export class ExtensionBridge {
         resolve: (v) => (done(), resolve(v as T)),
         reject: (e) => (done(), reject(e)),
         timer,
-        grace: method === "requestSend",
+        grace: POSTS.has(method),
         socket: this.role === "hub" ? target : undefined,
         turn,
       });
