@@ -400,7 +400,7 @@ describe("#195: the worker's native attempt", () => {
 
 /**
  * A native host like dist/hub.js since #217: its welcome also hands over the pairing token
- * (`pairing: { token }`), which a store-installed copy has no pairing.json for. `token`: the token
+ * (`pairing: { token }`), which a web store copy has no pairing.json for. `token`: the token
  * it holds and proves with.
  */
 function pairingHost(token = TOKEN) {
@@ -624,6 +624,8 @@ describe("#217: a copy without pairing.json pairs over native messaging", () => 
     expect(lastError).toMatch(/native host/);
     expect(lastError).toMatch(/npx mcp-teams token/);
     expect(lastError).toMatch(/Pairing token/);
+    // A native host turned on later is asked at once from the popup, or by reloading the extension.
+    expect(lastError).toMatch(/Reconnect/);
   });
 
   it("#217: with no token and a native host that is off, it doesn't start the host again on every retry", async () => {
@@ -637,6 +639,44 @@ describe("#217: a copy without pairing.json pairs over native messaging", () => 
     for (const l of f.chrome.alarms.onAlarm.listeners) l({ name: "reconnect" });
     await until(() => workerSockets.length >= 4, 8_000, "the alarm's TCP attempt");
     expect(f.connectNative).toHaveBeenCalledTimes(1);
+  });
+
+  it("#217: Reconnect in the popup asks the native host again at once (setup or config.json may have turned it on)", async () => {
+    pairing(null);
+    const hub = await tcpHub();
+    let nativeOn = false;
+    const f = createFakeChrome({ local: { port: hub.port }, nativeHost: (host) => (nativeOn ? pairingHost()(host) : host.disconnect("Native host has exited.")) });
+    await start(f);
+    await vi.waitFor(async () => expect((await status(f)).state).toBe("unauthorized"), { timeout: 3_000 });
+    expect(f.connectNative).toHaveBeenCalledTimes(1);
+    nativeOn = true;
+    await f.pageMessage("popup.html", { type: "popup:reconnect" });
+    await connected(f);
+    expect(f.connectNative).toHaveBeenCalledTimes(2);
+    expect(f.local.get("nativeToken")).toBe(TOKEN);
+  });
+
+  it("#217: the failed native attempt is remembered by the next worker (chrome.storage.session), until the pairing changes", async () => {
+    pairing(null);
+    const hub = await tcpHub();
+    const f = createFakeChrome({ local: { port: hub.port }, nativeHost: (host) => host.disconnect("Native host has exited.") });
+    await start(f);
+    await vi.waitFor(async () => expect((await status(f)).state).toBe("unauthorized"), { timeout: 3_000 });
+    expect(f.connectNative).toHaveBeenCalledTimes(1);
+    // Chrome stops the worker and starts a new one; its alarm connects.
+    stopWorkers();
+    f.stopWorker();
+    const sockets = workerSockets.length;
+    const next = await loadWorker(f);
+    next.registerListeners();
+    vi.stubGlobal("WebSocket", RecordedWebSocket);
+    for (const l of f.chrome.alarms.onAlarm.listeners) l({ name: "reconnect" });
+    await until(() => workerSockets.length > sockets, 5_000, "the new worker's TCP attempt");
+    expect(f.connectNative).toHaveBeenCalledTimes(1);
+    // A pairing change in storage (a token pasted, then removed): native is asked again.
+    await f.chrome.storage.local.set({ token: "a-fictional-wrong-token" });
+    await f.chrome.storage.local.remove("token");
+    await until(() => f.connectNative!.mock.calls.length === 2, 5_000, "the native attempt after the change");
   });
 
   it("#217: a token pasted into the popup afterwards is used at once", async () => {
