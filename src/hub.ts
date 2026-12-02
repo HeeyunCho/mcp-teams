@@ -316,8 +316,11 @@ function relay(pending: Buffer[], relayedBefore: boolean): Promise<number> {
       // bridge.ts's once-only warning goes to Chrome's stderr here, not hub.log: log it there too.
       if (!welcomed()) log("error", { what: "lift-failed", reason: "could not lift the hub socket's message limit after the welcome (ws's Receiver has no _maxPayload): messages over 32 KiB will be refused (1009)" });
       clearTimeout(deadline);
-      const { proof: _forThisHost, ...welcome } = msg;
-      port.send(JSON.stringify(typeof extensionNonce === "string" ? { ...welcome, proof: proof(config.token, proofRole("server", "native"), extensionNonce) } : welcome));
+      // The welcome on the native port hands over the pairing token (#217), as the serving host's
+      // does on its own; the holder's welcome on the hub socket never carries it.
+      const { proof: _forThisHost, pairing: _never, ...welcome } = msg;
+      const forExtension = { ...welcome, ...(typeof extensionNonce === "string" ? { proof: proof(config.token, proofRole("server", "native"), extensionNonce) } : {}), pairing: { token: config.token } };
+      port.send(JSON.stringify(forExtension));
       for (const f of waiting.splice(0)) if (!isHello(f)) forward(f);
     });
     ws.on("error", (err: NodeJS.ErrnoException) => {

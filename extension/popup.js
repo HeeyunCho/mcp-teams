@@ -14,6 +14,8 @@ async function refresh() {
   $("state").className = `state ${s.state}`;
   $("state").textContent = LABELS[s.state] ?? s.state;
   if (s.lastError && s.state !== "connected") $("state").textContent += ` — ${s.lastError}`;
+  // #217: e.g. the native host handed over a new pairing token (never the token itself).
+  if (s.notice && s.state === "connected") $("state").textContent += ` — ${s.notice}`;
 }
 
 (async () => {

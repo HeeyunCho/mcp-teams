@@ -377,13 +377,21 @@ async function connectExtension(bridge: ExtensionBridge, serverVersion: string, 
 
 // ------------------------------------------------------------------ native host
 
+/**
+ * #217: the other way a copy without pairing.json (a web store install) pairs, when the native host,
+ * which would hand it the token, isn't registered.
+ */
+const TOKEN_FALLBACK =
+  "Without the native host, a copy of the extension installed from a web store gets no pairing token by itself: run `npx mcp-teams token` and paste the output into the extension's popup (Advanced, Pairing token).";
+
 /** What setup says about a native host registration (#123): done (ok) and still to do (todo). */
 export function describeNativeHost({ installed, failed = [], missingHub, nonAsciiPath }: InstallResult, node: string = process.execPath): { ok: string[]; todo: string[] } {
   const port = "The extension uses the local port.";
-  if (missingHub) return { ok: [], todo: [`Native host not registered: dist/hub.js is missing (build first: npm run build). ${port}`] };
-  if (nonAsciiPath !== undefined) return { ok: [], todo: [`Native host not registered: ${nonAsciiPath} has characters a Windows .bat can't hold. ${port}`] };
+  if (missingHub) return { ok: [], todo: [`Native host not registered: dist/hub.js is missing (build first: npm run build). ${port}`, TOKEN_FALLBACK] };
+  if (nonAsciiPath !== undefined) return { ok: [], todo: [`Native host not registered: ${nonAsciiPath} has characters a Windows .bat can't hold. ${port}`, TOKEN_FALLBACK] };
   const todos = failed.map((f) => `Native host for ${f.browser} not registered (${f.error}). The extension uses the local port there.`);
   if (!installed.length && !failed.length) todos.push(`Native host not registered: no Chrome or Edge profile found. ${port}`);
+  if (todos.length) todos.push(TOKEN_FALLBACK);
   const okLines = installed.map((i) => {
     const moved = [
       ...(i.nodeWasMissing !== undefined ? [` (it started ${i.nodeWasMissing}, which no longer exists; now ${node})`] : []),

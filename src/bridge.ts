@@ -1264,7 +1264,15 @@ export class ExtensionBridge {
         // Proven (or trusted): from now on it may send up to maxMessageBytes (#285). Before the
         // welcome goes out, so nothing it sends after the welcome meets the small limit.
         welcomed?.();
-        const welcome = typeof msg.nonce === "string" ? { proof: proof(this.token, proofRole("server", via), msg.nonce) } : {};
+        const welcome = {
+          ...(typeof msg.nonce === "string" ? { proof: proof(this.token, proofRole("server", via), msg.nonce) } : {}),
+          // #217: the native port hands the extension the pairing token, so a copy without
+          // pairing.json (a web store install) can pair. Only there: Chrome opened that pipe to an
+          // extension whose id the host manifest allows (and dist/hub.js checked it), and nothing
+          // else can read it. Never on the TCP port or the hub socket (a relaying host adds it for
+          // its own extension, see src/hub.ts). Never logged.
+          ...(via === "native" ? { pairing: { token: this.token } } : {}),
+        };
         if (msg.type === "hello") this.acceptExtension(ws, msg, welcome, via, origin);
         else this.acceptPeer(ws, msg.version, welcome, via, capabilitiesOf(msg).maxMessageBytes);
         return;
