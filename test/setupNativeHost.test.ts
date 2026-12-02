@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExtensionBridge } from "../src/bridge.js";
 import { SIDELOADED_ORIGIN } from "../src/extension.js";
-import { describeNativeHost, setup } from "../src/setup.js";
+import { describeNativeHost, setup, TOKEN_FALLBACK } from "../src/setup.js";
 
 // Doubles at the edges: no `claude` CLI or `reg` is run, and no AI app's config, extension folder
 // or mcp-teams config is read or written. The home is a temporary folder.
@@ -31,14 +31,14 @@ vi.mock("../src/config.js", async (original) => ({
   loadConfig: () => ({ token: "fake-token", nativeHost: doubles.nativeHost }),
 }));
 
-/**
- * #217: what setup adds when the native host couldn't be registered: a copy of the extension
- * without pairing.json (a web store install) gets the pairing token by hand then.
- */
-const TOKEN_FALLBACK =
-  "Without the native host, a copy of the extension installed from a web store gets no pairing token by itself: run `npx mcp-teams token` and paste the output into the extension's popup (Advanced, Pairing token).";
-
 describe("#123: describeNativeHost (what setup says)", () => {
+  // #217: when the native host couldn't be registered, a web store copy (no pairing.json) gets the token by hand.
+  it("#217: the fallback names `npx mcp-teams token` and the popup's field", () => {
+    expect(TOKEN_FALLBACK).toMatch(/npx mcp-teams token/);
+    expect(TOKEN_FALLBACK).toMatch(/Pairing token/);
+    expect(TOKEN_FALLBACK).toMatch(/web store copy/);
+  });
+
   const NODE = "C:\\nodejs\\node.exe";
   const install = { browser: "Chrome" as const, manifest: "C:\\x\\com.mcp_teams.hub.json", hostLauncher: "C:\\x\\mcp-teams-hub.bat", registryKey: "HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.mcp_teams.hub" };
 

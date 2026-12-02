@@ -2,6 +2,7 @@
 // real native host (dist/hub.js), joined as Chrome joins them: connectNative starts the host, and
 // messages pass in Chrome's framing. Servers join the host over the hub socket. Runs the built
 // file (`npm run build` first).
+import { createServer, type AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TOKEN } from "../helpers/bridgeHarness.js";
 import { createFakeChrome, loadWorker, NativeWebSocket, openedSockets, stopWorkers, type FakeChrome } from "../helpers/fakeChrome.js";
@@ -13,8 +14,11 @@ requireBuild(); // #305: says to build first when dist/ is missing
 
 let h: Awaited<ReturnType<typeof nativeHarness>> | undefined;
 let hosts: ReturnType<typeof chromeNativeHost> | undefined;
+/** Run after each test, after the worker stops. */
+const closers: (() => Promise<void>)[] = [];
 afterEach(async () => {
   stopWorkers();
+  for (const c of closers.splice(0)) await c();
   await hosts?.kill();
   await h?.cleanup();
   h = hosts = undefined;
@@ -23,16 +27,14 @@ afterEach(async () => {
 });
 
 /**
- * A worker whose pairing.json turns the native host on (pairingFile false: none, as a store install,
- * #217), connected through dist/hub.js. Its hosts
+ * A worker whose pairing.json turns the native host on (pairingFile false: none, as a web store
+ * copy has, #217), connected through dist/hub.js. Its hosts
  * keep the real heartbeat (20 s): these tests don't check pings, and at the harness's 200 ms a host
  * busy for two of them on a loaded machine drops a connection the test still uses (#145, #149).
  */
-async function nativeWorker(harness: NonNullable<typeof h>, { pairingFile = true }: { pairingFile?: boolean } = {}): Promise<FakeChrome> {
+async function nativeWorker(harness: NonNullable<typeof h>, { pairingFile = true, port }: { pairingFile?: boolean; port?: number } = {}): Promise<FakeChrome> {
   hosts = chromeNativeHost(harness.home, harness.socket, REAL_HEARTBEAT);
-  // Without pairing.json (a store install, #217), a TCP fallback must not reach a real mcp-teams
-  // on the default port: port 1, where nothing listens.
-  const fake = createFakeChrome({ nativeHost: hosts.attach, ...(pairingFile ? {} : { local: { port: 1 } }) });
+  const fake = createFakeChrome({ nativeHost: hosts.attach, ...(port === undefined ? {} : { local: { port } }) });
   const worker = await loadWorker(fake);
   vi.stubGlobal(
     "fetch",
@@ -74,12 +76,25 @@ describe("#123: the extension worker and the native host", { timeout: 30_000 }, 
   });
 });
 
-describe("#217: a copy without pairing.json gets the pairing token from the real native host", { timeout: 30_000 }, () => {
+/**
+ * A TCP port for a worker without pairing.json (#217), so a TCP attempt never reaches a real
+ * mcp-teams on the default port: it counts the connections made to it and drops them.
+ */
+async function countingPort() {
+  let connections = 0;
+  const server = createServer((c) => (connections++, c.destroy()));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  closers.push(() => new Promise<void>((r) => server.close(() => r())));
+  return { port: (server.address() as AddressInfo).port, connections: () => connections };
+}
+
+describe("#217: a web store copy (no pairing.json) gets the pairing token from the real native host", { timeout: 30_000 }, () => {
   it("#217: served directly: the worker connects natively, keeps the token, and hub.log never holds it", async () => {
     h = await nativeHarness();
-    const fake = await nativeWorker(h, { pairingFile: false });
-    expect(fake.local.get("token")).toBe(TOKEN);
-    expect(openedSockets).toEqual([]);
+    const tcp = await countingPort();
+    const fake = await nativeWorker(h, { pairingFile: false, port: tcp.port });
+    expect(fake.local.get("nativeToken")).toBe(TOKEN);
+    expect(tcp.connections()).toBe(0);
     const server = await h.server();
     await until(() => server.connected, 5_000, "the server sees the extension");
     await expect(server.call("status", {}, 5_000)).resolves.toEqual(expect.any(Object));
@@ -90,8 +105,10 @@ describe("#217: a copy without pairing.json gets the pairing token from the real
   it("#217: relayed: the relaying host hands the token over with the welcome it passes on", async () => {
     h = await nativeHarness();
     await h.host({ browser: "Edge", instance: "profile-2", env: REAL_HEARTBEAT });
-    const fake = await nativeWorker(h, { pairingFile: false });
-    expect(fake.local.get("token")).toBe(TOKEN);
+    const tcp = await countingPort();
+    const fake = await nativeWorker(h, { pairingFile: false, port: tcp.port });
+    expect(fake.local.get("nativeToken")).toBe(TOKEN);
+    expect(tcp.connections()).toBe(0);
     const server = await h.server();
     await until(() => server.extensions.length === 2, 5_000, "both browsers");
     expect(server.extensions.map((e) => e.transport)).toEqual(["native", "native"]);
