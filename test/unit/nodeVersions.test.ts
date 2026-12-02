@@ -48,7 +48,11 @@ describe("Node versions (#23)", () => {
     expect(test).toMatch(new RegExp(`^\\s+needs: ${matrixId}$`, "m"));
     // A required check that is skipped counts as passed, so it must run even when a leg failed.
     expect(test).toMatch(/^\s+if: always\(\)$/m);
-    expect(test).toContain(`needs.${matrixId}.result`);
+    // Anything but success (failure, cancelled, skipped) fails it; "== failure" would let a cancelled leg pass.
+    expect(test).toContain(`"\${{ needs.${matrixId}.result }}" != "success"`);
+    expect(test).toMatch(/^\s+exit 1$/m);
+    // The job's id is the check's name: a `name:` would rename it, and the required check would never report.
+    expect(test).not.toMatch(/^ {4}name:/m);
   });
 
   it("releases build and publish on Node 24", () => {
