@@ -1349,15 +1349,20 @@ const transcriptKey = async (session) => `${accountKey(await getCapture("chatsvc
 
 /**
  * A call's transcript (Stream transcript.json) from the organizer's OneDrive. `meter`
- * ({ spent }), if given, counts the request when the transcript isn't cached.
+ * ({ spent }), if given, counts the request when the transcript isn't cached. `switches`:
+ * accountSwitches when the caller looked the meeting up: the SharePoint session follows the
+ * signed-in account, so a switch since then fails the read, before the request (also when the
+ * transcript is cached) and after it (#329).
  */
-async function transcriptOf(info, session, ctx = null, meter = null) {
+async function transcriptOf(info, session, ctx = null, meter = null, switches = accountSwitches) {
   const key = await transcriptKey(session);
+  if (switches !== accountSwitches) throw new Error(MESSAGES_ACCOUNT_CHANGED);
   const cached = transcripts.get(key);
   if (cached) return cached;
   if (meter) meter.spent++;
   const url = session.transcriptUrl + (session.transcriptUrl.includes("?") ? "&" : "?") + "format=json";
   const res = await sharepointGet(url, ctx);
+  if (switches !== accountSwitches) throw new Error(MESSAGES_ACCOUNT_CHANGED);
   if (res.status === 403 || res.status === 404) {
     throw new Error(`The transcript of "${info.title}" (${session.start}) is no longer available to you (HTTP ${res.status}): the organizer may have deleted it or not shared it.`);
   }
@@ -1722,7 +1727,7 @@ export const handlers = {
       }
       s = matches.at(-1);
     }
-    const json = await transcriptOf(info, s, ctx);
+    const json = await transcriptOf(info, s, ctx, null, switches);
     const fromSeconds = from ? (String(from).split(":").reduce((a, x) => a * 60 + Number(x), 0) || 0) : 0;
     const lines = teams.transcriptLines(json, { fromSeconds });
     let text = "";
@@ -1745,9 +1750,9 @@ export const handlers = {
   },
 
   async searchTranscripts({ query, meeting, limit = 30, meetings: maxMeetings = 10 }, ctx) {
-    // One named meeting: taken before its lookup (#327), as in getMeeting. Across meetings, each
-    // chat's read takes its own (the list checks the account it was read as).
-    const switches = meeting ? accountSwitches : undefined;
+    // Taken before the meeting is looked up (#327), as in getMeeting, or before the list of
+    // meetings is read: no meeting on a list read as one account is read as another (#329).
+    const switches = accountSwitches;
     let list = meeting ? [await resolveMeeting(meeting, ctx)] : (await teamsAndChats(true, ctx)).meetings.filter((m) => m.hasTranscript);
     list = [...list].sort((a, b) => (b.lastActivity ?? "").localeCompare(a.lastActivity ?? "")).slice(0, Math.min(maxMeetings, SEARCH_MAX_MEETINGS));
     // One named meeting's chat is read as far as get_meeting reads it; across meetings, only
@@ -1794,8 +1799,9 @@ export const handlers = {
         sessions = read.sessions.filter((s) => s.transcriptUrl);
       } catch (err) {
         ctx?.check();
-        // The one meeting asked for, read as another account: the search fails, not skips it.
-        if (meeting && err.message === MESSAGES_ACCOUNT_CHANGED) throw err;
+        // A meeting read as another account than the one it was found as: the search fails, not
+        // skips it, and no other meeting is read as that account (#329).
+        if (err.message === MESSAGES_ACCOUNT_CHANGED) throw err;
         skipped.push({ meeting: info.title, reason: err.message });
         continue;
       }
@@ -1807,9 +1813,10 @@ export const handlers = {
         }
         let json;
         try {
-          json = await transcriptOf(info, s, readCtx, meter);
+          json = await transcriptOf(info, s, readCtx, meter, switches);
         } catch (err) {
           ctx?.check();
+          if (err.message === MESSAGES_ACCOUNT_CHANGED) throw err;
           // Throttled (or slowed) past the time this search may take: this transcript and the
           // older ones aren't searched.
           if (outOfTime(err)) {
