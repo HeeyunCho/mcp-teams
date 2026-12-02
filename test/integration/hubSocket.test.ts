@@ -211,6 +211,33 @@ describe("#123: the native host's hub socket", () => {
     expect(ext.port.readyState).toBe(WebSocket.OPEN);
   });
 
+  it("#217: the welcome on the native port hands over the pairing token; one on the hub socket never does", async () => {
+    for (const socketNeedsProof of [false, true]) {
+      const path = tempSocket();
+      const hub = await host(path, { socketNeedsProof });
+      const ext = nativeExtension(hub, { type: "hello", version: "0.3.56", browser: "Chrome", instance: "profile-1", nonce: "fictional-nonce" });
+      await until(() => ext.received.some((m) => m.type === "welcome"), 3_000, "the native welcome");
+      expect(ext.received.find((m) => m.type === "welcome")).toMatchObject({ proof: proof(TOKEN, "server", "fictional-nonce"), pairing: { token: TOKEN } });
+      // A relaying host's hello on the socket (its own relaying host adds the token for its extension).
+      const relayed = await rawClient(path, { type: "hello", version: "0.3.56", browser: "Edge", instance: "profile-2", nonce: "n" }, TOKEN);
+      expect(relayed.msg).toMatchObject({ type: "welcome" });
+      expect(relayed.msg).not.toHaveProperty("pairing");
+      const peer = await rawClient(path, { type: "peer-hello", version: "1.0.0", nonce: "n" }, TOKEN);
+      expect(peer.msg).toMatchObject({ type: "peer-welcome" });
+      expect(peer.msg).not.toHaveProperty("pairing");
+      await hub.close();
+    }
+  });
+
+  it("#217: a welcome on the TCP port never hands over the pairing token", async () => {
+    const tcpHubBridge = await server(0);
+    expect(tcpHubBridge.role).toBe("hub");
+    const ext = await fakeExtension(tcpHubBridge.port, { reconnect: false });
+    cleanups.push(() => ext.close());
+    expect(ext.welcome).toMatchObject({ type: "welcome" });
+    expect(ext.welcome).not.toHaveProperty("pairing");
+  });
+
   it("#216: records the origin the native port came from when it is a second trusted id (a web store install), not the sideload id", async () => {
     const path = tempSocket();
     const hub = await host(path, { trustedExtensionIds: { unpacked: EXTENSION_ID, chromeWebStore: WEB_STORE_ID } });
