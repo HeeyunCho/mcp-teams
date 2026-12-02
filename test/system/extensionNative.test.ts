@@ -93,7 +93,7 @@ describe("#217: a web store copy (no pairing.json) gets the pairing token from t
     h = await nativeHarness();
     const tcp = await countingPort();
     const fake = await nativeWorker(h, { pairingFile: false, port: tcp.port });
-    expect(fake.local.get("nativeToken")).toBe(TOKEN);
+    expect(fake.local.get("token")).toBe(TOKEN);
     expect(tcp.connections()).toBe(0);
     const server = await h.server();
     await until(() => server.connected, 5_000, "the server sees the extension");
@@ -107,7 +107,7 @@ describe("#217: a web store copy (no pairing.json) gets the pairing token from t
     await h.host({ browser: "Edge", instance: "profile-2", env: REAL_HEARTBEAT });
     const tcp = await countingPort();
     const fake = await nativeWorker(h, { pairingFile: false, port: tcp.port });
-    expect(fake.local.get("nativeToken")).toBe(TOKEN);
+    expect(fake.local.get("token")).toBe(TOKEN);
     expect(tcp.connections()).toBe(0);
     const server = await h.server();
     await until(() => server.extensions.length === 2, 5_000, "both browsers");
