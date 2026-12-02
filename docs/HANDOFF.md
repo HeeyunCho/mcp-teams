@@ -39,6 +39,11 @@
 - Update the Windows PC to 0.3.117 with extension 1.6.0.
 - Remaining plan decisions: #35.
 
+**Rules learned on the Windows PC** (from the 2026-11-30 Windows session, not recorded before):
+- **`$env:TEMP`:** it's an 8.3 short path (`C:\Users\5E80~1\…`) that some PowerShell cmdlets can't resolve. Use the long path.
+- **Text edits:** a Python heredoc that writes `\b` into a regex leaves a backspace character. Make such edits in Node, or with Edit.
+- **HyperFrames:** the plugin's `faceless-explainer` workflow is retired; its knowledge lives in the `hyperframes` skill. Run its CLI as `node <skills>/hyperframes/scripts/plugin-cli.mjs <cmd>`.
+
 ## Resume here (session of 2026-12-02, Mac, early morning: 0.3.115 and 0.3.116 released; #183 and #77 closed)
 
 `main` = `3e977dc` (`chore(release): v0.3.116 (extension 1.5.0)`). The last release is **0.3.116**, with extension **1.5.0**, and the Mac runs it.
