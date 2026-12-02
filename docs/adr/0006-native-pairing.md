@@ -21,7 +21,8 @@ A program that could subvert any of this can already read `config.json` and `pai
 
 - The welcome carries `pairing: { token }` only on the native port (`via === "native"` in `src/bridge.ts`), or from a relaying host to its own extension (`src/hub.ts`, which holds the same `config.json`). Never on the TCP port or the hub socket.
 - The extension keeps the proofs on every connection. A native welcome's proof is checked with the token it hands over; one with neither a token nor a valid proof is refused. A token in a TCP welcome is ignored: never read, saved or trusted.
-- The extension keeps a native token in `chrome.storage.local.nativeToken`. A token pasted into the popup comes first, then `pairing.json`'s, then the native one, so a native token never shadows the other two. A native token that differs from the one saved before replaces it, and the popup says so.
+- Which token a copy uses (the maintainer's order, 2026-12-02): `pairing.json`'s first (the server rewrites that file), then the one the native host handed over, and only without either one pasted into the popup. The extension keeps a native token where the popup keeps a pasted one (`chrome.storage.local.token`): one that differs from the saved token, pasted or handed over before, replaces it, and the popup says the token was updated from the native host. A copy with a `pairing.json` token keeps using it; a native token that differs is only noted.
+- A stale pasted token doesn't keep a copy from pairing: when a TCP hub refuses it (4401) or fails its proof, the next attempt goes to the native host, as for a copy without a token.
 - With no `pairing.json` and no token, the extension tries native first. If that attempt fails before its welcome (the host isn't registered, or `"nativeHost"` is off and it exits at once), it doesn't try again for an hour, or until the pairing changes. Reconnect in the popup, or reloading the extension, tries native again at once (for instance after setup or `config.json` turned the native host on).
 - The token is never logged (`hub.log`, `server.log`) or shown (popup status, errors).
 - When the native host isn't available (off, not registered, or a Windows path a `.bat` can't hold), the fallback is `npx mcp-teams token`, pasted into the popup (Advanced, Pairing token). Setup says so when it can't register the host, and so does the extension's refusal.
@@ -30,4 +31,5 @@ A program that could subvert any of this can already read `config.json` and `pai
 
 - **Retiring `pairing.json` for the sideloaded copy:** not now; it stays as it is. Whether it goes at 0.4.0 is noted on #123.
 - **A one-time pairing code shown in the popup:** friendlier, but more to build; out of scope for #217.
-- **Saving the native token under `token`, in place of the popup's:** it would shadow a sideloaded copy's `pairing.json` for good, for instance when the host reads another `config.json`.
+- **The pasted token first, the native one under its own key:** a stale pasted token would then keep a copy the native host can pair from connecting over TCP for good.
+- **The native token ahead of `pairing.json`:** it would shadow a sideloaded copy's `pairing.json` for good, for instance when the host reads another `config.json`.
