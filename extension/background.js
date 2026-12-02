@@ -1804,7 +1804,8 @@ export const handlers = {
         // The one meeting asked for, read as another account, fails the search (#327). Across
         // meetings, so does a switch since the list was read: no other meeting on it is read as
         // that account (#329). A read that only a renewed session (say, one whose token names no
-        // user) couldn't go on with skips its meeting.
+        // user) couldn't go on with skips its meeting. Only the messages error is checked here:
+        // meetingSessions can't throw TRANSCRIPT_ACCOUNT_CHANGED (transcriptOf does, caught below).
         if (err.message === MESSAGES_ACCOUNT_CHANGED && (meeting || switches !== accountSwitches)) throw err;
         skipped.push({ meeting: info.title, reason: err.message });
         continue;
@@ -1821,7 +1822,8 @@ export const handlers = {
         } catch (err) {
           ctx?.check();
           // A transcript found as one account, read across a switch: the search fails, not skips
-          // it, and nothing more is read as the account switched to (#329).
+          // it, and nothing more is read as the account switched to (#329). Only the transcript
+          // error is checked here: transcriptOf can't throw MESSAGES_ACCOUNT_CHANGED.
           if (err.message === TRANSCRIPT_ACCOUNT_CHANGED) throw err;
           // Throttled (or slowed) past the time this search may take: this transcript and the
           // older ones aren't searched.
