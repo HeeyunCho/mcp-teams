@@ -455,8 +455,10 @@ describe("#217: a copy without pairing.json pairs over native messaging", () => 
     await connected(f);
     expect(f.connectNative).toHaveBeenCalledWith("com.mcp_teams.hub");
     expect(hub.received).toEqual([]);
-    // Where the popup keeps a pasted one (#217: the native host's replaces it).
+    // Where the popup keeps a pasted one (#217: the native host's replaces it), marked as the native
+    // host's so the popup doesn't show it in its field (nor write it back over a newer one).
     expect(f.local.get("token")).toBe(TOKEN);
+    expect(f.local.get("tokenFrom")).toBe("native");
     expect(f.local.has("nativeToken")).toBe(false);
     // The hello went without a proof: Chrome vouches for the extension to its host.
     const hello = f.nativePorts[0].received.find((m) => m.type === "hello");
@@ -526,7 +528,7 @@ describe("#217: a copy without pairing.json pairs over native messaging", () => 
     expect(f.local.has("token")).toBe(false);
   });
 
-  it("#217: a native token that differs from the saved one replaces it; the status says so (until seen), never the token", async () => {
+  it("#217: a native token that differs from the saved one replaces it; the status says so for ten minutes (NOTICE_MS), never the token", async () => {
     const OLD = "an-old-fictional-token";
     pairing({ nativeHost: true });
     const hub = await tcpHub();
@@ -589,6 +591,7 @@ describe("#217: a copy without pairing.json pairs over native messaging", () => 
     await connected(f);
     expect(f.connectNative).toHaveBeenCalledTimes(1);
     expect(f.local.get("token")).toBe(TOKEN);
+    expect(f.local.get("tokenFrom")).toBe("native");
     expect(await notice(f)).toMatch(/pairing token was updated from the native host/i);
     // Replacing the pasted token doesn't drop the connection it came on.
     await stillServes(f.nativePorts[0], "after-replace");
@@ -616,15 +619,29 @@ describe("#217: a copy without pairing.json pairs over native messaging", () => 
 
   it("#217: a TCP welcome that carries a token is ignored: not saved, and its proof still has to check out", async () => {
     const OTHER = "a-tcp-fictional-token";
-    pairing({ token: TOKEN });
+    // No pairing.json token: a token wrongly taken from a TCP welcome would be saved here.
+    pairing(null);
     // Proves the token it hands over, not the extension's: as a program that took the port might.
     const port = await tcpHanding(OTHER, OTHER);
-    const f = createFakeChrome({ local: { port }, nativeHost: pairingHost() });
+    const f = createFakeChrome({ local: { token: TOKEN, port } });
     await start(f);
     await vi.waitFor(async () => expect((await status(f)).lastError).toMatch(/could not prove it is your mcp-teams server/), { timeout: 3_000 });
-    expect(f.connectNative).not.toHaveBeenCalled();
-    expect(f.local.has("token")).toBe(false);
+    expect(f.local.get("token")).toBe(TOKEN);
+    expect(f.local.has("tokenFrom")).toBe(false);
     expect(await statusText(f)).not.toContain(OTHER);
+  });
+
+  it("#217: a TCP hub that refuses the token (4401) names both ways to pair", async () => {
+    pairing({ token: TOKEN });
+    const hub = await tcpHub({ refuseWith: 4401 });
+    const f = createFakeChrome({ local: { port: hub.port } });
+    await start(f);
+    await vi.waitFor(async () => expect((await status(f)).state).toBe("unauthorized"), { timeout: 3_000 });
+    const { lastError } = await status(f);
+    expect(lastError).toMatch(/refused this extension/);
+    expect(lastError).toMatch(/native host/);
+    expect(lastError).toMatch(/Reconnect/);
+    expect(lastError).toMatch(/npx mcp-teams token/);
   });
 
   it("#217: a TCP welcome with a valid proof and another token connects, and that token is not saved", async () => {
