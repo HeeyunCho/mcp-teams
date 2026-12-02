@@ -2454,6 +2454,8 @@ function onPopupMessage(msg, sender, sendResponse) {
   if (sender.id !== chrome.runtime.id || !sender.url?.startsWith(chrome.runtime.getURL("popup.html"))) return;
   if (msg.type === "popup:status") sendResponse({ state, lastError, notice: noticeText(), version: VERSION });
   if (msg.type === "popup:reconnect") {
+    // The user asks: a native host setup or config.json turned on since is tried at once (#217).
+    forgetUnpairedNativeFailure();
     reconnectNow();
     connect().then(() => sendResponse({ state, lastError }));
     return true;
@@ -2646,13 +2648,17 @@ let tcpRefused = false; // a TCP hub said 4403 (use native messaging), until a T
  *
  * That last reason holds only until such an attempt fails before its welcome (the host isn't
  * registered, or "nativeHost" is off and it exits at once): then not again for
- * UNPAIRED_NATIVE_RETRY_MS, or until the pairing changes (onStorageChanged) or the extension starts
- * anew, so a retry every 30 s doesn't start dist/hub.js (and add a hub.log line) every time.
+ * UNPAIRED_NATIVE_RETRY_MS, or until the pairing changes (onStorageChanged), the popup's Reconnect
+ * or the extension starts anew, so a retry every 30 s doesn't start dist/hub.js (and add a hub.log
+ * line) every time.
  */
 function nativeFirst(pairing, secret, canNative, now = Date.now()) {
   const unpairedDue = unpairedNativeFailedAt === null || now - unpairedNativeFailedAt >= UNPAIRED_NATIVE_RETRY_MS;
-  return (pairing?.nativeHost === true || tcpRefused || (!pairing && !secret && unpairedDue)) && canNative;
+  return (pairing?.nativeHost === true || tcpRefused || (unpairedCopy(pairing, secret) && unpairedDue)) && canNative;
 }
+
+/** A copy with neither pairing.json nor a saved token (a web store copy before it pairs, #217). */
+const unpairedCopy = (pairing, secret) => !pairing && !secret;
 
 /** How long a copy without a token waits before it asks a native host that failed it again (#217). */
 export const UNPAIRED_NATIVE_RETRY_MS = 60 * 60_000;
@@ -2664,6 +2670,12 @@ export const UNPAIRED_NATIVE_RETRY_MS = 60 * 60_000;
 let unpairedNativeFailedAt = null;
 const UNPAIRED_NATIVE_KEY = "unpairedNativeFailedAt";
 
+/** A pairing change or the popup's Reconnect: a copy without a token asks the native host again (#217). Touches chrome. */
+function forgetUnpairedNativeFailure() {
+  unpairedNativeFailedAt = null;
+  chrome.storage.session.remove(UNPAIRED_NATIVE_KEY).catch(() => {});
+}
+
 /**
  * The pairing token a native welcome hands over (`pairing: { token }`, #217), or null. Read only for
  * a welcome on the native port: a TCP one's is ignored. Never logged or shown.
@@ -2673,7 +2685,15 @@ function handedToken(welcome) {
   return typeof token === "string" && token.length > 0 ? token : null;
 }
 
-
+/**
+ * What the popup says once a native welcome handed over a token this copy didn't have (#217):
+ * `nativeToken`, the one handed over before; `secret`, the one this copy used.
+ */
+function pairingNotice(nativeToken, secret) {
+  if (nativeToken && secret === nativeToken) return "The pairing token was updated from the native host.";
+  if (!secret) return "Paired through the native host: the pairing token is kept in this browser.";
+  return "The native host's pairing token differs from this copy's own (pasted here or from setup's folder); over the local port this copy still uses its own.";
+}
 
 /**
  * How long a connection attempt waits for its welcome (#195): a native host or a program on the
@@ -2774,7 +2794,7 @@ async function connectTo(fallback) {
   // a token failed (#217): taken here for the same reason.
   const { local, session } = chrome.storage;
   // Native only because this copy has no token at all (#217): its failure is remembered.
-  const unpaired = !pairing && !secret;
+  const unpaired = unpairedCopy(pairing, secret);
   let socket = null;
   if (!fallback && nativeFirst(pairing, secret, canNative)) {
     try {
@@ -2791,7 +2811,7 @@ async function connectTo(fallback) {
   const helloFields = () => ({ nonce, version: VERSION, browser: browserName(), instance, ...(profile ? { profile } : {}), capabilities: CAPABILITIES });
   // Both ways a copy without pairing.json pairs (#217): the native host hands the token over, or it is pasted in by hand.
   const noPairing =
-    "This copy of the extension has no pairing token. With the native host on, `npx mcp-teams setup` registers it and the extension gets the token from it. Otherwise run `npx mcp-teams token` and paste the output into this popup under Advanced, Pairing token.";
+    "This copy of the extension has no pairing token. With the native host on, `npx mcp-teams setup` registers it and the extension gets the token from it: then press Reconnect here (or reload the extension). Otherwise run `npx mcp-teams token` and paste the output into this popup under Advanced, Pairing token.";
   const who = native ? "The native host" : `The program on port ${port || DEFAULT_PORT}`;
   let challenged = false;
   let authed = false;
@@ -2862,13 +2882,7 @@ async function connectTo(fallback) {
           // Kept for the next connections, native or TCP (#217), under its own key: a token pasted into
           // the popup and pairing.json stay first. One handed over before is replaced (Q2).
           if (handed && handed !== secret && handed !== nativeToken) {
-            const text =
-              nativeToken && secret === nativeToken
-                ? "The pairing token was updated from the native host."
-                : !secret
-                  ? "Paired through the native host: the pairing token is kept in this browser."
-                  : "The native host's pairing token differs from this copy's own (pasted here or from setup's folder); over the local port this copy still uses its own.";
-            notice = { text, until: Date.now() + NOTICE_MS };
+            notice = { text: pairingNotice(nativeToken, secret), until: Date.now() + NOTICE_MS };
             local.set({ nativeToken: handed }).catch(() => {});
           }
           // #253: an oid seen since the hello was sent goes now; later ones as they come.
@@ -3149,9 +3163,7 @@ export async function dispatch(msg, send, conn = null) {
 
 function onStorageChanged(changes, area) {
   if (area === "local" && (changes.token || changes.port)) {
-    // A pairing change: a copy without a token asks the native host again (#217).
-    unpairedNativeFailedAt = null;
-    chrome.storage.session.remove(UNPAIRED_NATIVE_KEY).catch(() => {});
+    forgetUnpairedNativeFailure();
     state = "disconnected";
     reconnectNow();
     connect();

@@ -387,11 +387,12 @@ export const TOKEN_FALLBACK =
 /** What setup says about a native host registration (#123): done (ok) and still to do (todo). */
 export function describeNativeHost({ installed, failed = [], missingHub, nonAsciiPath }: InstallResult, node: string = process.execPath): { ok: string[]; todo: string[] } {
   const port = "The extension uses the local port.";
-  if (missingHub) return { ok: [], todo: [`Native host not registered: dist/hub.js is missing (build first: npm run build). ${port}`, TOKEN_FALLBACK] };
-  if (nonAsciiPath !== undefined) return { ok: [], todo: [`Native host not registered: ${nonAsciiPath} has characters a Windows .bat can't hold. ${port}`, TOKEN_FALLBACK] };
+  // Anything not registered: a web store copy then pairs by hand (#217).
+  const withFallback = (todo: string[]) => (todo.length ? [...todo, TOKEN_FALLBACK] : todo);
+  if (missingHub) return { ok: [], todo: withFallback([`Native host not registered: dist/hub.js is missing (build first: npm run build). ${port}`]) };
+  if (nonAsciiPath !== undefined) return { ok: [], todo: withFallback([`Native host not registered: ${nonAsciiPath} has characters a Windows .bat can't hold. ${port}`]) };
   const todos = failed.map((f) => `Native host for ${f.browser} not registered (${f.error}). The extension uses the local port there.`);
   if (!installed.length && !failed.length) todos.push(`Native host not registered: no Chrome or Edge profile found. ${port}`);
-  if (todos.length) todos.push(TOKEN_FALLBACK);
   const okLines = installed.map((i) => {
     const moved = [
       ...(i.nodeWasMissing !== undefined ? [` (it started ${i.nodeWasMissing}, which no longer exists; now ${node})`] : []),
@@ -399,7 +400,7 @@ export function describeNativeHost({ installed, failed = [], missingHub, nonAsci
     ].join("");
     return `Native host ${i.changed ? "registered" : "up to date"} for ${i.browser}: ${i.registryKey ?? i.manifest}${moved}`;
   });
-  return { ok: okLines, todo: todos };
+  return { ok: okLines, todo: withFallback(todos) };
 }
 
 /**
