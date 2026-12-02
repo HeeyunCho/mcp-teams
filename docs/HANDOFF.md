@@ -1,5 +1,44 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-02, Mac, day: #330, #331, #333, #334 merged; 0.3.117 released)
+
+`main` = `30fc8b2` (`chore(release): v0.3.117 (extension 1.6.0)`). The last release is **0.3.117**, with extension **1.6.0**, and the Mac runs it.
+
+**Merged.** Each PR was built test-first by a subagent in its own worktree, red commit first, and had at least one fresh `/code-review` with no blocker left. Each was merged one at a time with `--match-head-commit`.
+
+| PR | Closes | What |
+|---|---|---|
+| #330 (`fe516ca`) | #327 | `get_meeting`, `read_transcript` and `search_transcripts` take the account snapshot before `resolveMeeting` and pass it down to `fetchMessagePages`. The sessions-cache path checks it too. A switch during the meeting lookup fails as account changed, with no page read. |
+| #331 (`ce2b9d3`) | #23 Q1 | CI runs `npm test` on Node 20 and 24, on Linux and Windows: a matrix job `npm-test`. The required check `test` is now a gate job that needs the matrix, has `if: always()`, and fails unless every leg passed. `test-windows` is gone. Releases build on Node 24. `engines` stays `>=20`. `test/unit/nodeVersions.test.ts` pins all of this. |
+| #333 (`3618fff`) | #329 | `transcriptOf` checks the snapshot before the SharePoint request (ahead of any cache lookup) and after it, and fails with its own `TRANSCRIPT_ACCOUNT_CHANGED`. A search across meetings fails as a whole on a real switch, but still skips a meeting when the renewal isn't a switch. |
+| #334 (`1ce93a8`) | #217 | Native pairing for a web store copy. The token travels only over the native stdio port, or in a relayed native hello. Order: `pairing.json`, then the token native handed over, then a pasted token. A differing native token replaces a pasted one (`tokenFrom: "native"`). An unpaired copy waits 1 h after a failed native attempt, and Reconnect retries at once. The trust argument is in ADR 0006. |
+
+**Notes:**
+- **Combined tests before the second merge:** for #324/#325 and #333/#334, the overlapping tests ran on `main` plus the second PR in a temporary worktree before that PR was merged. That's because CI tests each PR only against the `main` it was opened on.
+- **#217's manual check stays with the maintainer:** a web store copy on a clean profile with no `pairing.json` should connect natively, then over TCP after the host is disabled.
+- **The 0.3.117 release** (run 46882341984, `level=auto`) shipped #330, #333 and #334. The extension went 1.5.0 → 1.6.0, because #334 is a `feat:` under `extension/`.
+
+**Decided this session:**
+- **#23 Q2:** checked live, read-only, with counts only, through `readMessages` because `probe` is off in that browser. 106 of 106 chatsvc message ids across 3 chats exactly equal `originalarrivaltime` in ms, so `msOfKey` needs no change.
+- **#23 Q3:** channel features are recorded as tested against fakes only, an accepted unknown (#328, merged as `33fb30b`, in the README and `docs/testing.md`).
+- **#217:** four decisions, plus a Q2 refinement (native replaces a pasted token).
+- **#332 (b):** after a renewal whose token names no user, `search_transcripts` across meetings stops, returns what it found with a `stoppedBy` reason, and reads nothing more with that session. It's now `ready-for-agent`.
+- **#335:** a read-only live check (counts only) of how often real tokens name no user. It decides #332's wider option (c). `needs-triage`.
+
+**The Mac runs 0.3.117.** `npm i -g` ran at 12:40:47Z. At 12:40:48Z the manager restarted `teams` ("launch target changed", 34399 → **47766**). `get_version` shows server 0.3.117, extension **1.6.0**, `restartNeeded: false`. The Teams tab had made no call since the extension reloaded, so the session wasn't captured yet: click into the tab.
+
+**Cleanup:** every agent worktree and PR branch from this session is removed. Only the main checkout is left.
+
+**Plan page:** updated. #327 and #329 are closed. #23 Q1 is done in #331. #217 is merged and waits on the release and the web store check. #332 and #335 are added.
+
+**Next:**
+- #332, test-first.
+- #335's live check, which needs the maintainer's OK.
+- The live look at the edit-before-send window (#319).
+- #217's web store check.
+- Update the Windows PC to 0.3.117 with extension 1.6.0.
+- Remaining plan decisions: #35.
+
 ## Resume here (session of 2026-12-02, Mac, early morning: 0.3.115 and 0.3.116 released; #183 and #77 closed)
 
 `main` = `3e977dc` (`chore(release): v0.3.116 (extension 1.5.0)`). The last release is **0.3.116**, with extension **1.5.0**, and the Mac runs it.
