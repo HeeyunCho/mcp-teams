@@ -23,18 +23,21 @@ afterEach(async () => {
 });
 
 /**
- * A worker whose pairing.json turns the native host on, connected through dist/hub.js. Its hosts
+ * A worker whose pairing.json turns the native host on (pairingFile false: none, as a store install,
+ * #217), connected through dist/hub.js. Its hosts
  * keep the real heartbeat (20 s): these tests don't check pings, and at the harness's 200 ms a host
  * busy for two of them on a loaded machine drops a connection the test still uses (#145, #149).
  */
-async function nativeWorker(harness: NonNullable<typeof h>): Promise<FakeChrome> {
+async function nativeWorker(harness: NonNullable<typeof h>, { pairingFile = true }: { pairingFile?: boolean } = {}): Promise<FakeChrome> {
   hosts = chromeNativeHost(harness.home, harness.socket, REAL_HEARTBEAT);
-  const fake = createFakeChrome({ nativeHost: hosts.attach });
+  // Without pairing.json (a store install, #217), a TCP fallback must not reach a real mcp-teams
+  // on the default port: port 1, where nothing listens.
+  const fake = createFakeChrome({ nativeHost: hosts.attach, ...(pairingFile ? {} : { local: { port: 1 } }) });
   const worker = await loadWorker(fake);
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
-      if (url !== "chrome-extension://fake-extension-id/pairing.json") throw new TypeError("Failed to fetch");
+      if (url !== "chrome-extension://fake-extension-id/pairing.json" || !pairingFile) throw new TypeError("Failed to fetch");
       return new Response(JSON.stringify({ token: TOKEN, nativeHost: true }), { status: 200 });
     }),
   );
@@ -68,5 +71,30 @@ describe("#123: the extension worker and the native host", { timeout: 30_000 }, 
     const server = await h.server();
     await until(() => server.extensions.length === 2, 5_000, "both browsers");
     expect(server.extensions.map((e) => e.transport)).toEqual(["native", "native"]);
+  });
+});
+
+describe("#217: a copy without pairing.json gets the pairing token from the real native host", { timeout: 30_000 }, () => {
+  it("#217: served directly: the worker connects natively, keeps the token, and hub.log never holds it", async () => {
+    h = await nativeHarness();
+    const fake = await nativeWorker(h, { pairingFile: false });
+    expect(fake.local.get("token")).toBe(TOKEN);
+    expect(openedSockets).toEqual([]);
+    const server = await h.server();
+    await until(() => server.connected, 5_000, "the server sees the extension");
+    await expect(server.call("status", {}, 5_000)).resolves.toEqual(expect.any(Object));
+    expect(h.logText()).not.toContain(TOKEN);
+    expect(JSON.stringify(await fake.pageMessage("popup.html", { type: "popup:status" }))).not.toContain(TOKEN);
+  });
+
+  it("#217: relayed: the relaying host hands the token over with the welcome it passes on", async () => {
+    h = await nativeHarness();
+    await h.host({ browser: "Edge", instance: "profile-2", env: REAL_HEARTBEAT });
+    const fake = await nativeWorker(h, { pairingFile: false });
+    expect(fake.local.get("token")).toBe(TOKEN);
+    const server = await h.server();
+    await until(() => server.extensions.length === 2, 5_000, "both browsers");
+    expect(server.extensions.map((e) => e.transport)).toEqual(["native", "native"]);
+    expect(h.logText()).not.toContain(TOKEN);
   });
 });

@@ -31,6 +31,13 @@ vi.mock("../src/config.js", async (original) => ({
   loadConfig: () => ({ token: "fake-token", nativeHost: doubles.nativeHost }),
 }));
 
+/**
+ * #217: what setup adds when the native host couldn't be registered: a copy of the extension
+ * without pairing.json (a web store install) gets the pairing token by hand then.
+ */
+const TOKEN_FALLBACK =
+  "Without the native host, a copy of the extension installed from a web store gets no pairing token by itself: run `npx mcp-teams token` and paste the output into the extension's popup (Advanced, Pairing token).";
+
 describe("#123: describeNativeHost (what setup says)", () => {
   const NODE = "C:\\nodejs\\node.exe";
   const install = { browser: "Chrome" as const, manifest: "C:\\x\\com.mcp_teams.hub.json", hostLauncher: "C:\\x\\mcp-teams-hub.bat", registryKey: "HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.mcp_teams.hub" };
@@ -57,18 +64,24 @@ describe("#123: describeNativeHost (what setup says)", () => {
   it("#123: a path a .bat can't hold: nothing registered, and the extension uses the port", () => {
     expect(describeNativeHost({ installed: [], nonAsciiPath: "D:\\도구\\node.exe" }, NODE)).toEqual({
       ok: [],
-      todo: ["Native host not registered: D:\\도구\\node.exe has characters a Windows .bat can't hold. The extension uses the local port."],
+      todo: ["Native host not registered: D:\\도구\\node.exe has characters a Windows .bat can't hold. The extension uses the local port.", TOKEN_FALLBACK],
     });
   });
 
   it("#123: dist/hub.js missing, no browser profile, or a failure: said, with the port as the way the extension connects", () => {
     expect(describeNativeHost({ installed: [], missingHub: true }, NODE).todo).toEqual([
       "Native host not registered: dist/hub.js is missing (build first: npm run build). The extension uses the local port.",
+      TOKEN_FALLBACK,
     ]);
-    expect(describeNativeHost({ installed: [] }, NODE).todo).toEqual(["Native host not registered: no Chrome or Edge profile found. The extension uses the local port."]);
+    expect(describeNativeHost({ installed: [] }, NODE).todo).toEqual(["Native host not registered: no Chrome or Edge profile found. The extension uses the local port.", TOKEN_FALLBACK]);
     expect(describeNativeHost({ installed: [], failed: [{ browser: "Edge", error: "Access is denied." }] }, NODE).todo).toEqual([
       "Native host for Edge not registered (Access is denied.). The extension uses the local port there.",
+      TOKEN_FALLBACK,
     ]);
+  });
+
+  it("#217: registered everywhere it was tried: no word of the token fallback", () => {
+    expect(describeNativeHost({ installed: [{ ...install, changed: true }] }, NODE).todo).toEqual([]);
   });
 });
 
@@ -123,6 +136,7 @@ describe("#123: setup and the nativeHost switch", () => {
     expect(await setup(connected(), "0.0.0", { yes: true })).toBe(true);
     expect(lines.filter((l) => /native host/i.test(l))).toEqual([
       "→ Native host not registered: dist/hub.js is missing (build first: npm run build). The extension uses the local port.",
+      `→ ${TOKEN_FALLBACK}`,
     ]);
     expect(regCalls()).toEqual([]);
   });
