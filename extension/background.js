@@ -1812,9 +1812,15 @@ export const handlers = {
         // The one meeting asked for, read as another account, fails the search (#327). Across
         // meetings, so does a switch since the list was read: no other meeting on it is read as
         // that account (#329). A read that only a renewed session (say, one whose token names no
-        // user) couldn't go on with skips its meeting. Only the messages error is checked here:
-        // meetingSessions can't throw TRANSCRIPT_ACCOUNT_CHANGED (transcriptOf does, caught below).
-        if (err.message === MESSAGES_ACCOUNT_CHANGED && (meeting || switches !== accountSwitches)) throw err;
+        // user) couldn't go on with stops the search (#332): which account that session reads as
+        // is unknown, so no other meeting's chat or transcript is read with it, and what was found
+        // so far is returned. Only the messages error is checked here: meetingSessions can't throw
+        // TRANSCRIPT_ACCOUNT_CHANGED (transcriptOf does, caught below).
+        if (err.message === MESSAGES_ACCOUNT_CHANGED) {
+          if (meeting || switches !== accountSwitches) throw err;
+          stoppedBy = "account unknown";
+          break;
+        }
         skipped.push({ meeting: info.title, reason: err.message });
         continue;
       }
@@ -1869,6 +1875,11 @@ export const handlers = {
       ];
       notes.push(
         `Stopped at ${SEARCH_REQUEST_BUDGET} Teams requests, the most one search across meetings makes: ${parts.join(" and ")} weren't searched. To search them, search one meeting with \`meeting\` (list_meetings lists them), or search again within a minute: what this search read is cached until then, so the next one gets further.`,
+      );
+    }
+    if (stoppedBy === "account unknown") {
+      notes.push(
+        `Stopped at "${list[searched - 1].title}": Teams renewed its session with one whose token names no user, so which account it reads as is unknown, and nothing more was read with it${notSearched ? ` (${notSearched} older meeting${notSearched === 1 ? "" : "s"} with a transcript weren't searched)` : ""}. Search again in a moment, once Teams has a session for the account again.`,
       );
     }
     if (chatsCut.length) {
