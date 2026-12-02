@@ -2548,8 +2548,8 @@ export function stopReconnecting() {
 
 /**
  * This folder's pairing.json ({ token, nativeHost }), which servers and setup write into the
- * installed copy; null without one. The pairing token is one saved under Advanced, else its
- * token. `nativeHost: true` while config.json turns the native host on (#123).
+ * installed copy; null without one. Its token comes before a saved one (#217, see connectTo).
+ * `nativeHost: true` while config.json turns the native host on (#123).
  */
 async function pairingFile() {
   try {
@@ -2652,8 +2652,8 @@ let tcpRefused = false; // a TCP hub said 4403 (use native messaging), until a T
  * or the extension starts anew, so a retry every 30 s doesn't start dist/hub.js (and add a hub.log
  * line) every time.
  */
-function nativeFirst(pairing, secret, canNative, now = Date.now()) {
-  const unpairedDue = unpairedNativeFailedAt === null || now - unpairedNativeFailedAt >= UNPAIRED_NATIVE_RETRY_MS;
+function nativeFirst(pairing, secret, canNative) {
+  const unpairedDue = unpairedNativeFailedAt === null || Date.now() - unpairedNativeFailedAt >= UNPAIRED_NATIVE_RETRY_MS;
   return (pairing?.nativeHost === true || tcpRefused || (unpairedCopy(pairing, secret) && unpairedDue)) && canNative;
 }
 
@@ -2662,6 +2662,13 @@ function nativeFirst(pairing, secret, canNative, now = Date.now()) {
  * a TCP hub refused (a stale one pasted into the popup must not keep it from pairing).
  */
 const unpairedCopy = (pairing, secret) => !pairing?.token && (!secret || tcpPairingFailed);
+
+/**
+ * Both ways a copy pairs without pairing.json (#217, Q4), for the refusals that need a token: the
+ * native host hands it over, or it is pasted in by hand.
+ */
+const PAIR_BOTH_WAYS =
+  "With the native host on, `npx mcp-teams setup` registers it and the extension gets the token from it: then press Reconnect here (or reload the extension). Otherwise run `npx mcp-teams token` and paste the output into this popup under Advanced, Pairing token.";
 
 /** A TCP hub refused this copy's saved token (4401) or failed its own proof; until a welcome proves (#217). */
 let tcpPairingFailed = false;
@@ -2805,8 +2812,8 @@ async function connectTo(fallback) {
   // Where a token the native host hands over is kept, and when a native attempt of a copy without
   // a token failed (#217): taken here for the same reason.
   const { local, session } = chrome.storage;
-  // Native only because this copy has no token at all (#217): its failure is remembered.
-  const unpaired = unpairedCopy(pairing, secret);
+  // Native only because this copy has no usable token (#217): a failure of that attempt is remembered.
+  const pairsOnlyByNative = unpairedCopy(pairing, secret);
   let socket = null;
   if (!fallback && nativeFirst(pairing, secret, canNative)) {
     try {
@@ -2823,7 +2830,7 @@ async function connectTo(fallback) {
   const helloFields = () => ({ nonce, version: VERSION, browser: browserName(), instance, ...(profile ? { profile } : {}), capabilities: CAPABILITIES });
   // Both ways a copy without pairing.json pairs (#217): the native host hands the token over, or it is pasted in by hand.
   const noPairing =
-    "This copy of the extension has no pairing token. With the native host on, `npx mcp-teams setup` registers it and the extension gets the token from it: then press Reconnect here (or reload the extension). Otherwise run `npx mcp-teams token` and paste the output into this popup under Advanced, Pairing token.";
+    `This copy of the extension has no pairing token. ${PAIR_BOTH_WAYS}`;
   const who = native ? "The native host" : `The program on port ${port || DEFAULT_PORT}`;
   let challenged = false;
   let authed = false;
@@ -2888,25 +2895,28 @@ async function connectTo(fallback) {
         // #217: only the native port may hand over the pairing token (Chrome opened it to the host its
         // manifest names, for this extension alone); one in a TCP welcome is ignored. The welcome still
         // has to prove the nonce, with the token it hands over.
-        const handed = native ? handedToken(msg) : null;
-        const key = handed ?? secret;
+        const nativeToken = native ? handedToken(msg) : null;
+        // The token the welcome's proof is checked with, and this connection's from then on.
+        const provenToken = nativeToken ?? secret;
         checking = (async () => {
-          if (!key || msg.proof !== (await teams.pairingProof(key, "server", nonce))) return notProven();
+          if (!provenToken || msg.proof !== (await teams.pairingProof(provenToken, "server", nonce))) return notProven();
           if (ws !== socket || socket.readyState !== WebSocket.OPEN) return; // a newer connection's state stays
           authed = true;
           clearTimeout(welcomeTimer);
           // Kept for the next connections, native or TCP (#217), replacing a saved one (pasted or handed
           // over before); a pairing.json token stays first.
           tcpPairingFailed = false;
-          if (handed && handed !== secret) {
+          if (nativeToken && nativeToken !== secret) {
             notice = { text: pairingNotice(pairing, secret), until: Date.now() + NOTICE_MS };
             if (!pairing?.token) {
-              savedByWorker = handed;
-              local.set({ token: handed }).catch(() => {});
+              savedByWorker = nativeToken;
+              // Marked as the native host's: the popup leaves it out of its field (and so never writes it back).
+              local.set({ token: nativeToken, tokenFrom: "native" }).catch(() => {});
             }
           }
-          // #253: an oid seen since the hello was sent goes now; later ones as they come.
-          profileLink = { socket, secret: key, sent: profile };
+          // #253: an oid seen since the hello was sent goes now; later ones as they come. `sent` was
+          // keyed with the token the hello knew, so a new token makes tellProfile send the profile again.
+          profileLink = { socket, secret: provenToken, sent: profile };
           void tellProfile();
           state = "connected";
           lastError = null;
@@ -2949,7 +2959,7 @@ async function connectTo(fallback) {
       if (dropped) return void connect();
       // No native host here, or it failed before its welcome: the TCP port, at once (native is
       // tried again on the next connect; for a copy without a token, not for a while: #217).
-      if (unpaired) {
+      if (pairsOnlyByNative) {
         unpairedNativeFailedAt = Date.now();
         session.set({ [UNPAIRED_NATIVE_KEY]: unpairedNativeFailedAt }).catch(() => {});
       }
@@ -2982,7 +2992,7 @@ async function connectTo(fallback) {
       // The hub refused this copy's token: it may be stale, so the native host may pair it (#217).
       tcpPairingFailed = true;
       state = "unauthorized";
-      setError("The MCP server refused this extension. Run `npx mcp-teams setup` and load the extension from the folder it shows.");
+      setError(`The MCP server refused this extension's pairing token. ${PAIR_BOTH_WAYS}`);
     } else {
       state = "disconnected";
     }

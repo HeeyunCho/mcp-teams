@@ -59,7 +59,7 @@ One hub giving its place to a newer one without failing the calls it has in flig
 _Avoid_: takeover, failover, step-down
 
 **Pairing token**:
-The secret in `config.json` that the servers, the native host and the extension prove to each other they know (never sent over the port or the hub socket). The sideloaded copy reads it from `pairing.json`; a web store copy gets it from the native host's welcome, or pasted into the popup from `npx mcp-teams token` ([ADR 0006](docs/adr/0006-native-pairing.md)).
+The secret in `config.json` that the servers, the native host and the extension prove to each other they know. How a copy of the extension gets it: [ADR 0006](docs/adr/0006-native-pairing.md).
 _Avoid_: auth token, API key, password
 
 ### The extension
