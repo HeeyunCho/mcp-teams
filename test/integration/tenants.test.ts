@@ -1024,14 +1024,19 @@ describe("77.3: what a 401 and an account switch make the worker read again", ()
     expect(fake.sent.map(tenantOf)).not.toContain("b");
   });
 
-  it("#329: with no switch, a 401 on the first meeting's chat renewed with a session naming no user skips that meeting and searches on", async () => {
-    // Not a switch: the read can't go on as the user it began as, so that meeting is skipped as
-    // before, and the search doesn't fail.
+  it("#332: with no switch, a 401 on the first meeting's chat renewed with a session naming no user stops the search: it returns what it found, stoppedBy \"account unknown\", and reads nothing more with that session", async () => {
+    // Not a switch, so the search doesn't fail (#329); but which account the renewed session
+    // reads as is unknown, so no other meeting's chat or transcript is read with it.
     const { fake, worker, switched } = await twoMeetings("renewal");
     const r = await searchAll(worker);
     expect(switched()).toBe(false);
-    expect(r.skipped).toEqual([{ meeting: "Contoso review", reason: expect.stringMatching(CHANGED) }]);
-    expect((r.results as { meeting: string }[]).map((x) => x.meeting)).toEqual(["Contoso retro"]);
+    expect(r.stoppedBy).toBe("account unknown");
+    expect(r.results).toEqual([]);
+    expect(r.skipped).toBeUndefined();
+    expect(r.notSearched).toBe(1);
+    expect(r.note).toMatch(/names no user/);
+    expect(meeting2Reads(fake, 0)).toEqual([]);
+    expect(transcriptReads(fake, 0)).toEqual([]);
     expect(fake.sent.map(tenantOf)).not.toContain("b");
   });
 });
