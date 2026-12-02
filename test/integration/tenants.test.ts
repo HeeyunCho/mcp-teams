@@ -780,4 +780,72 @@ describe("77.3: what a 401 and an account switch make the worker read again", ()
     expect(listReads(fake, at).map(tenantOf)).toEqual([as]);
     expect(meetingReads(fake, at).map(accountOf)).toEqual([as]);
   });
+
+  // #327: get_meeting, read_transcript and search_transcripts (of one meeting) look the meeting
+  // up in the chat list before its calls are read. A meeting looked up as tenant a is never read as b.
+  const CHANGED = /account changed while messages were read/;
+  const MEETING_CALLS = {
+    getMeeting: (w: Worker) => w.handlers.getMeeting({ meeting: MEETING }),
+    readTranscript: (w: Worker) => w.handlers.readTranscript({ meeting: MEETING }),
+    searchTranscripts: (w: Worker) => w.handlers.searchTranscripts({ meeting: MEETING, query: "plan" }),
+  };
+  type MeetingCall = keyof typeof MEETING_CALLS;
+  const CALL_NAMES = Object.keys(MEETING_CALLS) as MeetingCall[];
+
+  /**
+   * Signed in as tenant a. The first time the chat list is read as a, Teams switches to b before
+   * it answers, and `meanwhile` (if given) runs then, as b.
+   */
+  async function switchDuringLookup(meanwhile?: (worker: Worker) => Promise<unknown>) {
+    let switched = false;
+    const base = services(() => undefined);
+    const fake = createFakeChrome({
+      captured: [],
+      services: {
+        ...base,
+        csa: async (req: SentRequest) => {
+          if (!switched && tenantOf(req) === "a") {
+            switched = true;
+            for (const s of ["csa", "chatsvc", "mt"] as const) await teamsRequest(fake, s, "b");
+            await meanwhile?.(worker);
+          }
+          return base.csa(req);
+        },
+      },
+    });
+    const worker = await loadWorker(fake);
+    worker.registerListeners();
+    for (const s of ["csa", "chatsvc", "mt"] as const) await teamsRequest(fake, s, "a");
+    return { fake, worker, switched: () => switched };
+  }
+
+  it.each(CALL_NAMES)("#327: %s with no switch reads the meeting's calls as tenant a and answers", async (name) => {
+    const fake = createFakeChrome({ captured: [], services: services(() => undefined) });
+    const worker = await loadWorker(fake);
+    worker.registerListeners();
+    for (const s of ["csa", "chatsvc", "mt"] as const) await teamsRequest(fake, s, "a");
+    const r = (await MEETING_CALLS[name](worker)) as Record<string, unknown>;
+    expect(meetingReads(fake, 0).map(tenantOf)).toEqual(["a"]);
+    if (name === "getMeeting") expect(r.sessionCount).toBe(1);
+    if (name === "readTranscript") expect(r.transcript).toMatch(/The plan for the review, point 0/);
+    if (name === "searchTranscripts") expect(r.results).toHaveLength(1);
+  });
+
+  it.each(CALL_NAMES)("#327: Teams switches to tenant b while %s looks the meeting up: it fails as account changed and reads no page of the meeting chat", async (name) => {
+    const { fake, worker, switched } = await switchDuringLookup();
+    await expect(MEETING_CALLS[name](worker)).rejects.toThrow(CHANGED);
+    expect(switched()).toBe(true);
+    expect(meetingReads(fake, 0)).toEqual([]);
+    expect(transcriptReads(fake, 0)).toEqual([]);
+  });
+
+  it.each(CALL_NAMES)("#327: Teams switches to tenant b while %s looks the meeting up, and b's calls are cached meanwhile: it fails as account changed", async (name) => {
+    // Another get_meeting, made as b after the switch, reads b's calls of the meeting and caches them.
+    const { fake, worker, switched } = await switchDuringLookup((w) => MEETING_CALLS.getMeeting(w));
+    await expect(MEETING_CALLS[name](worker)).rejects.toThrow(CHANGED);
+    expect(switched()).toBe(true);
+    // Only the other get_meeting read the meeting chat (as b); this call read it from the cache, and no transcript.
+    expect(meetingReads(fake, 0).map(tenantOf)).toEqual(["b"]);
+    expect(transcriptReads(fake, 0)).toEqual([]);
+  });
 });
