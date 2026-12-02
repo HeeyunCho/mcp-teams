@@ -378,11 +378,11 @@ async function connectExtension(bridge: ExtensionBridge, serverVersion: string, 
 // ------------------------------------------------------------------ native host
 
 /**
- * #217: the other way a copy without pairing.json (a web store install) pairs, when the native host,
- * which would hand it the token, isn't registered.
+ * #217: the other way a web store copy (no pairing.json) pairs, when the native host, which would
+ * hand it the token, isn't registered.
  */
-const TOKEN_FALLBACK =
-  "Without the native host, a copy of the extension installed from a web store gets no pairing token by itself: run `npx mcp-teams token` and paste the output into the extension's popup (Advanced, Pairing token).";
+export const TOKEN_FALLBACK =
+  "Without the native host, a web store copy of the extension gets no pairing token by itself: run `npx mcp-teams token` and paste the output into the extension's popup (Advanced, Pairing token).";
 
 /** What setup says about a native host registration (#123): done (ok) and still to do (todo). */
 export function describeNativeHost({ installed, failed = [], missingHub, nonAsciiPath }: InstallResult, node: string = process.execPath): { ok: string[]; todo: string[] } {

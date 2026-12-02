@@ -1,0 +1,33 @@
+---
+status: accepted
+date: 2026-12-02
+---
+
+# A web store copy gets the pairing token from the native host
+
+The extension and the server prove to each other that they know the pairing token (`proof()` in `src/bridge.ts`). The sideloaded copy reads the token from `pairing.json`, which setup and the server write into its folder. A web store copy has no such file and can't get one: its folder is inside the browser profile, is replaced on every update, and isn't ours to write. Without a token it could connect over neither transport. From #217 the native host hands the token over. The maintainer chose this on 2026-12-02 (#217, Q1 to Q4).
+
+## Why the native port may carry the token
+
+Handing the token over that port is no weaker than `pairing.json` (0600 in your home) or `config.json` (0600):
+
+- The browser starts `com.mcp_teams.hub` only for an extension listed in the host manifest's `allowed_origins` (the trusted ids, [extension-ids.md](../extension-ids.md)), and `dist/hub.js` checks that origin again.
+- Setup writes that manifest into your own browser profile folder (on Windows behind an `HKCU` key, the manifest in `%LOCALAPPDATA%\mcp-teams`), and the host launcher with mode 0700. Only you, or an administrator, can change which program the browser starts.
+- The channel is the stdio pipe the browser opened between the two. Nothing else on the computer can read it.
+
+A program that could subvert any of this can already read `config.json` and `pairing.json`.
+
+## The rules
+
+- The welcome carries `pairing: { token }` only on the native port (`via === "native"` in `src/bridge.ts`), or from a relaying host to its own extension (`src/hub.ts`, which holds the same `config.json`). Never on the TCP port or the hub socket.
+- The extension keeps the proofs on every connection. A native welcome's proof is checked with the token it hands over; one with neither a token nor a valid proof is refused. A token in a TCP welcome is ignored: never read, saved or trusted.
+- The extension keeps a native token in `chrome.storage.local.nativeToken`. A token pasted into the popup comes first, then `pairing.json`'s, then the native one, so a native token never shadows the other two. A native token that differs from the one saved before replaces it, and the popup says so.
+- With no `pairing.json` and no token, the extension tries native first. If that attempt fails before its welcome (the host isn't registered, or `"nativeHost"` is off and it exits at once), it doesn't try again for an hour, or until the pairing changes or the extension starts anew.
+- The token is never logged (`hub.log`, `server.log`) or shown (popup status, errors).
+- When the native host isn't available (off, not registered, or a Windows path a `.bat` can't hold), the fallback is `npx mcp-teams token`, pasted into the popup (Advanced, Pairing token). Setup says so when it can't register the host, and so does the extension's refusal.
+
+## Considered
+
+- **Retiring `pairing.json` for the sideloaded copy:** not now; it stays as it is. Whether it goes at 0.4.0 is noted on #123.
+- **A one-time pairing code shown in the popup:** friendlier, but more to build; out of scope for #217.
+- **Saving the native token under `token`, in place of the popup's:** it would shadow a sideloaded copy's `pairing.json` for good, for instance when the host reads another `config.json`.

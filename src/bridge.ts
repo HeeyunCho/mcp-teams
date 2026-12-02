@@ -1267,7 +1267,7 @@ export class ExtensionBridge {
         const welcome = {
           ...(typeof msg.nonce === "string" ? { proof: proof(this.token, proofRole("server", via), msg.nonce) } : {}),
           // #217: the native port hands the extension the pairing token, so a copy without
-          // pairing.json (a web store install) can pair. Only there: Chrome opened that pipe to an
+          // pairing.json (a web store copy) can pair. Only there: Chrome opened that pipe to an
           // extension whose id the host manifest allows (and dist/hub.js checked it), and nothing
           // else can read it. Never on the TCP port or the hub socket (a relaying host adds it for
           // its own extension, see src/hub.ts). Never logged.
