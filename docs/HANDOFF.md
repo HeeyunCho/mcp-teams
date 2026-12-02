@@ -1,5 +1,37 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-02, Mac, early morning: 0.3.115 and 0.3.116 released; #183 and #77 closed)
+
+`main` = `3e977dc` (`chore(release): v0.3.116 (extension 1.5.0)`). The last release is **0.3.116**, with extension **1.5.0**, and the Mac runs it.
+
+- **0.3.115** (run 46756273546, `level=auto`; the extension stayed at 1.4.0) shipped two Dependabot PRs. Each was reviewed by a subagent, then merged one at a time:
+  - **#321, `ws` 8.22.0 → 8.23.0:** a security fix for a remote out-of-memory attack by ping flooding (`maxPendingAutoPongs`). It has no breaking changes, and the private `_receiver._maxPayload` the hub sets is unchanged.
+  - **#322, `cross-spawn` 7.1.2:** a test-only, indirect dependency. Its Windows quoting fixes don't touch our one use, which passes its arguments as an array.
+- **#183 decided item by item on 2026-12-01**, with the maintainer. It's now closed, with the decisions table in its closing comment.
+  - **Items 1 and 4 stay as they are.** Item 1 keeps the five unsure checks, and every new send path needs its own unsure → refused test. Item 4 keeps one `OLD_TOKEN_WINDOW_MS`.
+  - **#324, items 2 and 3,** merged as `151d696`:
+    - `READS` (now including `probe`) and `NOT_READS` are exported. `test/integration/readsList.test.ts` checks that every handler is in exactly one.
+    - `sendTo(…, ctx, { wait, repeatable, cap, recheck })` passes the capture, not its `oid`. No behaviour change.
+  - **#325, item 5,** merged as `4df559d`: a `read_messages` cursor carries a keyed HMAC **account tag**.
+    - The **cursor key** is 32 random bytes in `chrome.storage.session`, and the tag is the first 16 bytes of HMAC-SHA-256 of the `oid`.
+    - Refused: another account, a key from before a browser or extension restart, no tag, a tampered tag, or no account known yet. Each page's session (`cap.oid`) must also be the tagged account, which refuses tokens that name no user.
+    - The work is split into a red commit (`f2edab9`, 16 failing tests) and the fix. The first review's send-safety point (check each page's session) was fixed, and a fresh re-review found no blockers.
+    - `test/helpers/fakeChrome.ts` gained an opt-in `namedSessions` option: preset tokens that name `ME_OID`.
+  - Before merging #325 on top of #324, the overlapping tests passed on the two combined (9 files, 191 tests) in a temporary worktree.
+- **#77 closed:** the first-page switch check and the three #141 test nits were already done in #302 (0.3.108, checked against `main`), and #325 did the cursor item. Its closing comment lists the known gaps that remain:
+  - SharePoint 401s don't recapture.
+  - A token without an `oid` never counts as a switch.
+  - `get_meeting`'s `readSessions` may have the same lookup gap.
+- **0.3.116** (run 46816656150, `level=auto`) shipped #324 and #325. **The extension is 1.5.0, not 1.4.1:** `feat(extension):` bumps the extension's minor version, since that line is past 1.0. The server stays a patch on 0.x.
+- **The Mac runs 0.3.116.** `npm i -g` ran at 05:32:31Z. At 05:32:46Z the manager restarted `teams` ("launch target changed", 64224 → **34399**), and `get_version` shows server 0.3.116, extension **1.5.0**, `restartNeeded: false`.
+- **Cleanup:** both agent worktrees (`agent-aeca376a…`, `agent-a7a6a1aa…`), their local branches and the two PR branches are removed.
+- **Plan page:** #183 is decided and ticked, with its table row updated. #317, #319 and #321/#322 are marked released.
+
+**Next:**
+- A live look at editing in the send window (#319): send to someone, edit, then Send.
+- Update the Windows PC to 0.3.116 with extension 1.5.0.
+- The plan page's remaining decisions: #35, #23 and #217.
+
 ## Resume here (session of 2026-12-01, Mac, night: #318 and #320 merged; 0.3.114 released by hand)
 
 `main` = `d470ae5` (`chore(release): v0.3.114 (extension 1.4.0)`). Neither merge started a release run. **0.3.114** (extension **1.4.0**) was then the first release cut by hand: `level=auto`, run 46752042968, all steps green, including "Check the last release" (the npm step no test covers). npm showed it as `latest` about 3 minutes after the publish step.
