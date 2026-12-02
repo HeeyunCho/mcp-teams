@@ -62,13 +62,15 @@ In Claude Code, a skill's name is the server's name followed by the skill's: wit
 | | mcp-teams | Microsoft 365 connector |
 |---|---|---|
 | Setup | Your browser session; no admin involvement | A Microsoft Entra Global Administrator must consent for the tenant; write tools need an admin to turn them on |
-| Read chats, channels, search | Yes | Yes |
+| Read chats, channels, search | Yes (channels: tested against fakes only, see below) | Yes |
 | Send, reply, start 1:1 and group chats | Yes, after you click Send in a confirmation window | Yes, if an admin allows it ("Ask" per send) |
 | Meeting transcripts | Read with speakers and timestamps, page through long ones, search across meetings | Read |
 | Attendance | Who joined each call, from the meeting chat | Yes, from Teams attendance reports |
 | AI meeting recap | No | Yes, with a Copilot or Teams Premium license |
 | Works when Conditional Access blocks cloud apps | Yes: requests come from your browser | No, if the policy blocks Anthropic's servers |
 | AI apps | Claude Code, Claude Desktop, Cursor, VS Code, Windsurf, Gemini CLI, Antigravity CLI, Codex | Claude only |
+
+Channel features (channels in `list_teams`, reading a channel, a post's thread with `reply_to`, posting to a channel with `subject`) are tested against fakes only. They have never run against real Teams, because the maintainer's account is in no teams (#23). Chats, meetings, transcripts and search are checked live.
 
 ### Sending needs your click, with two exceptions
 
