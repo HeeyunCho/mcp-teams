@@ -848,4 +848,114 @@ describe("77.3: what a 401 and an account switch make the worker read again", ()
     expect(meetingReads(fake, 0).map(tenantOf)).toEqual(["b"]);
     expect(transcriptReads(fake, 0)).toEqual([]);
   });
+
+  // #329: the transcript is fetched with the browser's SharePoint session, which follows the
+  // signed-in account. A transcript link found as tenant a is never fetched, or answered, as b.
+  const TRANSCRIPT_CALLS = ["readTranscript", "searchTranscripts"] as const;
+
+  it.each(TRANSCRIPT_CALLS)("#329: Teams switches to tenant b while %s fetches the meeting's transcript: it fails as account changed and returns no transcript", async (name) => {
+    let switched = false;
+    const base = services(() => undefined);
+    const fake = createFakeChrome({
+      captured: [],
+      services: {
+        ...base,
+        // Teams switches to b before SharePoint answers.
+        sharepoint: async (req: SentRequest) => {
+          if (!switched) {
+            switched = true;
+            for (const s of ["csa", "chatsvc", "mt"] as const) await teamsRequest(fake, s, "b");
+          }
+          return base.sharepoint(req);
+        },
+      },
+    });
+    const worker = await loadWorker(fake);
+    worker.registerListeners();
+    for (const s of ["csa", "chatsvc", "mt"] as const) await teamsRequest(fake, s, "a");
+    await expect(MEETING_CALLS[name](worker)).rejects.toThrow(CHANGED);
+    expect(switched).toBe(true);
+    expect(meetingReads(fake, 0).map(tenantOf)).toEqual(["a"]);
+    expect(transcriptReads(fake, 0)).toHaveLength(1);
+    // What was fetched across the switch isn't kept: read as b, the transcript is fetched again.
+    const r = (await MEETING_CALLS.readTranscript(worker)) as Record<string, unknown>;
+    expect(r.transcript).toMatch(/The plan for the review, point 0/);
+    expect(meetingReads(fake, 0).map(tenantOf)).toEqual(["a", "b"]);
+    expect(transcriptReads(fake, 0)).toHaveLength(2);
+  });
+
+  // #329: search_transcripts across meetings reads the meeting list as one account; the
+  // meetings on it are never read as another.
+  const MEETING_2 = "19:meeting_contoso-retro@thread.v2";
+  const TRANSCRIPT_URL_2 = TRANSCRIPT_URL.replace("/items/i1/", "/items/i2/");
+  const callMessages2 = callMessages.map((m) => ({ ...m, content: m.content.replace(TRANSCRIPT_URL, TRANSCRIPT_URL_2).replace("Contoso review", "Contoso retro") }));
+  const meeting2Reads = (fake: Fake, from: number) => since(fake, from).filter((r) => messagesOf(r) === encodeURIComponent(MEETING_2));
+
+  /**
+   * Signed in as tenant a, with two meetings with a transcript: "Contoso review" (MEETING, the
+   * newer, searched first) and "Contoso retro" (MEETING_2). With `switchAt`, Teams switches to
+   * b while the first meeting is read: before its chat page, or its transcript, answers.
+   */
+  async function twoMeetings(switchAt?: "chat" | "transcript") {
+    let switched = false;
+    const toB = async () => {
+      switched = true;
+      for (const s of ["csa", "chatsvc", "mt"] as const) await teamsRequest(fake, s, "b");
+    };
+    const base = services(() => undefined);
+    const older = new Date(DAY - 86_400_000).toISOString();
+    const fake = createFakeChrome({
+      captured: [],
+      services: {
+        ...base,
+        csa: (req: SentRequest) => {
+          const answer = base.csa(req) as { chats?: unknown[] };
+          answer.chats?.push({
+            id: MEETING_2,
+            chatType: "meeting",
+            title: "Contoso retro",
+            meetingInformation: { subject: "Contoso retro", startTime: older },
+            meetingObjectsConfig: { configurations: { transcriptConfig: { hasTranscript: true } } },
+            lastJoinAt: older,
+          });
+          return answer;
+        },
+        chatsvc: async (req: SentRequest) => {
+          const id = messagesOf(req);
+          if (switchAt === "chat" && !switched && id === encodeURIComponent(MEETING) && tenantOf(req) === "a") await toB();
+          if (accountOf(req) && id === encodeURIComponent(MEETING_2)) return { messages: callMessages2, _metadata: {} };
+          return base.chatsvc(req);
+        },
+        sharepoint: async (req: SentRequest) => {
+          if (switchAt === "transcript" && !switched && req.url.startsWith(TRANSCRIPT_URL)) await toB();
+          return req.url.startsWith(TRANSCRIPT_URL_2) ? transcript : base.sharepoint(req);
+        },
+      },
+    });
+    const worker = await loadWorker(fake);
+    worker.registerListeners();
+    for (const s of ["csa", "chatsvc", "mt"] as const) await teamsRequest(fake, s, "a");
+    return { fake, worker, switched: () => switched };
+  }
+  const searchAll = (w: Worker) => w.handlers.searchTranscripts({ query: "plan" }) as Promise<Record<string, unknown>>;
+
+  it("#329: search_transcripts across meetings with no switch reads both meetings as tenant a and answers from both", async () => {
+    const { fake, worker } = await twoMeetings();
+    const r = await searchAll(worker);
+    expect(r.meetingsSearched).toBe(2);
+    expect((r.results as { meeting: string }[]).map((x) => x.meeting)).toEqual(["Contoso review", "Contoso retro"]);
+    expect(r.skipped).toBeUndefined();
+    expect([...meetingReads(fake, 0), ...meeting2Reads(fake, 0)].map(tenantOf)).toEqual(["a", "a"]);
+    expect(transcriptReads(fake, 0)).toHaveLength(2);
+  });
+
+  it.each(["chat", "transcript"] as const)("#329: Teams switches to tenant b while search_transcripts across meetings reads the first meeting's %s: the search fails as account changed and the second meeting isn't read as b", async (at) => {
+    const { fake, worker, switched } = await twoMeetings(at);
+    await expect(searchAll(worker)).rejects.toThrow(CHANGED);
+    expect(switched()).toBe(true);
+    expect(meetingReads(fake, 0).map(tenantOf)).toEqual(["a"]);
+    expect(meeting2Reads(fake, 0)).toEqual([]);
+    expect(transcriptReads(fake, 0).map((r) => r.url.startsWith(TRANSCRIPT_URL_2))).toEqual(at === "transcript" ? [false] : []);
+    expect(fake.sent.map(tenantOf)).not.toContain("b");
+  });
 });
