@@ -1403,12 +1403,19 @@ async function cachedSessions(info, maxPages = MAX_PAGES) {
  * The calls held in a meeting chat (see teams.meetingSessions), read `maxPages` pages at
  * most: { sessions, cut, pages }. Cached for a minute, so read_transcript's continueFrom pages and
  * get_meeting don't read the whole chat again. `meter` ({ spent }) counts the pages read.
+ * `switches`: accountSwitches when the caller looked the meeting up, if it did (see
+ * fetchMessagePages): a switch since then fails the read, also when the calls are cached (#327).
  */
-async function meetingSessions(info, ctx = null, { maxPages = MAX_PAGES, meter = null } = {}) {
+async function meetingSessions(info, ctx = null, { maxPages = MAX_PAGES, meter = null, switches = accountSwitches } = {}) {
   const hit = await cachedSessions(info, maxPages);
-  if (hit) return hit;
+  if (hit) {
+    // No page is read, so fetchMessagePages doesn't check: a meeting looked up as one account
+    // is never answered with another's cached calls.
+    if (switches !== accountSwitches) throw new Error(MESSAGES_ACCOUNT_CHANGED);
+    return hit;
+  }
   const key = sessionsKey(await getCapture("chatsvc"), info.id);
-  const entry = { at: 0, maxPages, ...(await readSessions(info, ctx, { maxPages, meter })) };
+  const entry = { at: 0, maxPages, ...(await readSessions(info, ctx, { maxPages, meter, switches })) };
   // Kept only when the chat was read as the account it is filed under: a session that changed
   // meanwhile (a switch, or a 401 that brought another base) may have read part of it.
   if (key && key === sessionsKey(await getCapture("chatsvc"), info.id)) {
@@ -1420,15 +1427,15 @@ async function meetingSessions(info, ctx = null, { maxPages = MAX_PAGES, meter =
   return entry;
 }
 
-/** The calls held in a meeting chat, read as far as get_meeting reads it. */
-async function sessionsOf(info, ctx = null) {
-  return (await meetingSessions(info, ctx)).sessions;
+/** The calls held in a meeting chat, read as far as get_meeting reads it. `switches`: see meetingSessions. */
+async function sessionsOf(info, ctx = null, switches = accountSwitches) {
+  return (await meetingSessions(info, ctx, { switches })).sessions;
 }
 
-async function readSessions(info, ctx = null, { maxPages = MAX_PAGES, meter = null } = {}) {
+async function readSessions(info, ctx = null, { maxPages = MAX_PAGES, meter = null, switches = accountSwitches } = {}) {
   let read;
   try {
-    read = await fetchMessagePages(info.id, { limit: 2000, includeSystem: true, ctx, maxPages, meter });
+    read = await fetchMessagePages(info.id, { limit: 2000, includeSystem: true, ctx, maxPages, meter, switches });
   } catch (err) {
     if (/HTTP 403/.test(err.message) && info.external) {
       throw new Error(`"${info.title}" was organized by another organization, and Teams no longer lets you read its meeting chat.`);
@@ -1683,8 +1690,10 @@ export const handlers = {
   },
 
   async getMeeting({ meeting, limit = 10 }, ctx) {
+    // Taken before the lookup: a meeting found as one account is never read as another (#327).
+    const switches = accountSwitches;
     const info = await resolveMeeting(meeting, ctx);
-    const sessions = await sessionsOf(info, ctx);
+    const sessions = await sessionsOf(info, ctx, switches);
     const { organizer, organizerName, organizerNameMissing, lastJoinAt, ...rest } = info;
     return {
       meeting: { ...rest, organizer: organizerName ?? organizer },
@@ -1696,8 +1705,10 @@ export const handlers = {
   },
 
   async readTranscript({ meeting, session, from, maxLength = 40_000 }, ctx) {
+    // Taken before the lookup (#327), as in getMeeting.
+    const switches = accountSwitches;
     const info = await resolveMeeting(meeting, ctx);
-    const all = await sessionsOf(info, ctx);
+    const all = await sessionsOf(info, ctx, switches);
     const withTranscript = all.filter((s) => s.transcriptUrl);
     if (!withTranscript.length) {
       throw new Error(`"${info.title}" has no transcript${all.length ? ` in its ${all.length} recorded call(s)` : ""}. Teams keeps one only when transcription was turned on in the meeting.`);
@@ -1734,6 +1745,9 @@ export const handlers = {
   },
 
   async searchTranscripts({ query, meeting, limit = 30, meetings: maxMeetings = 10 }, ctx) {
+    // One named meeting: taken before its lookup (#327), as in getMeeting. Across meetings, each
+    // chat's read takes its own (the list checks the account it was read as).
+    const switches = meeting ? accountSwitches : undefined;
     let list = meeting ? [await resolveMeeting(meeting, ctx)] : (await teamsAndChats(true, ctx)).meetings.filter((m) => m.hasTranscript);
     list = [...list].sort((a, b) => (b.lastActivity ?? "").localeCompare(a.lastActivity ?? "")).slice(0, Math.min(maxMeetings, SEARCH_MAX_MEETINGS));
     // One named meeting's chat is read as far as get_meeting reads it; across meetings, only
@@ -1772,7 +1786,7 @@ export const handlers = {
       searched++;
       let sessions;
       try {
-        const read = await meetingSessions(info, ctx, { maxPages, meter });
+        const read = await meetingSessions(info, ctx, { maxPages, meter, switches });
         if (read.cut) {
           chatsCut.push(info.title);
           pagesRead.set(read.pages, [...(pagesRead.get(read.pages) ?? []), info.title]);
@@ -1780,6 +1794,8 @@ export const handlers = {
         sessions = read.sessions.filter((s) => s.transcriptUrl);
       } catch (err) {
         ctx?.check();
+        // The one meeting asked for, read as another account: the search fails, not skips it.
+        if (meeting && err.message === MESSAGES_ACCOUNT_CHANGED) throw err;
         skipped.push({ meeting: info.title, reason: err.message });
         continue;
       }
