@@ -1,4 +1,5 @@
 # Runs the tests on every pull request, so a broken build shows up before merging.
+# Node 20 and 24 must pass, each on Linux and Windows (#23; docs/testing.md).
 name: CI
 
 on:
@@ -8,31 +9,37 @@ permissions:
   contents: read
 
 jobs:
+  npm-test:
+    name: npm test (${{ matrix.os }}, Node ${{ matrix.node-version }})
+    strategy:
+      # One leg failing doesn't cancel the others.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node-version: [20, 24]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm test
+
+  # The check the ruleset "Protect main" requires is named test: it passes only when every leg
+  # above passed. always(), because a required check that is skipped counts as passed.
   test:
+    needs: npm-test
+    if: always()
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-
-      - run: npm ci
-
-      - run: npm test
-
-  # Same tests on Windows.
-  test-windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-
-      - run: npm ci
-
-      - run: npm test
+      - name: Every leg passed
+        run: |
+          if [ "${{ needs.npm-test.result }}" != "success" ]; then
+            echo "::error::npm test failed on at least one OS and Node version: ${{ needs.npm-test.result }}"
+            exit 1
+          fi
