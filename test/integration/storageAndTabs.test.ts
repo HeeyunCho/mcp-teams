@@ -126,6 +126,8 @@ describe("3.1: one storage write and one tab lookup per call", () => {
   it("3.1: a read_messages over 3 pages writes storage at most once and looks up tabs once", async () => {
     const { fake, worker } = await chromeLikeWorker();
     expect(await call(worker, "listChats", {})).toMatchObject({ ok: true }); // the list, and Alex's name
+    // The cursor key (#183 item 5) is written by the browser session's first read, once; this one isn't the first.
+    fake.session.set("cursorKey", Buffer.alloc(32, 7).toString("base64url")); // a valid key (32 bytes, base64url)
     await settle();
 
     const counts = await countsOf(fake, () => call(worker, "readMessages", { conversation: CHAT, limit: PAGES * PAGE }));
@@ -135,7 +137,7 @@ describe("3.1: one storage write and one tab lookup per call", () => {
   });
 
   it("3.1: a paged read_messages (the next page by cursor) writes storage at most once and looks up tabs once", async () => {
-    const { fake, worker } = await chromeLikeWorker();
+    const { fake, worker } = await chromeLikeWorker({ namedSessions: true }); // as Teams' tokens, they name their user (#183 item 5)
     const first = await call(worker, "readMessages", { conversation: CHAT, limit: PAGE * 2 });
     expect(first.result.olderCursor).toEqual(expect.any(String));
     await settle();
@@ -143,6 +145,9 @@ describe("3.1: one storage write and one tab lookup per call", () => {
     const counts = await countsOf(fake, () => call(worker, "readMessages", { conversation: CHAT, limit: PAGE, cursor: first.result.olderCursor }));
     expect(counts).toEqual({ writes: expect.any(Number), tabLookups: 1 });
     expect(counts.writes).toBeLessThanOrEqual(1);
+    // The cursor key (#183 item 5) was made by the first read; the next one only reads it.
+    expect(fake.session.has("cursorKey")).toBe(true);
+    expect(fake.chrome.storage.session.set.mock.calls.filter(([items]: [Record<string, unknown>]) => "cursorKey" in items)).toEqual([]);
   });
 
   it("3.1: a list_chats read fresh (csa, then mt for names) writes storage at most once and looks up tabs once", async () => {

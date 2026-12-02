@@ -601,10 +601,10 @@ describe("read_messages cursor", () => {
   const path = (id: string, rest = "/messages?startTime=1&syncState=abc&pageSize=60") => `/v1/users/ME/conversations/${encodeURIComponent(id)}${rest}`;
   it("1.1: round-trips a chatsvc backward link (as a path on the service) and a time", () => {
     const c = teams.messagesCursor(`https://emea.ng.msg.teams.microsoft.com${path(CHAT)}`, "2026-01-01T00:00:00.000Z");
-    expect(teams.readMessagesCursor(c, CHAT)).toEqual({ path: path(CHAT), before: "2026-01-01T00:00:00.000Z", id: null });
+    expect(teams.readMessagesCursor(c, CHAT)).toEqual({ path: path(CHAT), before: "2026-01-01T00:00:00.000Z", id: null, tag: null });
     const thread = `${CHAT};messageid=1700000000000`;
     const t = teams.messagesCursor(path(thread, "/messages?pageSize=20"), null);
-    expect(teams.readMessagesCursor(t, thread)).toEqual({ path: path(thread, "/messages?pageSize=20"), before: null, id: null });
+    expect(teams.readMessagesCursor(t, thread)).toEqual({ path: path(thread, "/messages?pageSize=20"), before: null, id: null, tag: null });
   });
   it("1.1: rejects cursors for other hosts, paths or conversations", () => {
     const forge = (p: string, b?: string) => Buffer.from(JSON.stringify({ p, b })).toString("base64url");
@@ -623,14 +623,39 @@ describe("read_messages cursor", () => {
       forge(path(CHAT, "/messages#x")),
       Buffer.from(JSON.stringify({ p: path(CHAT), b: null, i: 42 })).toString("base64url"),
       Buffer.from(JSON.stringify({ p: path(CHAT), b: null, i: "x".repeat(300) })).toString("base64url"),
+      Buffer.from(JSON.stringify({ p: path(CHAT), b: null, t: 42 })).toString("base64url"),
+      Buffer.from(JSON.stringify({ p: path(CHAT), b: null, t: "x".repeat(65) })).toString("base64url"),
     ];
     for (const c of bad) expect(() => teams.readMessagesCursor(c, CHAT), c).toThrow(/not a valid cursor/i);
   });
   it("1.1: carries the id of the oldest message returned, and reads cursors made before ids were kept", () => {
     const c = teams.messagesCursor(path(CHAT), "2026-01-01T00:00:00.000Z", "1767225600000");
-    expect(teams.readMessagesCursor(c, CHAT)).toEqual({ path: path(CHAT), before: "2026-01-01T00:00:00.000Z", id: "1767225600000" });
+    expect(teams.readMessagesCursor(c, CHAT)).toEqual({ path: path(CHAT), before: "2026-01-01T00:00:00.000Z", id: "1767225600000", tag: null });
     const old = Buffer.from(JSON.stringify({ p: path(CHAT), b: "2026-01-01T00:00:00.000Z" })).toString("base64url");
-    expect(teams.readMessagesCursor(old, CHAT)).toEqual({ path: path(CHAT), before: "2026-01-01T00:00:00.000Z", id: null });
+    expect(teams.readMessagesCursor(old, CHAT)).toEqual({ path: path(CHAT), before: "2026-01-01T00:00:00.000Z", id: null, tag: null });
+  });
+  it("183.5: carries the account tag it was made with", () => {
+    const c = teams.messagesCursor(path(CHAT), null, "1767225600000", "hS-XfxjCVAKAbIBcX1OMkQ");
+    expect(teams.readMessagesCursor(c, CHAT)).toEqual({ path: path(CHAT), before: null, id: "1767225600000", tag: "hS-XfxjCVAKAbIBcX1OMkQ" });
+  });
+  it("183.5: an account tag is the first 16 bytes of HMAC-SHA256(cursor key, oid), base64url, and differs by key and by account", async () => {
+    const key = Buffer.alloc(32, 7).toString("base64url");
+    const oid = "00000000-0000-4000-8000-0000000000a1";
+    // Worked out with Node's crypto.createHmac.
+    expect(await teams.accountTag(key, oid)).toBe("hS-XfxjCVAKAbIBcX1OMkQ");
+    expect(await teams.accountTag(key, "00000000-0000-4000-8000-0000000000b1")).not.toBe("hS-XfxjCVAKAbIBcX1OMkQ");
+    expect(await teams.accountTag(Buffer.alloc(32, 8).toString("base64url"), oid)).not.toBe("hS-XfxjCVAKAbIBcX1OMkQ");
+  });
+  it("183.5: no account (no oid) has no tag", async () => {
+    const key = Buffer.alloc(32, 7).toString("base64url");
+    expect(await teams.accountTag(key, null)).toBeNull();
+    expect(await teams.accountTag(key, "")).toBeNull();
+  });
+  it("183.5: a cursor key is 32 bytes, base64url; anything else isn't one", () => {
+    expect(teams.isCursorKey(teams.newCursorKey())).toBe(true);
+    expect(teams.newCursorKey()).not.toBe(teams.newCursorKey());
+    expect(teams.isCursorKey(Buffer.alloc(32, 7).toString("base64url"))).toBe(true);
+    for (const bad of ["%% not a key %%", Buffer.alloc(16, 7).toString("base64url"), "", null, 42]) expect(teams.isCursorKey(bad), String(bad)).toBe(false);
   });
 });
 

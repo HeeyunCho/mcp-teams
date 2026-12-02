@@ -80,6 +80,14 @@ _Avoid_: store copy (the **Store** is the launcher's folder of versions)
 The value a copy of the extension names its browser profile by: a hash of the Teams user it has seen there, keyed with the pairing token, so both copies in one browser profile name the same one. It stands for the browser profile only as far as its Teams account goes; it isn't the browser's own profile id. Not the per-copy `instance`, which differs between two copies in one browser profile.
 _Avoid_: profile id, account hash
 
+**Cursor key**:
+32 random bytes the extension keeps in `chrome.storage.session` to make account tags with. It lasts until the browser restarts or the extension reloads; a new one makes every cursor from before refused once.
+_Avoid_: cursor secret, pairing token (that is the bridge's)
+
+**Account tag**:
+The part of a `read_messages` cursor that ties it to the Teams account it was read as: an HMAC of that account's `oid` under the cursor key. The account can't be read from it; a cursor whose tag isn't the signed-in account's is refused. No account known, no tag, and no cursor handed out.
+_Avoid_: account hash, cursor signature
+
 **Notes-to-self chat (48:notes)**:
 The signed-in user's own chat with nobody else in it, which Teams names `48:notes`. The only place `send_to_self` posts, and one target `autoSendTo` lets `send_message` post to without the window.
 _Avoid_: self chat, personal chat

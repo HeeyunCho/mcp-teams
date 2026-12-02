@@ -160,19 +160,55 @@ export function retryAfterMs(value, now = Date.now()) {
 
 // ------------------------------------------------------------ read_messages cursor
 
-const toBase64Url = (s) => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-const fromBase64Url = (s) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)));
+/** Bytes as base64url, without padding. */
+const base64Url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+/** base64url (or base64) back to bytes; throws on anything else. */
+const base64UrlBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+const toBase64Url = (s) => base64Url(new TextEncoder().encode(s));
+const fromBase64Url = (s) => new TextDecoder().decode(base64UrlBytes(s));
+
+/** HMAC-SHA256 of the text `message` under the bytes `key`. */
+async function hmacSha256(key, message) {
+  const k = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(message)));
+}
 
 /**
  * An opaque read_messages cursor: where to resume (a chatsvc messages link, kept as a path
  * from /v1/ so it goes to whatever base the session uses) and, optionally, the message the
  * next page must be older than: its time `before` and its `id` (see compareMessageKeys).
  * Cursors without an id (made before ids were kept) mean "older than that time".
+ * `tag`: the account tag of the account the read was made as (see accountTag, #183 item 5).
  */
-export function messagesCursor(link, before, id = null) {
+export function messagesCursor(link, before, id = null, tag = null) {
   const s = String(link);
   const i = s.indexOf("/v1/");
-  return toBase64Url(JSON.stringify({ p: i === -1 ? s : s.slice(i), b: before ?? null, ...(id != null ? { i: String(id) } : {}) }));
+  return toBase64Url(JSON.stringify({ p: i === -1 ? s : s.slice(i), b: before ?? null, ...(id != null ? { i: String(id) } : {}), ...(tag != null ? { t: String(tag) } : {}) }));
+}
+
+const CURSOR_KEY_BYTES = 32;
+
+/** A new cursor key: 32 random bytes, base64url. */
+export const newCursorKey = () => base64Url(crypto.getRandomValues(new Uint8Array(CURSOR_KEY_BYTES)));
+
+/** Whether `key` is a cursor key: 32 bytes, base64url. */
+export function isCursorKey(key) {
+  if (typeof key !== "string" || !/^[A-Za-z0-9_-]+$/.test(key)) return false;
+  try {
+    return base64UrlBytes(key).length === CURSOR_KEY_BYTES;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * An account tag: the first 16 bytes of HMAC-SHA256 of the account's `oid` under the cursor
+ * key `key` (see isCursorKey), base64url. Nobody can read the account from it, and nobody
+ * without the key can make one. null without an oid (no account known): nothing to tie to.
+ */
+export async function accountTag(key, oid) {
+  if (!oid) return null;
+  return base64Url((await hmacSha256(base64UrlBytes(key), String(oid))).slice(0, 16));
 }
 
 /** Ids compare as numbers when both are digits (chatsvc's are), else as plain strings. */
@@ -211,21 +247,22 @@ export function compareMessageKeys(a, b) {
 }
 
 /**
- * Reads a cursor back for conversation `target` (its id, with ";messageid=…" for a thread).
- * Throws unless it points at exactly that conversation's messages on chatsvc: a caller can't
+ * Reads a cursor back for conversation `target` (its id, with ";messageid=…" for a thread),
+ * with its account `tag` (null in a cursor made before tags; the caller checks it). Throws unless it points at exactly that conversation's messages on chatsvc: a caller can't
  * steer the request (and the session's tokens) at another path.
  */
 export function readMessagesCursor(cursor, target) {
   const invalid = () => new Error("Not a valid cursor for this conversation. Pass olderCursor exactly as the previous read_messages call on the same conversation returned it.");
-  let p, b, i;
+  let p, b, i, t;
   try {
-    ({ p, b, i } = JSON.parse(fromBase64Url(String(cursor))));
+    ({ p, b, i, t } = JSON.parse(fromBase64Url(String(cursor))));
   } catch {
     throw invalid();
   }
   if (typeof p !== "string" || !p.startsWith("/v1/users/ME/conversations/") || /[\\\s#]/.test(p)) throw invalid();
   if (b != null && (typeof b !== "string" || Number.isNaN(Date.parse(b)))) throw invalid();
   if (i != null && (typeof i !== "string" || i.length > 128)) throw invalid();
+  if (t != null && (typeof t !== "string" || t.length > 64)) throw invalid();
   let url;
   try {
     url = new URL(p, "https://cursor.invalid");
@@ -242,16 +279,14 @@ export function readMessagesCursor(cursor, target) {
   }
   const ok = url.origin === "https://cursor.invalid" && url.pathname === p.split("?")[0] && segs.length === 7 && segs[6] === "messages" && id === String(target);
   if (!ok) throw invalid();
-  return { path: p, before: b ?? null, id: i ?? null };
+  return { path: p, before: b ?? null, id: i ?? null, tag: t ?? null };
 }
 
 // ------------------------------------------------------------ bridge pairing
 
 /** HMAC-SHA256 of `${role}:${nonce}` with the pairing token, base64url (the server's proof() in src/bridge.ts). */
 export async function pairingProof(token, role, nonce) {
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(token), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${role}:${nonce}`)));
-  return btoa(String.fromCharCode(...mac)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return base64Url(await hmacSha256(new TextEncoder().encode(token), `${role}:${nonce}`));
 }
 
 // ------------------------------------------------------------ people

@@ -10,6 +10,7 @@ import WsWebSocket from "ws";
 import { NATIVE_MAX_MESSAGE_BYTES } from "../../extension/chunks.js";
 // @ts-expect-error plain JS script without types
 import { webStoreManifest } from "../../scripts/package-extension.mjs";
+import { fakeJwt } from "./jwt.js";
 
 export type Service = "chatsvc" | "csa" | "mt" | "substrate" | "sharepoint";
 export const TEAMS_SERVICES = ["chatsvc", "csa", "mt", "substrate"] as const;
@@ -99,6 +100,12 @@ export interface FakeChromeOptions {
    * Chrome, where they are requests of the tab like Teams' own (default false: they don't).
    */
   seesOwnRequests?: boolean;
+  /**
+   * The sessions captured at start carry a token naming the signed-in user (ME_OID), as Teams'
+   * real ones do, so a read_messages cursor pages on with them (#183 item 5). Default false:
+   * "Bearer fake", which names nobody.
+   */
+  namedSessions?: boolean;
   /**
    * A reloaded or newly opened tab is "loading" for this long, then "complete", which
    * chrome.tabs.onUpdated reports (default: complete at once, no event).
@@ -228,6 +235,7 @@ export function createFakeChrome({
   teamsTab = true,
   local: localInit = {},
   seesOwnRequests = false,
+  namedSessions = false,
   loadMs,
   nativeHost,
   nativeRefusesOver = NATIVE_MAX_MESSAGE_BYTES,
@@ -245,7 +253,8 @@ export function createFakeChrome({
   const sent: SentRequest[] = [];
   const session = new Map<string, unknown>();
   const local = new Map<string, unknown>(Object.entries(localInit));
-  for (const s of captured) session.set(`capture:${s}`, { base: BASES[s], region: s === "substrate" ? null : "emea", headers: { authorization: "Bearer fake" }, at: 1 });
+  const presetHeaders = namedSessions ? { authorization: `Bearer ${fakeJwt({ oid: ME_OID })}` } : { authorization: "Bearer fake" };
+  for (const s of captured) session.set(`capture:${s}`, { base: BASES[s], region: s === "substrate" ? null : "emea", headers: presetHeaders, at: 1, ...(namedSessions ? { oid: ME_OID } : {}) });
   session.set("oid", ME_OID);
 
   const tabs: Tab[] = teamsTab ? [{ id: 1, url: `${TEAMS_ORIGIN}/v2/`, status: "complete" }] : [];

@@ -175,7 +175,7 @@
           "maximum": 200
         },
         "cursor": {
-          "description": "Continue from olderCursor of a previous call on the same conversation (opaque; pass it exactly as returned)",
+          "description": "Continue from olderCursor of a previous call on the same conversation (opaque; pass it exactly as returned). It works only as the Teams account it was read as, until the browser restarts; if it is refused, read again without a cursor",
           "type": "string",
           "maxLength": 4096
         },
