@@ -1354,15 +1354,16 @@ const transcriptKey = async (session) => `${accountKey(await getCapture("chatsvc
  * signed-in account, so a switch since then fails the read, before the request (also when the
  * transcript is cached) and after it (#329).
  */
-async function transcriptOf(info, session, ctx = null, meter = null, switches = accountSwitches) {
+async function transcriptOf(info, session, ctx = null, { meter = null, switches = accountSwitches } = {}) {
   const key = await transcriptKey(session);
-  if (switches !== accountSwitches) throw new Error(MESSAGES_ACCOUNT_CHANGED);
+  // Before the cache too: a copy cached as the account switched to is never returned.
+  if (switches !== accountSwitches) throw new Error(TRANSCRIPT_ACCOUNT_CHANGED);
   const cached = transcripts.get(key);
   if (cached) return cached;
   if (meter) meter.spent++;
   const url = session.transcriptUrl + (session.transcriptUrl.includes("?") ? "&" : "?") + "format=json";
   const res = await sharepointGet(url, ctx);
-  if (switches !== accountSwitches) throw new Error(MESSAGES_ACCOUNT_CHANGED);
+  if (switches !== accountSwitches) throw new Error(TRANSCRIPT_ACCOUNT_CHANGED);
   if (res.status === 403 || res.status === 404) {
     throw new Error(`The transcript of "${info.title}" (${session.start}) is no longer available to you (HTTP ${res.status}): the organizer may have deleted it or not shared it.`);
   }
@@ -1473,6 +1474,7 @@ const SEARCH_CHAT_PAGES = 5;
 const SEARCH_REQUEST_BUDGET = 100;
 const SEARCH_ANSWER_MARGIN_MS = 10_000;
 const MESSAGES_ACCOUNT_CHANGED = ACCOUNT_CHANGED_WHILE("messages were read", "reads them as that account");
+const TRANSCRIPT_ACCOUNT_CHANGED = ACCOUNT_CHANGED_WHILE("the transcript was read", "reads it as that account");
 
 // chrome.storage.session: the random key read_messages cursors are tagged with (#183 item 5).
 // Made once and kept while the browser runs (a restart of this worker keeps it). A browser
@@ -1727,7 +1729,7 @@ export const handlers = {
       }
       s = matches.at(-1);
     }
-    const json = await transcriptOf(info, s, ctx, null, switches);
+    const json = await transcriptOf(info, s, ctx, { switches });
     const fromSeconds = from ? (String(from).split(":").reduce((a, x) => a * 60 + Number(x), 0) || 0) : 0;
     const lines = teams.transcriptLines(json, { fromSeconds });
     let text = "";
@@ -1799,9 +1801,11 @@ export const handlers = {
         sessions = read.sessions.filter((s) => s.transcriptUrl);
       } catch (err) {
         ctx?.check();
-        // A meeting read as another account than the one it was found as: the search fails, not
-        // skips it, and no other meeting is read as that account (#329).
-        if (err.message === MESSAGES_ACCOUNT_CHANGED) throw err;
+        // The one meeting asked for, read as another account, fails the search (#327). Across
+        // meetings, so does a switch since the list was read: no other meeting on it is read as
+        // that account (#329). A read that only a renewed session (say, one whose token names no
+        // user) couldn't go on with skips its meeting.
+        if (err.message === MESSAGES_ACCOUNT_CHANGED && (meeting || switches !== accountSwitches)) throw err;
         skipped.push({ meeting: info.title, reason: err.message });
         continue;
       }
@@ -1813,10 +1817,12 @@ export const handlers = {
         }
         let json;
         try {
-          json = await transcriptOf(info, s, readCtx, meter, switches);
+          json = await transcriptOf(info, s, readCtx, { meter, switches });
         } catch (err) {
           ctx?.check();
-          if (err.message === MESSAGES_ACCOUNT_CHANGED) throw err;
+          // A transcript found as one account, read across a switch: the search fails, not skips
+          // it, and nothing more is read as the account switched to (#329).
+          if (err.message === TRANSCRIPT_ACCOUNT_CHANGED) throw err;
           // Throttled (or slowed) past the time this search may take: this transcript and the
           // older ones aren't searched.
           if (outOfTime(err)) {
