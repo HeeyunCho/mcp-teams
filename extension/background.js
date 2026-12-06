@@ -2321,6 +2321,7 @@ export const handlers = {
       list = l;
       return clear && l.length ? [] : l;
     });
+    if (clear) savePendingTraffic(); // the cleared log replaces the stored one now, on disk too (#345)
     const until = await recordingUntil();
     const recording = Date.now() < until;
     if (!recording) await dropEndedWindow().catch(() => {});
