@@ -124,6 +124,19 @@ describe("#35: the hub's read-only counts for tests", () => {
     expect(hub.running).toBe(0);
   });
 
+  it("turnQueueCount counts the extension connections the hub keeps turns for: none before a call, 1 once one ran, none after the extension leaves", async () => {
+    h = await bridgeHarness(FAST);
+    const hub = await h.session();
+    const ext = await h.extension();
+    await until(() => hub.connected, 3_000, "the hub sees the extension");
+    expect(hub.turnQueueCount).toBe(0);
+    await hub.call("listChats", {}, 5_000);
+    expect(hub.turnQueueCount).toBe(1);
+    await ext.close();
+    await until(() => !hub.connected, 3_000, "the hub to see the extension leave");
+    expect(hub.turnQueueCount).toBe(0);
+  });
+
   it("peerCount counts the sessions joined to the hub as peers, and drops when one closes; a peer's is 0", async () => {
     h = await bridgeHarness(FAST);
     const hub = await h.session();

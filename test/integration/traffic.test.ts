@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 // @ts-expect-error plain JS extension module without types
 import { EXTENSION_HOSTS } from "../../extension/teams.js";
-import { BASES, createFakeChrome, loadWorker, openedSockets, TEAMS_ORIGIN, type FakeChrome } from "../helpers/fakeChrome.js";
+import { BASES, createFakeChrome, loadWorker, ME_OID, openedSockets, TEAMS_ORIGIN, type FakeChrome } from "../helpers/fakeChrome.js";
 import { fakeJwt } from "../helpers/jwt.js";
 import { until } from "../helpers/timing.js";
 
@@ -155,6 +155,45 @@ describe("#35: an account switch clears the api_traffic log", () => {
     expect(paths.some((p: string) => p.includes("fictionalAfterTheSwitch")), "recording goes on for the new account").toBe(true);
     worker.savePendingTraffic();
     expect(JSON.stringify((await fake.chrome.storage.session.get("traffic")).traffic ?? [])).not.toContain("fictionalBeforeTheSwitch");
+  });
+
+  /** Teams' tab sends a request to `path` (under csa) with a token naming `oid`, issued at `iat`. */
+  const teamsSendsAs = (fake: FakeChrome, path: string, oid: string, iat: number) =>
+    fake.fire(
+      "beforeSendHeaders",
+      { url: `${BASES.csa}/api/v1/${path}`, initiator: TEAMS_ORIGIN, requestHeaders: [{ name: "Authorization", value: `Bearer ${fakeJwt({ oid, iat })}` }] },
+      { asChrome: true }, // the capture and the traffic log hear it together, as in Chrome
+    );
+  const pathsIn = async (worker: Awaited<ReturnType<typeof loadWorker>>) => (await worker.handlers.apiTraffic({})).requests.map((q: { path: string }) => q.path) as string[];
+
+  it("the request that switched accounts stays in the log: the clear takes only what came before it", async () => {
+    const fake = createFakeChrome({ trafficHosts: true });
+    const worker = await loadWorker(fake);
+    worker.registerListeners();
+    await worker.handlers.apiTraffic({ record: true });
+    await teamsSendsAs(fake, "fictionalAlexsRead", ME_OID, 1_790_000_000);
+    await teamsSendsAs(fake, "fictionalSamsFirstRead", SAM, 1_790_000_600); // switches to Sam
+    await until(async () => (await fake.chrome.storage.session.get("oid")).oid === SAM, 2_000, "the switch to Sam to be stored");
+    const paths = await pathsIn(worker);
+    expect(paths.some((p) => p.includes("fictionalAlexsRead")), "the previous account's request is gone").toBe(false);
+    expect(paths.some((p) => p.includes("fictionalSamsFirstRead")), "the new account's first request is kept").toBe(true);
+  });
+
+  it("#77: Teams' retries with the previous account's old token after the switch aren't recorded", async () => {
+    const fake = createFakeChrome({ trafficHosts: true });
+    const worker = await loadWorker(fake);
+    worker.registerListeners();
+    await worker.handlers.apiTraffic({ record: true });
+    await teamsSendsAs(fake, "fictionalSamsFirstRead", SAM, 1_790_000_600); // switches to Sam
+    await until(async () => (await fake.chrome.storage.session.get("oid")).oid === SAM, 2_000, "the switch to Sam to be stored");
+    // Within 30 s Teams retries a read of Alex's with his older token: dropped as old (#77), Sam stays.
+    await teamsSendsAs(fake, "fictionalAlexsRetry", ME_OID, 1_790_000_000);
+    await teamsCalls(fake, "users/ME/fictionalNoUserNamed"); // a token naming no user is still recorded
+    const paths = await pathsIn(worker);
+    expect((await fake.chrome.storage.session.get("oid")).oid).toBe(SAM);
+    expect(paths.some((p) => p.includes("fictionalAlexsRetry")), "the old token's request isn't recorded").toBe(false);
+    expect(paths.some((p) => p.includes("fictionalSamsFirstRead"))).toBe(true);
+    expect(paths.some((p) => p.includes("fictionalNoUserNamed"))).toBe(true);
   });
 });
 
