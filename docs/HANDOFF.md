@@ -1,5 +1,53 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-06, Mac: #332 and #335's counter merged; 0.3.118 released)
+
+`main` = `e4aa855` (`chore(release): v0.3.118 (extension 1.7.0)`). The Mac runs **0.3.118** with extension **1.7.0**. The manager restarted `teams` at 11:41:48Z ("launch target changed"), and 1.7.0 connected at 11:41:55Z. No PR is open except this handoff's. Every agent worktree and PR branch is removed.
+
+**Merged this session:**
+- **#340:** the previous handoff (`405a8d4`).
+- **#341 (`b30791c`), closes #332, option (b).**
+  - **The stop:** once the signed-in account is known (`storeCapture`'s stored oid), a `search_transcripts` across meetings stops with `stoppedBy: "account unknown"` whenever Teams' chat session has a token naming no user. It checks before each meeting, before each transcript, and in each chat-page read. A search run again stops the same way.
+  - **Counts:** the meeting it stops at counts as not searched, and a stop among a meeting's transcripts reports the rest in `transcriptsNotSearched`.
+  - **Unchanged:** a switch still fails as account changed, and `read_messages`, `get_meeting`, `read_transcript` and a one-meeting search are as before (not option (c)).
+  - **Review:** three fresh `/code-review` rounds, the last with no blockers. Round 1 found that the stop fired only during the meeting's own chat read. Round 2 found it was decided by the chat session at the time the list was read, which missed a search with no chat session at the start and a search run again after a stop.
+  - **Fixture:** 13 search tests moved to the fake's `namedSessions: true`, because its default `"Bearer fake"` names no user while it stores an account.
+  - **Known risk, tied to #335:** the stop assumes real chatsvc tokens name the user (a skype token's `skypeid` = `orgid:<oid>`; #325's cursor check assumes the same). If they often don't, every search across meetings returns `stoppedBy: "account unknown"`. It says why, so it fails loudly, not silently. If #335's counts show that, narrow the stop to a renewal during the search.
+  - **Open nits (in the PR):**
+    - the stop note could suggest searching one meeting with `meeting`;
+    - the tools.ts text leaves out "once the account is known";
+    - the "nameless" naming goes against GLOSSARY;
+    - `requireNamedSession` is the name of both a function and an option;
+    - a missing test: no chat session at the start, and the first one captured names no user.
+- **#342 (`b50c2a7`), Part of #335: the dev-only token counter.**
+  - **What it reports:** `api_traffic` returns `tokenUsers: { chatsvc, csa, mt, substrate, sharepoint }`, each `{ named, unnamed }`.
+  - **How a token counts:** once per service, by a SHA-256 digest of its credential headers only. The digests are kept in a bounded in-memory set (64), never stored or returned. `record: true` counts the sessions already held. The counts carry across recording windows until `clear`.
+  - **Who counts:** only the sideloaded copy (`COUNTS_TOKENS`, read from the manifest at load) and only while recording. The web store copy does nothing.
+  - **No feature string:** ADR 0003 now says a dev-only, additive field the server never checks needs none, so store users on 1.6.0 see no `missingFeatures`.
+  - **Limits:** SharePoint reads 0/0 when no request carried a token, since it's read with cookies. A service-worker restart can count a token again, so the counts are an upper bound.
+  - **Review:** two fresh rounds. Round 1's blocker was that it counted changes to the stored session, not tokens. Round 2 had no blockers.
+  - Before the merge, `main` with #341 plus #342 passed the full suite locally (1361 passed, 9 skipped).
+- **Release:** `version.yml` (level=auto) cut **v0.3.118** and **ext-v1.7.0**. npm showed 0.3.118 within a few minutes, and `npm i -g mcp-teams@latest` installed it on the Mac.
+
+**Next:**
+- **#335's live check** (counts only, needs the maintainer's OK for each run).
+  1. In the sideloaded 1.7.0, `api_traffic { record: true }`.
+  2. Use Teams normally, ideally through one 401 renewal, then call `api_traffic` again.
+  3. Record `tokenUsers` on #335 with a recommendation on #332's option (c), and on narrowing #341's stop if chatsvc shows tokens that name no user.
+- **#35 Q1, still unanswered:** the four small items as one agent PR (clear the traffic log in `forgetAccount`; log the end-time write; cross-reference the 2 s floor; read-only `running`/`peerCount` getters plus a no-private-fields rule in `docs/testing.md`), "Closes #186", "Part of #35". After that come Q2 (the minor bugs) and Q3 (the refactors); details are in the section below.
+
+**The work PC (Windows) update:** its live install is the git checkout `C:\Orca_Project\mcp-teams` (not a global npm install), on 0.3.106 with extension 1.2.2 as last seen. `send_to_self` needs server 0.3.113+ and extension 1.3.0+. Steps:
+1. In the checkout, `git pull` on `main`. Run `npm ci` if `package-lock.json` changed. Then `npm run build`, and check that `dist/build.json` says 0.3.118.
+2. Restart every running mcp-teams process: the manager's `restart teams`, or `/mcp`, plus any fallback child outside the manager (see the 2026-11-30 Windows sections). Then check `~/.mcp-teams/server.log` for no `start` line still on an old `v=`.
+3. Run `reload_extension`, or `node dist/index.js reload-extension`. It updates `%USERPROFILE%\.mcp-teams\extension` and reloads it. If the extension was loaded from another folder, run `node dist/index.js setup` once.
+4. Check that `get_version` shows server 0.3.118, extension 1.7.0 and `restartNeeded: false`. If there's no Teams session, click into the Teams tab.
+
+The other mcp-servers session asked for these steps. It is adding `send_to_self` to the PC's `expose.json` allowlist.
+
+**Waiting on the maintainer:** the #335 live check's OK; #35 Q1; the Windows PC update above; the live look at editing in the send window (#319); #217's web store check on a clean profile.
+
+**Suggested skills:** `grilling` (#35 Q1–Q3), `tdd` (#35's agent PR), `code-review` (fresh, never by the author), `teams:troubleshoot` (if the Windows update or the live check goes wrong).
+
 ## Resume here (session of 2026-12-02 → 12-05, Mac: #332 built but not reviewed; #35 half-decided)
 
 `main` = `81fb0a0`. Since the last section, only docs have landed: #337 (Windows rules, above) and #339 (README images). The last release is still **0.3.117** with extension **1.6.0**, and the Mac runs it. No PR is open. Nothing unreleased is on `main` except docs.
