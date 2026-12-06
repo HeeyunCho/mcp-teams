@@ -47,8 +47,9 @@ function captureSession(details) {
   // Whose session it is: the user its token was issued to (an object id is one tenant's).
   const oid = teams.tokenOid(headers) ?? svc.oid ?? null;
   const capture = { base: svc.base, region: svc.region ?? null, headers, at: Date.now(), oid };
-  countTokenUser(svc.service, headers); // #335: sideloaded copy, while api_traffic records
-  return (captureQueue = captureQueue.then(() => storeCapture(svc.service, capture)).catch(() => {}));
+  const stored = (captureQueue = captureQueue.then(() => storeCapture(svc.service, capture)).catch(() => {}));
+  countTokenUser(svc.service, headers); // #335: after the capture is queued; sideloaded copy, while api_traffic records
+  return stored;
 }
 
 const CAPTURED_SERVICES = ["chatsvc", "csa", "mt", "substrate"];
@@ -306,6 +307,8 @@ const TRAFFIC_UNAVAILABLE =
 const TOKEN_USERS_KEY = "tokenUsers";
 const TOKEN_USER_SERVICES = [...CAPTURED_SERVICES, "sharepoint"];
 const TOKEN_DIGESTS_MAX = 64;
+/** Whether this copy counts at all, read once from the manifest: the web store copy does no work per request for it. */
+const COUNTS_TOKENS = holdsTrafficHosts();
 let tokenUsersQueue = Promise.resolve();
 const tokenDigests = new Map(); // service -> Set of digests of the tokens counted (memory only)
 
@@ -317,7 +320,7 @@ const recordingKnownOff = () => trafficUntil !== null && Date.now() >= trafficUn
 
 /** Counts a token of `service` once, in the sideloaded copy while api_traffic records. */
 function countTokenUser(service, headers) {
-  if (!holdsTrafficHosts() || recordingKnownOff()) return;
+  if (!COUNTS_TOKENS || recordingKnownOff()) return;
   // Whether it counts is decided as of now: a record: false right after doesn't drop a token already sent.
   const at = Date.now();
   const until = trafficUntil;
@@ -341,7 +344,7 @@ function countTokenUser(service, headers) {
 
 /** A Teams tab request to SharePoint with a token counts it; while recording is off nothing of it is read. */
 function countSharepointToken(details) {
-  if (recordingKnownOff() || !SHAREPOINT_URL.test(details.url)) return;
+  if (!COUNTS_TOKENS || recordingKnownOff() || !SHAREPOINT_URL.test(details.url)) return;
   const headers = teams.pickHeaders(details.requestHeaders);
   if (headers) countTokenUser("sharepoint", headers);
 }

@@ -20,7 +20,7 @@
         },
         "clear": {
           "default": false,
-          "description": "Clear the recorded traffic after returning it",
+          "description": "Clear the recorded traffic, and reset tokenUsers, after returning them",
           "type": "boolean"
         }
       },

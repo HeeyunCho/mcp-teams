@@ -354,9 +354,8 @@ const POSTS = new Set(["requestSend", "sendToSelf"]);
  * - "cancelSend": closes a send's confirmation window on {type:"cancel"} (#22). Sends need it.
  * - "sizeCheck": answers a reply too large for its connection with a short error instead (#193).
  * - "sendToSelf": the sendToSelf method (send_to_self, #311), which posts only to notes to self.
- * - "tokenUsers": apiTraffic's answer holds tokenUsers, counts of the tokens that name a user per service (#335).
  */
-export const EXTENSION_FEATURES: Readonly<Record<string, string>> = Object.freeze({ cancelSend: "0.2.13", sizeCheck: "0.3.78", sendToSelf: "1.3.0", tokenUsers: "1.7.0" });
+export const EXTENSION_FEATURES: Readonly<Record<string, string>> = Object.freeze({ cancelSend: "0.2.13", sizeCheck: "0.3.78", sendToSelf: "1.3.0" });
 
 /** Request methods that only an extension declaring the feature has (ADR 0003): the hub never sends them to one without it. */
 const METHOD_FEATURES: Readonly<Record<string, { feature: string; tool: string }>> = Object.freeze({

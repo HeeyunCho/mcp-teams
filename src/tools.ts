@@ -301,7 +301,7 @@ export function registerTools(server: McpServer, bridge: ExtensionBridge, config
         record: z.boolean().optional().describe("true: start recording the Teams tab's API calls (for 30 minutes); false: stop recording. Leave out to only list"),
         filter: z.string().optional().describe("Only requests whose host or path contains this text"),
         limit: z.number().int().min(1).max(400).default(100),
-        clear: z.boolean().default(false).describe("Clear the recorded traffic after returning it"),
+        clear: z.boolean().default(false).describe("Clear the recorded traffic, and reset tokenUsers, after returning them"),
       }),
     },
     safe(async (args, extra) => text(await bridge.call("apiTraffic", args, undefined, extra.signal))),

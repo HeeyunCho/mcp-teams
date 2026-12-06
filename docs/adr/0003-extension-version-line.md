@@ -27,6 +27,8 @@ Until 0.3.79 every release bumped `extension/manifest.json` together with the pa
 
 Every new request method, and every changed request or response shape, gets a feature string in the same change: in `EXTENSION_FEATURES` (with the first extension version that has it) and in `extension/features.js`. The server checks the feature before calling, and answers with a clear "the browser extension is too old for X; it updates from the store" error instead of an unknown-method failure.
 
+A dev-only, additive answer field that the server never checks (such as `api_traffic`'s `tokenUsers`, #335) needs no feature string: an older extension just leaves the field out, and a feature would put it in every older web store copy's `missingFeatures`, telling store users to update for something they can't use.
+
 **Release order.** Ship the extension change first. A server change that needs it checks the feature, and only becomes the default path once the web store update is live.
 
 ## Considered options
