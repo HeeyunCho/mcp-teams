@@ -1395,16 +1395,16 @@ async function lookupNames(mris, ctx = null, { wait = false } = {}) {
 }
 
 /**
- * The signed-in user's display name (`me`: their MRI) from the token of a captured session issued
- * to them (its `name` claim), or null. No request: for a post's sender name when mt couldn't be
- * asked (throttled, or failing), so the name isn't sent empty (#35). Only a session whose user is
- * `me` counts, so another account's name is never used.
+ * The signed-in user's display name (`me`: their MRI) from a captured session issued to them: the
+ * `name` claim of the token that names them (tokenUserName), or null. No request: for a post's
+ * sender name when mt couldn't be asked (throttled, or failing), so the name isn't sent empty
+ * (#35). Only a session and a token whose user is `me` count, so no other name is ever used.
  */
 async function myNameFromSessions(me) {
   for (const service of CAPTURED_SERVICES) {
     const cap = await getCapture(service);
     if (!cap?.oid || `8:orgid:${cap.oid}` !== me) continue;
-    const name = teams.tokenAccount(cap.headers)?.name;
+    const name = teams.tokenUserName(cap.headers, cap.oid);
     if (name) return name;
   }
   return null;

@@ -78,6 +78,17 @@ export function tokenIssuedAt(headers) {
   return Number.isFinite(iat) ? iat : null;
 }
 
+/**
+ * The display name (`name` claim) of the user `oid`, from the token that names that user (the one
+ * tokenOid reads), or null: never a name from another of the request's tokens (#35).
+ */
+export function tokenUserName(headers, oid) {
+  const token = userToken(headers);
+  if (!token || token.oid !== String(oid ?? "").toLowerCase()) return null;
+  const name = token.claims?.name;
+  return typeof name === "string" && name.trim() ? name.trim() : null;
+}
+
 /** The first of a request's tokens that names a user: its oid (lowercase) and its claims, or null. */
 function userToken(headers) {
   for (const claims of tokenClaims(headers)) {
