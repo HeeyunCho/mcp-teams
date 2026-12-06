@@ -328,8 +328,10 @@ async function keepWindow(until) {
 function updateTraffic(fn, { ifRecording = false, ifAccount = null } = {}) {
   trafficQueue = trafficQueue
     .then(async () => {
-      await restoreOnce();
-      if (ifRecording && Date.now() >= (await recordingUntil())) return;
+      // Read before any change, so the save knows whether the window is open, and doesn't take an
+      // end not read yet for a closed window and remove it from chrome.storage.local (#345).
+      const until = await recordingUntil();
+      if (ifRecording && Date.now() >= until) return;
       if (ifAccount) {
         const signedIn = await signedInOid();
         if (signedIn && signedIn !== ifAccount) return;
@@ -354,7 +356,9 @@ export function savePendingTraffic() {
   clearTimeout(timer);
   trafficSave = null;
   storage.session.set({ [TRAFFIC_KEY]: traffic }).catch(() => {}); // kept in memory: the next change saves again
-  // While the window is open, also where a reload of the extension doesn't clear it (#345); after it, not at all.
+  // While the window is open, also where a reload of the extension doesn't clear it (#345); after it, not
+  // at all. updateTraffic read when it ends before this save was due, so trafficUntil is known here.
+  if (trafficUntil === null) return;
   if (recordingOpen()) {
     localWindowHeld = true;
     storage.local.set({ [LOCAL_TRAFFIC_KEY]: traffic }).catch(() => {});
