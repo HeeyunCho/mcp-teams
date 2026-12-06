@@ -247,6 +247,7 @@ describe("waiting for a turn", () => {
     const read = hub.call("listChats", {}, 30_000).then(() => null, (e: Error) => e);
     await until(() => hub.queued === 1, 3_000, "the read waits for a turn");
     const t0 = Date.now();
+    expect(hub.running, "the scan holds the turn until then").toBe(1);
     await ext.close();
     const err = await read;
     expect(Date.now() - t0).toBeLessThan(1_000);
@@ -467,6 +468,7 @@ describe("#186: calls waiting for a turn when the hub restarts or steps down", (
     const { hub, ext, tab, scan, own, theirs } = await twoWaiting();
     // A failed listener is the one thing that restarts a hub in place.
     const reason = LOST_CALL.serverError("fictional listener failure");
+    expect(hub.running, "the scan holds the turn until then").toBe(1);
     failListener(h!.port, "fictional listener failure");
 
     const ownErr = await own;
@@ -483,6 +485,7 @@ describe("#186: calls waiting for a turn when the hub restarts or steps down", (
   it("#186: a hub that steps down fails the calls still waiting for a turn when its wait is up, unsent: its own as not sent (gone), a peer's as hubRestarted", async () => {
     // The scan never ends, so the hub hands over once stepDownMaxWaitMs is up.
     const { hub, ext, tab, scan, own, theirs } = await twoWaiting({ stepDownMaxWaitMs: 300 });
+    expect(hub.running, "the scan holds the turn until then").toBe(1);
     await h!.session("1.0.1"); // a newer server joins: the hub steps down for it
 
     const ownErr = await own;
@@ -539,6 +542,7 @@ describe("#41: a call waiting for its turn back after a throttle", () => {
 
   it("#41: a call cancelled while it waits for its turn back ends as withdrawn, leaves the line, and the queue is back to 0 running", async () => {
     const { hub, ext, tab, ac, x, xId, scan, turnSentTo } = await waitingForTurnBack();
+    expect(hub.running, "the scan holds the turn until then").toBe(1);
     ac.abort();
     const err = await x;
     // It was sent (it may have reached Teams before the gate): withdrawn, a lost call.
@@ -556,6 +560,7 @@ describe("#41: a call waiting for its turn back after a throttle", () => {
     const failListener = failingListener();
     const { hub, tab, x, xId, scan, turnSentTo } = await waitingForTurnBack();
     const reason = LOST_CALL.serverError("fictional listener failure");
+    expect(hub.running, "the scan holds the turn until then").toBe(1);
     failListener(h!.port, "fictional listener failure");
     expect((await x)?.message).toBe(reason);
     expect((await scan)?.message).toBe(LOST_CALL.hubRestarted);
@@ -567,6 +572,7 @@ describe("#41: a call waiting for its turn back after a throttle", () => {
 
   it("#41: the extension disconnecting while a call waits for its turn back fails it at once, and it is never given a turn", async () => {
     const { hub, ext, x, xId, scan, turnSentTo } = await waitingForTurnBack();
+    expect(hub.running, "the scan holds the turn until then").toBe(1);
     await ext.close();
     expect((await x)?.message).toBe(LOST_CALL.disconnected);
     expect((await scan)?.message).toBe(LOST_CALL.disconnected);
