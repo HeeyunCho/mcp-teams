@@ -2,6 +2,7 @@
 // open (test/helpers/fakeChrome.ts). These are also the fake's self-tests.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BASES, createFakeChrome, EXTENSION_VERSION, loadWorker, ME_OID, networkError, never, openedSockets, reply, TEAMS_ORIGIN, timedOut, type SentRequest } from "../helpers/fakeChrome.js";
+import { until } from "../helpers/timing.js";
 
 const CHAT = "19:contoso-launch@thread.v2";
 const ALEX = "8:orgid:00000000-0000-4000-8000-00000000000a";
@@ -215,9 +216,15 @@ describe("fake chrome", () => {
   it("never() is a frozen tab: the call stays pending", async () => {
     const fake = createFakeChrome({ services: { csa, chatsvc: () => never() } });
     const worker = await loadWorker(fake);
-    const outcome = await Promise.race([worker.handlers.readMessages({ conversation: CHAT }).then(() => "settled"), new Promise((r) => setTimeout(() => r("pending"), 200))]);
+    const replies: any[] = [];
+    const running = worker.dispatch({ type: "request", id: "r7", method: "readMessages", params: { conversation: CHAT }, timeoutMs: 60_000 }, (r) => replies.push(r));
+    const outcome = await Promise.race([running.then(() => "settled"), new Promise((r) => setTimeout(() => r("pending"), 200))]);
     expect(outcome).toBe("pending");
     expect(fake.count("chatsvc")).toBe(1);
+    // Withdrawn and over before the test ends: nothing of it runs after its fake chrome is gone.
+    await worker.dispatch({ type: "cancel", id: "r7" }, () => {});
+    await running;
+    expect(replies).toEqual([expect.objectContaining({ id: "r7", ok: false, error: expect.stringContaining("withdrawn") })]);
   });
 
   it("runs a tab script only in a tab that exists, like Chrome", async () => {
@@ -265,5 +272,111 @@ describe("fake chrome", () => {
     fake.closeWindow(win.id);
     await expect(result).resolves.toEqual({ sent: false, reason: "The user closed the confirmation window; nothing was sent." });
     expect(fake.count("chatsvc")).toBe(0);
+  });
+});
+
+// #35 Q2 (#45 non-blocker 6): the browser discards (puts to sleep) a Teams tab between the call's
+// lookup and its request. A discarded tab runs no script, so the request waited out its whole time
+// limit. As elsewhere (README "When Teams has no session"), a discarded tab is never woken: a read
+// goes once more in an awake Teams tab, and with none it fails soon, saying why.
+describe("#35 Q2: a Teams tab discarded between finding it and running in it", () => {
+  /** Tab 1 on TEAMS_ORIGIN, and `others` (tab ids from 2) on these URLs. */
+  async function discardedUnder(others: (string | { url: string; status: "loading" | "complete" })[], timeoutMs = 60_000, withinMs = 5_000) {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const fake = createFakeChrome({ services: { csa } });
+    others.forEach((t, i) => fake.tabs.push({ id: i + 2, ...(typeof t === "string" ? { url: t, status: "complete" as const } : t) }));
+    const worker = await loadWorker(fake);
+    // The worker finds tab 1 awake, then the browser discards it before the request runs there.
+    const query = fake.spies.tabsQuery.getMockImplementation()!;
+    fake.spies.tabsQuery.mockImplementationOnce(async (q) => {
+      const found = await query(q);
+      fake.discardTab(1);
+      return found;
+    });
+    let response: any = null;
+    void worker.dispatch({ type: "request", id: "r6", method: "listChats", params: {}, timeoutMs }, (r) => (response = r));
+    /** Moves the clock on, half a second at a time, for `ms` or until the answer comes; returns the answer (null: none yet). */
+    const advance = async (ms: number) => {
+      for (let t = 0; t < ms && !response; t += 500) await vi.advanceTimersByTimeAsync(500);
+      return response;
+    };
+    await advance(withinMs);
+    return { response, fake, advance };
+  }
+
+  it("#35 review: with the capture's origin holding a discarded tab and one still loading, the read waits for the loading one, not failing as asleep", async () => {
+    const { response, fake, advance } = await discardedUnder([{ url: `${TEAMS_ORIGIN}/v2/`, status: "loading" }], 60_000, 3_000);
+    expect(response, "the read failed while a Teams tab was still loading").toBeNull();
+    const loading = fake.tabs.find((t) => t.id === 2)!;
+    loading.status = "complete";
+    fake.navigate(2, loading.url); // reported through tabs.onUpdated, as Chrome does once it has loaded
+    expect(await advance(5_000)).toMatchObject({ type: "response", id: "r6", ok: true });
+    expect(fake.sent.map((r) => r.tabId)).toEqual([2]);
+  });
+
+  it("#35 review: a tab on the capture's origin that is awake but still loading keeps the request there, before an awake tab on Teams' other origin (as before)", async () => {
+    const fake = createFakeChrome({ services: { csa } });
+    fake.tabs[0].status = "loading";
+    fake.tabs.push({ id: 2, url: "https://teams.microsoft.com/v2/", status: "complete" });
+    const worker = await loadWorker(fake);
+    const replies: any[] = [];
+    await worker.dispatch({ type: "request", id: "r8", method: "listChats", params: {}, timeoutMs: 60_000 }, (r) => replies.push(r));
+    expect(replies[0]).toMatchObject({ id: "r8", ok: true });
+    expect(fake.sent.map((r) => r.tabId)).toEqual([1]);
+  });
+
+  afterEach(() => vi.useRealTimers());
+
+  it("#35 Q2: a read goes once more in the Teams tab still awake, well before its time limit, and the discarded tab isn't woken", async () => {
+    const { response, fake } = await discardedUnder([`${TEAMS_ORIGIN}/v2/`]);
+    expect(response, "no answer within 5 s of a 60 s limit").toMatchObject({ type: "response", id: "r6", ok: true });
+    expect(fake.sent.map((r) => r.tabId)).toEqual([2]);
+    expect(fake.spies.tabsReload).not.toHaveBeenCalled();
+    expect(fake.spies.tabsCreate).not.toHaveBeenCalled();
+  });
+
+  it("#35 review: with the only other Teams tab awake on Teams' other origin, the read goes once more there", async () => {
+    const { response, fake } = await discardedUnder(["https://teams.microsoft.com/v2/"]);
+    expect(response, "no answer within 5 s of a 60 s limit").toMatchObject({ type: "response", id: "r6", ok: true });
+    expect(fake.sent.map((r) => r.tabId)).toEqual([2]);
+    expect(fake.spies.tabsReload).not.toHaveBeenCalled();
+  });
+
+  it("#35 Q2: with no other Teams tab, the read fails soon, saying the tab is asleep; nothing is sent, and no tab is woken or opened", async () => {
+    const { response, fake } = await discardedUnder([]);
+    expect(response, "no answer within 5 s of a 60 s limit").toMatchObject({ type: "response", id: "r6", ok: false, error: expect.stringMatching(/asleep/) });
+    expect(fake.sent).toEqual([]);
+    expect(fake.spies.tabsReload).not.toHaveBeenCalled();
+    expect(fake.spies.tabsCreate).not.toHaveBeenCalled();
+  });
+});
+
+// #35 review: a post is never sent twice. The script of a post into a tab the browser discarded
+// may still run if the user wakes the tab before the deadline, so the post isn't failed early (a
+// retry would post it again) and isn't sent again in another tab: it waits as before.
+describe("#35 review: send_message into a Teams tab the browser discards just as the post runs", () => {
+  it("#35 review: the post isn't failed by the discarded-tab check, isn't sent in the other tab, and is sent once when the tab wakes", async () => {
+    const fake = createFakeChrome({ services: { csa, chatsvc: (req) => (req.method === "POST" ? { OriginalArrivalTime: Date.parse("2026-10-01T09:00:00Z") } : undefined) } });
+    fake.tabs.push({ id: 2, url: `${TEAMS_ORIGIN}/v2/`, status: "complete" });
+    const worker = await loadWorker(fake);
+    worker.registerListeners();
+    const run = fake.spies.executeScript.getMockImplementation()!;
+    fake.spies.executeScript.mockImplementation(async (opts) => {
+      if (opts.args[1] === "POST" && /\/messages$/.test(String(opts.args[0])) && opts.target.tabId === 1) fake.discardTab(1);
+      return run(opts);
+    });
+    let result: any = null;
+    const sending = worker.handlers.requestSend({ conversation: CHAT, text: "Hi Alex" }).then((r) => (result = r));
+    await vi.waitFor(() => expect(fake.spies.windowsCreate).toHaveBeenCalledTimes(1));
+    const id = /id=([^&]+)/.exec(fake.spies.windowsCreate.mock.calls[0][0]!.url!)![1];
+    const clicked = fake.pageMessage(`confirm.html?id=${id}`, { type: "confirm:decide", id, approve: true });
+    await until(() => fake.tabs.find((t) => t.id === 1)!.discarded === true, 3_000, "the post to reach the tab as it is discarded");
+    await new Promise((r) => setTimeout(r, 2_500)); // well past the 1 s a read waits before it looks at the tab
+    expect(result, "the post was failed while its tab slept").toBeNull();
+    fake.wake(1);
+    await sending;
+    await clicked;
+    expect(result).toMatchObject({ sent: true });
+    expect(fake.sent.filter((r) => r.service === "chatsvc" && r.method === "POST").map((r) => r.tabId)).toEqual([1]);
   });
 });

@@ -40,7 +40,9 @@ describe("lost calls", () => {
 
   it("2.1: the bridge fails sent calls only with its LOST_CALL messages, never a literal of its own", () => {
     const src = readFileSync("src/bridge.ts", "utf8");
-    // A literal here would be a lost-call message the tools can't know about.
+    // A literal here would be a lost-call message the tools can't know about. This scan sees only a
+    // string literal passed straight in: a message built in a variable, a ternary or a helper gets
+    // past it. That limit is accepted (#35 Q3); review such code by hand.
     expect(src).not.toMatch(/\b(rejectAll|restartHub)\(\s*["'`]/);
     expect(src).not.toMatch(/withdraw\([^)]*new Error\(\s*["'`]/);
     expect(src).toMatch(/const cancelledError = \(\) => new Error\(LOST_CALL\./);
