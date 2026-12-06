@@ -47,7 +47,8 @@ function captureSession(details) {
   // Whose session it is: the user its token was issued to (an object id is one tenant's).
   const oid = teams.tokenOid(headers) ?? svc.oid ?? null;
   const capture = { base: svc.base, region: svc.region ?? null, headers, at: Date.now(), oid };
-  const stored = (captureQueue = captureQueue.then(() => storeCapture(svc.service, capture)).catch(() => {}));
+  const seq = ++webRequestSeq; // before recordRequest's for the same request: this listener is registered first
+  const stored = (captureQueue = captureQueue.then(() => storeCapture(svc.service, capture, seq)).catch(() => {}));
   countTokenUser(svc.service, headers); // #335: after the capture is queued; sideloaded copy, while api_traffic records
   return stored;
 }
@@ -78,7 +79,7 @@ async function signedInOid() {
  * causes starts a new window, unsure from the start, and keeps an unsure state already there
  * (its `unsureSince`). A third user's switch is a normal one.
  */
-async function storeCapture(service, capture) {
+async function storeCapture(service, capture, seq = webRequestSeq) {
   const key = `capture:${service}`;
   const { [key]: held, oid: was, [SWITCH_KEY]: lastSwitch, [DROPPED_KEY]: dropped = NO_DROPS } = await chrome.storage.session.get([key, "oid", SWITCH_KEY, DROPPED_KEY]);
   if (sameSession(held, capture) && (!capture.oid || capture.oid === was)) {
@@ -103,7 +104,7 @@ async function storeCapture(service, capture) {
       const held = await chrome.storage.session.get(others);
       const stale = others.filter((k) => held[k] && held[k].oid !== capture.oid);
       if (stale.length) await chrome.storage.session.remove(stale);
-      forgetAccount();
+      forgetAccount(seq);
       // A switch back within the window: unsure from now, or since an unsure state it found (still on, being within the window).
       update[SWITCH_KEY] = { from: was, at: capture.at, iat, unsureSince: unsure ? (lastSwitch.unsureSince ?? capture.at) : null };
     }
@@ -208,6 +209,13 @@ let traffic = null;
 let trafficSave = null; // { timer, store }: the pending save, and the storage it goes to
 let trafficQueue = Promise.resolve();
 let trafficUntil = null; // ms since 1970 when recording ends (0: off); null until read from storage
+/**
+ * The order in which this worker heard the Teams tab's requests (captureSession and recordRequest
+ * count on it), and per log entry (its key) the last one recorded under it: memory only, so after a
+ * restart of this worker every stored entry counts as older than any switch it sees (#35).
+ */
+let webRequestSeq = 0;
+const trafficSeqs = new Map();
 
 async function recordingUntil() {
   trafficUntil ??= (await chrome.storage.session.get(TRAFFIC_UNTIL_KEY))[TRAFFIC_UNTIL_KEY] ?? 0;
@@ -216,12 +224,19 @@ async function recordingUntil() {
 
 /**
  * Applies fn to the log one update at a time, so events that land together don't overwrite
- * each other. `ifRecording`: only while recording is on. Saved only when fn changed the log.
+ * each other. `ifRecording`: only while recording is on. `ifAccount`: the user a request's token
+ * names; only while that user is the signed-in one, once the captures already queued are stored
+ * (the request's own among them), so a switch it made counts and an old token of the previous
+ * account Teams retries after a switch (#77) doesn't (#35). Saved only when fn changed the log.
  */
-function updateTraffic(fn, { ifRecording = false } = {}) {
+function updateTraffic(fn, { ifRecording = false, ifAccount = null } = {}) {
   trafficQueue = trafficQueue
     .then(async () => {
       if (ifRecording && Date.now() >= (await recordingUntil())) return;
+      if (ifAccount) {
+        const signedIn = await signedInOid();
+        if (signedIn && signedIn !== ifAccount) return;
+      }
       traffic ??= (await chrome.storage.session.get(TRAFFIC_KEY))[TRAFFIC_KEY] ?? [];
       const next = fn(traffic);
       if (next === traffic) return;
@@ -376,8 +391,18 @@ async function tokenUsers({ clear = false } = {}) {
 function recordRequest(details) {
   if (!teams.isTeamsOrigin(details.initiator)) return;
   countSharepointToken(details);
+  if (recordingKnownOff()) return; // nothing of it is read while recording is off
   const entry = teams.summarizeRequest(details);
-  return updateTraffic((list) => teams.recordTraffic(list, entry), { ifRecording: true });
+  // The user its token names, if one does: compared in memory only, never logged or stored.
+  const oid = teams.tokenOid(teams.pickHeaders(details.requestHeaders) ?? {});
+  const seq = ++webRequestSeq;
+  return updateTraffic(
+    (list) => {
+      trafficSeqs.set(entry.key, seq);
+      return teams.recordTraffic(list, entry);
+    },
+    { ifRecording: true, ifAccount: oid },
+  );
 }
 
 /**
@@ -1176,15 +1201,27 @@ const accountKey = (cap) => (cap ? `${cap.base}\n${cap.oid ?? ""}` : null);
 let accountSwitches = 0; // bumped by forgetAccount: a send sees that a switch landed while it looked things up
 
 /**
- * The user switched Teams to another account or tenant: forget what the previous one saw.
- * (Throttle gates stay: they are Teams' limits per service and base, not anyone's data.)
+ * The user switched Teams to another account or tenant: forget what the previous one saw,
+ * including the api_traffic log, whose paths can name that account's chats and people (#35).
+ * Recording itself goes on until it ends. Stays: throttle gates (Teams' limits per service and
+ * base, not anyone's data), and tokenUsers' counts and digests (#335): the counts are numbers
+ * only, the digests never leave memory, and a check the maintainer runs on purpose may span a
+ * switch; clearing the digests would count an old token of the previous account again each time
+ * Teams retries it (#77).
  */
-function forgetAccount() {
+function forgetAccount(seq) {
   accountSwitches++;
   dropSessionLists();
   names.clear();
   transcripts.clear();
   myAddressCache = null;
+  // What was recorded before the switching request (its webRequestSeq, `seq`) goes; that request
+  // itself, recorded as the new account's, stays. Saved at once: the previous account's log mustn't
+  // outlive this worker.
+  void updateTraffic((list) => {
+    const kept = list.filter((e) => (trafficSeqs.get(e.key) ?? 0) > seq);
+    return kept.length === list.length ? list : kept;
+  }).then(savePendingTraffic);
 }
 
 /**
@@ -2086,7 +2123,11 @@ export const handlers = {
       await (trafficQueue = trafficQueue.then(async () => {
         trafficUntil = record ? Date.now() + TRAFFIC_RECORD_MS : 0;
         await chrome.storage.session.set({ [TRAFFIC_UNTIL_KEY]: trafficUntil });
-      }).catch(() => {}));
+      }).catch((err) => {
+        // Recording still follows the setting in memory; only a restart of this worker would lose it.
+        // The storage's own error only: never a token, a claim value or an id.
+        console.warn(`[mcp-teams] api_traffic: couldn't save when recording ends (${err?.message ?? err}); a restart of the service worker goes back to the saved setting`);
+      }));
       if (record) await countHeldTokens().catch(() => {});
     }
     let list;
@@ -2664,8 +2705,13 @@ let retryTimer = null;
  * frozen or hung: drop its connection and connect again (or to whoever took the port over).
  */
 export const HEARTBEAT_TIMEOUT_MS = 45_000;
-/** The watchdog never waits less: a busy machine runs timers late, and that isn't a frozen hub. */
-const MIN_HEARTBEAT_TIMEOUT_MS = 2_000;
+/**
+ * The watchdog never waits less: a busy machine runs timers late, and that isn't a frozen hub.
+ * A peer's watchdog on the server has the same floor, MIN_HUB_SILENCE_MS in src/bridge.ts (the
+ * server imports nothing from here); keep the two equal (test/integration/watchdog.test.ts
+ * checks it). Exported for that test.
+ */
+export const MIN_HEARTBEAT_TIMEOUT_MS = 2_000;
 /**
  * A watchdog that runs later than this fraction of its wait after it was due finds the worker
  * stalled. Overdue timers run before the messages that came meanwhile are read, so the hub's ping

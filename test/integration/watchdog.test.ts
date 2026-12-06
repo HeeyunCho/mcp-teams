@@ -3,7 +3,7 @@
 // connects again, so a hub that froze is noticed instead of holding the worker's connection open.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
-import { proof } from "../../src/bridge.js";
+import { MIN_HUB_SILENCE_MS, proof } from "../../src/bridge.js";
 import { FAST, TOKEN as HUB_TOKEN, bridgeHarness, type BridgeHarness } from "../helpers/bridgeHarness.js";
 import { stall } from "../helpers/timing.js";
 import { connectWorker, createFakeChrome, loadWorker, NativeWebSocket, openedSockets, stopWorkers } from "../helpers/fakeChrome.js";
@@ -118,7 +118,7 @@ describe("2.3: extension watchdog", () => {
     const worker = await loadWorker(fake);
     worker.registerListeners();
     link = await connectWorker(fake, () => bridge.connected);
-    const extensionSocket = () => [...(bridge as any).sockets.keys()][0];
+    const extensionSocket = () => bridge.extensionSockets[0];
     const before = extensionSocket();
     await new Promise((r) => setTimeout(r, 4 * PERIOD));
     expect(extensionSocket()).toBe(before);
@@ -175,4 +175,16 @@ describe("2.3: extension watchdog", () => {
     expect(closes[0] - stallEnds[1]).toBeGreaterThanOrEqual(0);
     expect(closes[0] - stallEnds[1]).toBeLessThan(0.5 * PERIOD);
   }, 30_000);
+});
+
+// #35: the 2 s floor under a liveness wait is defined on each side of the server/extension boundary:
+// a peer's watchdog for its hub (src/bridge.ts) and the extension's watchdog (extension/background.js).
+// The extension is plain JS loaded unpacked and the server imports nothing from it, so they can't
+// share one constant; each one's comment names the other, and this keeps them equal.
+describe("#35: the 2 s floor under a watchdog's wait", () => {
+  it("is 2 s on the server (MIN_HUB_SILENCE_MS) and the same in the extension (MIN_HEARTBEAT_TIMEOUT_MS)", async () => {
+    const worker = await loadWorker(createFakeChrome());
+    expect(MIN_HUB_SILENCE_MS).toBe(2_000);
+    expect(worker.MIN_HEARTBEAT_TIMEOUT_MS).toBe(MIN_HUB_SILENCE_MS);
+  });
 });

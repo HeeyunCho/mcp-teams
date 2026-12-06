@@ -482,8 +482,13 @@ function oldestLacking(extensions: ExtensionInfo[], feature: string): ExtensionI
  */
 export const DRAIN_MAX_WAIT_MS = 5_000;
 
-/** A peer's watchdog never waits less for its hub's ping: a busy machine runs timers late. */
-const MIN_HUB_SILENCE_MS = 2_000;
+/**
+ * A peer's watchdog never waits less for its hub's ping: a busy machine runs timers late. The
+ * extension's watchdog has the same floor, MIN_HEARTBEAT_TIMEOUT_MS in extension/background.js
+ * (the extension is plain JS and shares no module with the server); keep the two equal
+ * (test/integration/watchdog.test.ts checks it). Exported for that test.
+ */
+export const MIN_HUB_SILENCE_MS = 2_000;
 
 /**
  * A liveness check (the hub's ticks, a peer's watchdog) that runs later than this fraction of
@@ -1007,6 +1012,48 @@ export class ExtensionBridge {
     let n = 0;
     for (const t of this.turns.values()) n += t.queue.waiting;
     return n;
+  }
+
+  /** Read-only, for tests: hub turns in use on the extensions (calls sent, holding a turn); 0 on a peer. */
+  get running(): number {
+    let n = 0;
+    for (const t of this.turns.values()) n += t.queue.running;
+    return n;
+  }
+
+  /** Read-only, for tests: the extension connections the hub keeps turns for (one queue each); 0 on a peer. */
+  get turnQueueCount(): number {
+    return this.turns.size;
+  }
+
+  /** Read-only, for tests: the sessions joined to this hub as peers; 0 on a peer. */
+  get peerCount(): number {
+    return this.peers.size;
+  }
+
+  /** Read-only, for tests: the hub's connections to its peers, in the order they joined. The array is a copy; the sockets are the live ones. */
+  get peerSockets(): readonly BridgeSocket[] {
+    return [...this.peers];
+  }
+
+  /** Read-only, for tests: the hub's connections to its extensions. The array is a copy; the sockets are the live ones. */
+  get extensionSockets(): readonly BridgeSocket[] {
+    return [...this.sockets.keys()];
+  }
+
+  /** Read-only, for tests: a peer's live connection to its hub (not a copy); undefined on a hub, or while not joined. */
+  get hubConnection(): BridgeSocket | undefined {
+    return this.hub;
+  }
+
+  /** Read-only, for tests: connections at their challenge, that haven't said hello yet (#230). */
+  get handshakingCount(): number {
+    return this.handshaking.size;
+  }
+
+  /** Read-only, for tests: whether the hub's last tick saw `peer` over maxPeerBufferedBytes. */
+  sawBacklog(peer: BridgeSocket): boolean {
+    return this.backlogged.has(peer);
   }
 
   /** Hub: anything accepted and not answered yet: calls being run, sent, or waiting for a turn. */

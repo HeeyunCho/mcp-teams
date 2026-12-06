@@ -159,6 +159,20 @@ describe("#335: api_traffic counts the captured tokens that name a user, per ser
     expect((await worker.handlers.apiTraffic({})).tokenUsers.csa).toEqual({ named: 2, unnamed: 0 });
   });
 
+  // #35: a switch clears the api_traffic log (forgetAccount), but not these: numbers only, no account
+  // data, and the maintainer's check may span a switch.
+  it("#35: an account switch keeps the counts (forgetAccount clears the api_traffic log, not these)", async () => {
+    const SAM = "00000000-0000-4000-8000-0000000000b1";
+    const { fake, worker } = await devWorker();
+    await worker.handlers.apiTraffic({ record: true });
+    await teamsSends(fake, "csa", named());
+    await teamsSends(fake, "mt", nobody());
+    await teamsSends(fake, "csa", `Bearer ${fakeJwt({ oid: SAM, iat: ISSUED + 600 })}`); // switches to Sam
+    const r = await worker.handlers.apiTraffic({});
+    expect(r.tokenUsers.csa).toEqual({ named: 2, unnamed: 0 });
+    expect(r.tokenUsers.mt).toEqual({ named: 0, unnamed: 1 });
+  });
+
   it("another page's request (not the Teams tab's) isn't counted", async () => {
     const { fake, worker } = await devWorker();
     await worker.handlers.apiTraffic({ record: true });

@@ -103,7 +103,7 @@ describe("deadlines", () => {
     const peer = await h.session();
     await until(() => peer.connected, 3_000, "peer sees the extension");
     // The peer's call has 300 ms left of its 1 s (as if it had waited elsewhere first).
-    const toHub = (peer as unknown as { hub: { send: (data: string) => void } }).hub;
+    const toHub = peer.hubConnection!;
     const send = toHub.send.bind(toHub);
     const deadline = Date.now() + 300;
     toHub.send = (data: string) => send(JSON.stringify({ ...JSON.parse(data), deadline }));

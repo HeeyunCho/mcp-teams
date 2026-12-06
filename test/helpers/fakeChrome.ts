@@ -343,11 +343,18 @@ export function createFakeChrome({
    * Reports a request, as Chrome does, only on a host the extension holds (#218), and only to listeners
    * whose filter matches its URL and its type (when the filter gives types).
    */
-  async function fireWebRequest(kind: "beforeSendHeaders" | "completed", details: WebRequestDetails) {
+  /**
+   * Reports a request to the worker's listeners, one after another, each awaited before the next.
+   * `{ asChrome: true }` calls them all at once, without waiting for one before the next, as Chrome
+   * does, so what one listener queues can land after the next has run (#35); it resolves once all are done.
+   */
+  async function fireWebRequest(kind: "beforeSendHeaders" | "completed", details: WebRequestDetails, { asChrome = false }: { asChrome?: boolean } = {}) {
     const list = kind === "completed" ? webRequestCompleted : webRequestBefore;
     const full = { method: "GET", requestHeaders: [], type: "xmlhttprequest", initiator: TEAMS_ORIGIN, tabId: 1, ...details };
     if (!holds(full.url)) return;
-    for (const l of list) if (l.patterns.some((p) => p.test(full.url)) && (!l.types || l.types.includes(full.type))) await l.fn(full);
+    const hearing = list.filter((l) => l.patterns.some((p) => p.test(full.url)) && (!l.types || l.types.includes(full.type)));
+    if (asChrome) return void (await Promise.all(hearing.map((l) => l.fn(full))));
+    for (const l of hearing) await l.fn(full);
   }
 
   const tabUpdated = event<(tabId: number, change: { status?: string; url?: string }, tab: Tab) => void>();
@@ -551,6 +558,8 @@ export interface Worker {
   pendingSendCount: () => number;
   /** How long the worker waits for a ping from a hub whose welcome declares no heartbeatMs. */
   HEARTBEAT_TIMEOUT_MS: number;
+  /** The least the watchdog waits for a ping, whatever the welcome's heartbeatMs (src/bridge.ts has the same floor, #35). */
+  MIN_HEARTBEAT_TIMEOUT_MS: number;
   /** How long a connection attempt waits for its welcome before it counts as failed (#195). */
   WELCOME_TIMEOUT_MS: number;
   /** The worker never connects again and leaves no retry waiting (tests only; see stopWorkers). */
