@@ -281,10 +281,10 @@ describe("fake chrome", () => {
 // goes once more in an awake Teams tab, and with none it fails soon, saying why.
 describe("#35 Q2: a Teams tab discarded between finding it and running in it", () => {
   /** Tab 1 on TEAMS_ORIGIN, and `others` (tab ids from 2) on these URLs. */
-  async function discardedUnder(others: string[], timeoutMs = 60_000, withinMs = 5_000) {
+  async function discardedUnder(others: (string | { url: string; status: "loading" | "complete" })[], timeoutMs = 60_000, withinMs = 5_000) {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const fake = createFakeChrome({ services: { csa } });
-    others.forEach((url, i) => fake.tabs.push({ id: i + 2, url, status: "complete" }));
+    others.forEach((t, i) => fake.tabs.push({ id: i + 2, ...(typeof t === "string" ? { url: t, status: "complete" as const } : t) }));
     const worker = await loadWorker(fake);
     // The worker finds tab 1 awake, then the browser discards it before the request runs there.
     const query = fake.spies.tabsQuery.getMockImplementation()!;
@@ -295,9 +295,35 @@ describe("#35 Q2: a Teams tab discarded between finding it and running in it", (
     });
     let response: any = null;
     void worker.dispatch({ type: "request", id: "r6", method: "listChats", params: {}, timeoutMs }, (r) => (response = r));
-    for (let ms = 0; ms < withinMs && !response; ms += 500) await vi.advanceTimersByTimeAsync(500);
-    return { response, fake };
+    /** Moves the clock on, half a second at a time, for `ms` or until the answer comes; returns the answer (null: none yet). */
+    const advance = async (ms: number) => {
+      for (let t = 0; t < ms && !response; t += 500) await vi.advanceTimersByTimeAsync(500);
+      return response;
+    };
+    await advance(withinMs);
+    return { response, fake, advance };
   }
+
+  it("#35 review: with the capture's origin holding a discarded tab and one still loading, the read waits for the loading one, not failing as asleep", async () => {
+    const { response, fake, advance } = await discardedUnder([{ url: `${TEAMS_ORIGIN}/v2/`, status: "loading" }], 60_000, 3_000);
+    expect(response, "the read failed while a Teams tab was still loading").toBeNull();
+    const loading = fake.tabs.find((t) => t.id === 2)!;
+    loading.status = "complete";
+    fake.navigate(2, loading.url); // reported through tabs.onUpdated, as Chrome does once it has loaded
+    expect(await advance(5_000)).toMatchObject({ type: "response", id: "r6", ok: true });
+    expect(fake.sent.map((r) => r.tabId)).toEqual([2]);
+  });
+
+  it("#35 review: a tab on the capture's origin that is awake but still loading keeps the request there, before an awake tab on Teams' other origin (as before)", async () => {
+    const fake = createFakeChrome({ services: { csa } });
+    fake.tabs[0].status = "loading";
+    fake.tabs.push({ id: 2, url: "https://teams.microsoft.com/v2/", status: "complete" });
+    const worker = await loadWorker(fake);
+    const replies: any[] = [];
+    await worker.dispatch({ type: "request", id: "r8", method: "listChats", params: {}, timeoutMs: 60_000 }, (r) => replies.push(r));
+    expect(replies[0]).toMatchObject({ id: "r8", ok: true });
+    expect(fake.sent.map((r) => r.tabId)).toEqual([1]);
+  });
 
   afterEach(() => vi.useRealTimers());
 

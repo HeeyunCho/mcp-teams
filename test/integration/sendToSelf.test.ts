@@ -211,6 +211,27 @@ describe("#35 review: send_to_self into a Teams tab the browser discards just as
     expect(replies[0]).toMatchObject({ ok: true, result: { sent: true } });
     expect(chatPosts(fake).map((r) => r.tabId)).toEqual([1]);
   });
+
+  it("#35 review: a send whose name lookup (a read) finds its only tab asleep still posts once, and its answer never says asleep", async () => {
+    const { fake, worker } = await setup();
+    const run = fake.spies.executeScript.getMockImplementation()!;
+    fake.spies.executeScript.mockImplementation(async (opts) => {
+      // The browser discards the tab as the sender's name is looked up (an mt read).
+      if (/fetchShortProfile/.test(String(opts.args[0])) && !fake.tabs[0].discarded) fake.discardTab(1);
+      return run(opts);
+    });
+    const replies: any[] = [];
+    const done = worker.dispatch({ type: "request", id: "r1", method: "sendToSelf", params: { text: "Note" }, timeoutMs: 120_000 }, (r) => replies.push(r));
+    // The lookup gives up on the sleeping tab (a name is a nicety); the post then waits in that tab.
+    const postTried = () => fake.spies.executeScript.mock.calls.some(([o]) => o.args[1] === "POST" && /\/messages$/.test(String(o.args[0])));
+    await until(postTried, 5_000, "the post to wait for the sleeping tab after the name lookup gave up");
+    expect(replies).toEqual([]);
+    fake.wake(1);
+    await done;
+    expect(replies[0]).toMatchObject({ ok: true, result: { sent: true } });
+    expect(JSON.stringify(replies[0])).not.toMatch(/asleep/i);
+    expect(chatPosts(fake)).toHaveLength(1);
+  });
 });
 
 /** Why a send_to_self request posted nothing: its error, or the reason of a sent: false answer. */
