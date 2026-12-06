@@ -2,8 +2,9 @@
 // of them), and a reload clears chrome.storage.session, where the api_traffic recording kept when it
 // ends, its log and the #335 tokenUsers counts. While a recording window is open these are now also
 // kept in chrome.storage.local, restored after a reload while the window is still open, and removed
-// from chrome.storage.local when the window ends. api_traffic says when a reload happened while it
-// recorded (reloadedWhileRecording), and whether the recording was restored or lost.
+// from chrome.storage.local when the window ends. api_traffic says when a reload (or a browser start,
+// which clears chrome.storage.session too) came during a window (restartedDuringWindow), and whether
+// the recording was restored or lost.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BASES, createFakeChrome, loadWorker, ME_OID, openedSockets, SHAREPOINT_ORIGIN, TEAMS_ORIGIN, type FakeChrome, type Worker } from "../helpers/fakeChrome.js";
 import { fakeJwt } from "../helpers/jwt.js";
@@ -64,7 +65,7 @@ describe("#345: a reload of the extension while api_traffic records", () => {
     await teamsSendsCsa(fake, named());
     await teamsSendsCsa(fake, nobody(ISSUED + 60));
     expect(await worker.handlers.apiTraffic({})).toMatchObject({ recorded: 2, tokenUsers: { csa: { named: 1, unnamed: 1 } } }); // the mt call and the csa path
-    expect((await worker.handlers.apiTraffic({})).reloadedWhileRecording).toBeUndefined();
+    expect((await worker.handlers.apiTraffic({})).restartedDuringWindow).toBeUndefined();
     worker.savePendingTraffic();
 
     vi.setSystemTime(new Date("2026-12-06T12:10:00Z"));
@@ -76,7 +77,7 @@ describe("#345: a reload of the extension while api_traffic records", () => {
       recordingUntil: "2026-12-06T12:30:00.000Z",
       recorded: 3,
       tokenUsers: { csa: { named: 1, unnamed: 1 } },
-      reloadedWhileRecording: { at: "2026-12-06T12:10:00.000Z", restored: true },
+      restartedDuringWindow: { at: "2026-12-06T12:10:00.000Z", restored: true },
     });
     const paths = r.requests.map((q: { path: string }) => q.path).join(" ");
     expect(paths).toContain("fictionalBeforeReload");
@@ -95,15 +96,15 @@ describe("#345: a reload of the extension while api_traffic records", () => {
     await teamsSendsCsa(fake, named());
     const r = await next.handlers.apiTraffic({ clear: true });
     expect(r.tokenUsers.csa).toEqual({ named: 2, unnamed: 0 });
-    expect(r.reloadedWhileRecording).toMatchObject({ restored: true });
+    expect(r.restartedDuringWindow).toMatchObject({ restored: true });
     const after = await next.handlers.apiTraffic({});
     expect(after.tokenUsers.csa).toEqual({ named: 0, unnamed: 0 });
     expect(after.recorded).toBe(0);
-    expect(after.reloadedWhileRecording).toBeUndefined();
+    expect(after.restartedDuringWindow).toBeUndefined();
     expect(after.recording).toBe(true);
   });
 
-  it("a restart of the service worker (session storage kept) isn't a reload: no reloadedWhileRecording", async () => {
+  it("a restart of the service worker (session storage kept) isn't a reload: no restartedDuringWindow", async () => {
     const { fake, worker } = await devWorker();
     await worker.handlers.apiTraffic({ record: true });
     await teamsCalls(fake, "users/ME/fictionalSettings");
@@ -113,7 +114,7 @@ describe("#345: a reload of the extension while api_traffic records", () => {
     const next = await devWorker(fake);
     const r = await next.worker.handlers.apiTraffic({});
     expect(r).toMatchObject({ recording: true, recorded: 1 });
-    expect(r.reloadedWhileRecording).toBeUndefined();
+    expect(r.restartedDuringWindow).toBeUndefined();
   });
 
   it("a reload that outlasts the window's end can't restore it: api_traffic says the recording was lost to a reload, and nothing of it stays in local storage", async () => {
@@ -130,8 +131,10 @@ describe("#345: a reload of the extension while api_traffic records", () => {
     vi.setSystemTime(new Date("2026-12-06T12:31:00Z"));
     const next = await reload(fake);
     const r = await next.handlers.apiTraffic({});
-    expect(r).toMatchObject({ recording: false, recorded: 0, reloadedWhileRecording: { at: "2026-12-06T12:31:00.000Z", restored: false } });
+    expect(r).toMatchObject({ recording: false, recorded: 0, restartedDuringWindow: { at: "2026-12-06T12:31:00.000Z", restored: false } });
+    // The worker can't tell a reload from a browser start (Chrome quit during the window): the note names both.
     expect(r.note).toMatch(/reload/i);
+    expect(r.note).toMatch(/browser start/i);
     expect(localHoldsRecording(fake)).toBe(false);
   });
 });
@@ -165,7 +168,7 @@ describe("#345: what api_traffic keeps in chrome.storage.local, and when it goes
     await until(() => !localHoldsRecording(fake), 2_000, "local storage to be emptied after the window ended");
   });
 
-  it("the window's end passing while no worker ran: the next worker removes it when it starts", async () => {
+  it("the window's end passing while no worker ran: the next worker removes it at its first alarm", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-12-06T12:00:00Z"));
     const { fake, worker } = await devWorker();
@@ -196,6 +199,74 @@ describe("#345: what api_traffic keeps in chrome.storage.local, and when it goes
     });
     await until(async () => (await fake.chrome.storage.session.get("oid")).oid === SAM, 2_000, "the switch to Sam to be stored");
     await until(() => !localText(fake).includes("fictionalBeforeTheSwitch"), 2_000, "the previous account's log to leave local storage");
+  });
+
+  it("a save that comes first in a restarted worker, before it read when recording ends, leaves the open window on disk", async () => {
+    const SAM = "00000000-0000-4000-8000-0000000000b1";
+    const { fake, worker } = await devWorker(createFakeChrome({ trafficHosts: true }));
+    await worker.handlers.apiTraffic({ record: true });
+    await teamsCalls(fake, "users/ME/fictionalBeforeTheSwitch");
+    await worker.handlers.apiTraffic({});
+    worker.savePendingTraffic();
+    await until(() => localText(fake).includes("fictionalBeforeTheSwitch"), 2_000, "the log to be kept in local storage");
+    fake.stopWorker(); // Chrome stops the worker; session storage stays
+    await devWorker(fake);
+    // A slow read of when recording ends, so the switch's save comes before it.
+    const get = fake.chrome.storage.session.get.getMockImplementation()!;
+    fake.chrome.storage.session.get.mockImplementation(async (keys?: string | string[] | null) => {
+      if ([keys].flat().includes("trafficUntil")) await new Promise((r) => setTimeout(r, 100));
+      return get(keys);
+    });
+    // The next worker's first event: an account switch, whose clear of the log is saved at once.
+    await fake.fire("beforeSendHeaders", {
+      url: `${BASES.csa}/api/v1/teams/users/me`,
+      initiator: TEAMS_ORIGIN,
+      requestHeaders: [{ name: "Authorization", value: `Bearer ${fakeJwt({ oid: SAM, iat: ISSUED + 600 })}` }],
+    });
+    await until(() => !localText(fake).includes("fictionalBeforeTheSwitch"), 2_000, "the previous account's log to leave local storage");
+    // The window is still open, so it is still on disk: a reload now restores it.
+    const after = await reload(fake);
+    expect(await after.handlers.apiTraffic({})).toMatchObject({ recording: true, restartedDuringWindow: { restored: true } });
+  });
+
+  it("record: true again while a token is being counted doesn't put a lower count on disk", async () => {
+    const { fake, worker } = await devWorker();
+    await worker.handlers.apiTraffic({ record: true });
+    await teamsSendsCsa(fake, nobody());
+    await worker.handlers.apiTraffic({}); // counted: csa unnamed 1
+    // A slowish session storage for the counts, and a slower disk for the window's own write (the one with its end).
+    const sessionSet = fake.chrome.storage.session.set.getMockImplementation()!;
+    fake.chrome.storage.session.set.mockImplementation(async (items: Record<string, unknown>) => {
+      if ("tokenUsers" in items) await new Promise((r) => setTimeout(r, 30));
+      return sessionSet(items);
+    });
+    let slowWrites = 0;
+    const set = fake.chrome.storage.local.set.getMockImplementation()!;
+    fake.chrome.storage.local.set.mockImplementation(async (items: Record<string, unknown>) => {
+      if (!Object.keys(items).some((k) => /until/i.test(k))) return set(items);
+      slowWrites++;
+      await new Promise((r) => setTimeout(r, 100));
+      await set(items);
+      slowWrites--;
+    });
+    const sent = teamsSendsCsa(fake, named(ISSUED + 60)); // counted while record: true runs
+    await worker.handlers.apiTraffic({ record: true });
+    await sent;
+    await worker.handlers.apiTraffic({});
+    await until(() => slowWrites === 0, 2_000, "the window's write to land");
+    const next = await reload(fake);
+    expect((await next.handlers.apiTraffic({})).tokenUsers.csa).toEqual({ named: 1, unnamed: 1 });
+  });
+
+  it("clear: true removes the log from local storage at once, not half a second later", async () => {
+    const { fake, worker } = await devWorker();
+    await worker.handlers.apiTraffic({ record: true });
+    await teamsCalls(fake, "users/ME/fictionalSettings");
+    await worker.handlers.apiTraffic({});
+    worker.savePendingTraffic();
+    await until(() => localText(fake).includes("fictionalSettings"), 2_000, "the log to be kept in local storage");
+    await worker.handlers.apiTraffic({ clear: true });
+    expect(localText(fake)).not.toContain("fictionalSettings");
   });
 
   it("no token, credential header, digest or id: the log's entries as api_traffic returns them, and the counts only", async () => {
