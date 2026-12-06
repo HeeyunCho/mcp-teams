@@ -547,6 +547,15 @@ export function createFakeChrome({
       webRequestCompleted.length = 0;
       for (const e of [runtimeMessage, windowRemoved, storageChanged, tabUpdated, tabRemoved, chrome.runtime.onStartup, chrome.runtime.onInstalled, chrome.alarms.onAlarm]) e.listeners.length = 0;
     },
+    /**
+     * Chrome reloads the extension (the Update button on chrome://extensions, #345): the worker stops,
+     * and chrome.storage.session is cleared; chrome.storage.local stays. Load the next one with
+     * loadWorker(fake) and call its registerListeners().
+     */
+    reloadExtension() {
+      this.stopWorker();
+      session.clear();
+    },
     reset() {
       sent.length = 0;
       for (const s of Object.values(spies)) s.mockClear();
