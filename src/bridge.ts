@@ -559,7 +559,8 @@ export const LOST_CALL = Object.freeze({
   shuttingDown: "mcp-teams is shutting down",
   serverError: (detail: string) => `bridge server error: ${detail}`,
   socketError: (detail: string) => `Bridge connection error: ${detail}`,
-  tooLarge: (limitMb: number) => `The response was too large (over ${limitMb} MB) and was dropped. The connection is re-established automatically.`,
+  // A number of MB, or the pattern builder's placeholder (LOST_CALL_PATTERNS).
+  tooLarge: (limitMb: number | string) => `The response was too large (over ${limitMb} MB) and was dropped. The connection is re-established automatically.`,
 });
 
 /**
@@ -577,7 +578,7 @@ const utf8Bytes = (text: string, max: number) => (text.length * 3 <= max ? text.
 // Each LOST_CALL message as a pattern: its text, with anything in the place of a value.
 const SLOT = "\u0000";
 const LOST_CALL_PATTERNS = Object.values(LOST_CALL).map((m) => {
-  const text = typeof m === "string" ? m : (m as (value: string) => string)(SLOT);
+  const text = typeof m === "string" ? m : m(SLOT);
   return new RegExp(`^${text.split(SLOT).map(escapeRegExp).join(".*")}`, "s");
 });
 
