@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerTools } from "../../src/tools.js";
 import { bridgeHarness, TOKEN, type BridgeHarness } from "../helpers/bridgeHarness.js";
 import { BASES, createFakeChrome, loadWorker, ME_OID, never, openedSockets, reply, type FakeChrome, type SentRequest, type Worker } from "../helpers/fakeChrome.js";
+import { fakeJwt } from "../helpers/jwt.js";
 import { until } from "../helpers/timing.js";
 
 const ME = `8:orgid:${ME_OID}`;
@@ -135,6 +136,32 @@ describe("send_to_self in the extension", () => {
     expect(reply).toMatchObject({ ok: false, error: expect.stringMatching(/switched accounts moments ago.*Nothing was sent/) });
     expect(allPosts(fake)).toEqual([]);
     expect(fake.spies.windowsCreate).not.toHaveBeenCalled();
+  });
+});
+
+// #35 Q2: a post carries the sender's display name (imdisplayname), which the worker looked up in
+// mt. While mt is throttled that lookup is skipped (names are a nicety), and the name went out empty.
+describe("#35 Q2: the sender's name on a post while Teams throttles the people service (mt)", () => {
+  const mtThrottled = (req: SentRequest) => (/fetchShortProfile/.test(req.path) ? reply(429, { message: "Too many requests" }, { headers: { "retry-after": "60" } }) : undefined);
+  const profileLookups = (fake: FakeChrome) => fake.sent.filter((r) => /fetchShortProfile/.test(r.path)).length;
+  const postedName = (fake: FakeChrome, i: number) => (chatPosts(fake)[i].body as { imdisplayname: string }).imdisplayname;
+  /** The captured sessions carry a token for `oid` that names `name`, as Teams' AAD tokens do. */
+  const sessionsNaming = (fake: FakeChrome, oid: string, name: string) => {
+    for (const s of ["chatsvc", "csa", "mt", "substrate"]) {
+      const cap = fake.session.get(`capture:${s}`) as object;
+      fake.session.set(`capture:${s}`, { ...cap, headers: { authorization: `Bearer ${fakeJwt({ oid, name })}` }, oid });
+    }
+  };
+
+  it("#35 Q2: the name comes from the signed-in user's own session token, and no more mt lookups are made while mt is throttled", async () => {
+    const { fake, worker } = await setup({ services: { csa, mt: mtThrottled, chatsvc } });
+    sessionsNaming(fake, ME_OID, "Pat Lee");
+    expect((await request(worker, "sendToSelf", { text: "First" })).reply).toMatchObject({ ok: true });
+    expect((await request(worker, "sendToSelf", { text: "Second" })).reply).toMatchObject({ ok: true });
+    expect(postedName(fake, 0)).toBe("Pat Lee");
+    expect(postedName(fake, 1)).toBe("Pat Lee");
+    // The first post's lookup met the 429; the second one, inside the Retry-After, asks mt nothing.
+    expect(profileLookups(fake)).toBe(1);
   });
 });
 

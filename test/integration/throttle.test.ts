@@ -363,3 +363,51 @@ describe("#41: a request that gave its hub turn back at a throttle gate (#186)",
     expect((await b).reply).toMatchObject({ ok: false, error: expect.stringMatching(/Teams is busy \(throttled\)/) });
   });
 });
+
+// #35 Q2 (#41 non-blocker 3): a request holds one hub turn. hubTurn keeps a single wait for it
+// back, so a second takeAgain must not replace the first (which would then never go on) or ask
+// the hub for a second turn: one turn is never handed out twice.
+describe("#35 Q2: one request's hub turn is handed out once (hubTurn)", () => {
+  async function turnFor(id = "r1") {
+    const worker = await loadWorker(createFakeChrome());
+    const sent: string[] = [];
+    return { sent, turn: worker.hubTurn(id, (m) => sent.push(m.type)) };
+  }
+
+  it("#35 Q2: a second takeAgain while the first waits asks the hub once, and both go on with its one turn", async () => {
+    const { sent, turn } = await turnFor();
+    turn.giveBack();
+    const goneOn: string[] = [];
+    void turn.takeAgain().then(() => goneOn.push("first"));
+    void turn.takeAgain().then(() => goneOn.push("second"));
+    expect(sent).toEqual(["gate-wait", "gate-open"]);
+    turn.given();
+    await settle();
+    expect(goneOn).toEqual(["first", "second"]);
+  });
+
+  it("#35 Q2: takeAgain while it still holds its turn asks for none and goes on at once", async () => {
+    const { sent, turn } = await turnFor();
+    let goneOn = false;
+    void turn.takeAgain().then(() => (goneOn = true));
+    await settle();
+    expect(goneOn).toBe(true);
+    expect(sent).toEqual([]);
+  });
+
+  it("#35 Q2: giving the turn back twice tells the hub once; a turn the hub gives unasked isn't kept for a later takeAgain", async () => {
+    const { sent, turn } = await turnFor();
+    turn.giveBack();
+    turn.giveBack();
+    expect(sent).toEqual(["gate-wait"]);
+    turn.given(); // unasked: ignored
+    let goneOn = false;
+    void turn.takeAgain().then(() => (goneOn = true));
+    await settle();
+    expect(goneOn, "went on without a turn from the hub").toBe(false);
+    expect(sent).toEqual(["gate-wait", "gate-open"]);
+    turn.given();
+    await settle();
+    expect(goneOn).toBe(true);
+  });
+});

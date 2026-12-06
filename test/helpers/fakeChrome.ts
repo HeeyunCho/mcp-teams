@@ -580,6 +580,11 @@ export interface Worker {
   reloadIfUpdatedOnDisk: (now?: number) => Promise<boolean>;
   /** How long a reload into the same version on disk waits before it is tried again. */
   SELF_UPDATE_RETRY_MS: number;
+  /**
+   * The hub's turn a request holds (#35), as dispatch makes it for a request with `turn: true`:
+   * giveBack() sends {type:"gate-wait"}, takeAgain() sends {type:"gate-open"} and resolves on given().
+   */
+  hubTurn: (id: string, send: (msg: { type: string; id: string }) => void) => { giveBack: () => void; takeAgain: () => Promise<void>; given: () => void };
 }
 
 /** Every worker loadWorker loaded that stopWorkers hasn't stopped yet. */
