@@ -134,7 +134,9 @@ describe("#35: the hub's read-only counts for tests", () => {
     expect(hub.turnQueueCount).toBe(1);
     await ext.close();
     await until(() => !hub.connected, 3_000, "the hub to see the extension leave");
-    expect(hub.turnQueueCount).toBe(0);
+    // The hub drops the leaving connection's turns as it handles the close, which can land a moment after
+    // `connected` turns false (seen on Windows CI), so wait for it rather than read it once.
+    await until(() => hub.turnQueueCount === 0, 3_000, "the hub to drop the extension's turns");
   });
 
   it("peerCount counts the sessions joined to the hub as peers, and drops when one closes; a peer's is 0", async () => {
