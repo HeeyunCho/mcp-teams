@@ -1176,8 +1176,13 @@ const accountKey = (cap) => (cap ? `${cap.base}\n${cap.oid ?? ""}` : null);
 let accountSwitches = 0; // bumped by forgetAccount: a send sees that a switch landed while it looked things up
 
 /**
- * The user switched Teams to another account or tenant: forget what the previous one saw.
- * (Throttle gates stay: they are Teams' limits per service and base, not anyone's data.)
+ * The user switched Teams to another account or tenant: forget what the previous one saw,
+ * including the api_traffic log, whose paths can name that account's chats and people (#35).
+ * Recording itself goes on until it ends. Stays: throttle gates (Teams' limits per service and
+ * base, not anyone's data), and tokenUsers' counts and digests (#335): the counts are numbers
+ * only, the digests never leave memory, and a check the maintainer runs on purpose may span a
+ * switch; clearing the digests would count an old token of the previous account again each time
+ * Teams retries it (#77).
  */
 function forgetAccount() {
   accountSwitches++;
@@ -1185,6 +1190,8 @@ function forgetAccount() {
   names.clear();
   transcripts.clear();
   myAddressCache = null;
+  // Saved at once, not half a second later: the previous account's log mustn't outlive this worker.
+  void updateTraffic((list) => (list.length ? [] : list)).then(savePendingTraffic);
 }
 
 /**
