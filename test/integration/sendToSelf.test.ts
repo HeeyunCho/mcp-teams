@@ -8,12 +8,13 @@ import { Client } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerTools } from "../../src/tools.js";
 import { bridgeHarness, TOKEN, type BridgeHarness } from "../helpers/bridgeHarness.js";
-import { BASES, createFakeChrome, loadWorker, ME_OID, never, openedSockets, reply, type FakeChrome, type SentRequest, type Worker } from "../helpers/fakeChrome.js";
+import { BASES, createFakeChrome, loadWorker, ME_OID, never, openedSockets, reply, TEAMS_ORIGIN, type FakeChrome, type SentRequest, type Worker } from "../helpers/fakeChrome.js";
 import { fakeJwt } from "../helpers/jwt.js";
 import { until } from "../helpers/timing.js";
 
 const ME = `8:orgid:${ME_OID}`;
 const ALEX = "8:orgid:00000000-0000-4000-8000-00000000000a";
+const OTHER_OID = "00000000-0000-4000-8000-0000000000bb";
 const GROUP = "19:contoso-launch@thread.v2";
 const POSTED_AT = Date.parse("2026-12-01T09:00:00Z");
 /** The posted message's id, as Teams' Location header names it (not the same number as its time here). */
@@ -162,6 +163,53 @@ describe("#35 Q2: the sender's name on a post while Teams throttles the people s
     expect(postedName(fake, 1)).toBe("Pat Lee");
     // The first post's lookup met the 429; the second one, inside the Retry-After, asks mt nothing.
     expect(profileLookups(fake)).toBe(1);
+  });
+
+  it("#35 review: sessions whose user isn't the signed-in one never lend their name: the name goes out empty", async () => {
+    const { fake, worker } = await setup({ services: { csa, mt: mtThrottled, chatsvc } });
+    // The chat session stays the signed-in user's (it posts); the others' tokens name someone else.
+    for (const s of ["csa", "mt", "substrate"]) {
+      const cap = fake.session.get(`capture:${s}`) as object;
+      fake.session.set(`capture:${s}`, { ...cap, headers: { authorization: `Bearer ${fakeJwt({ oid: OTHER_OID, name: "Sam Other" })}` }, oid: OTHER_OID });
+    }
+    expect((await request(worker, "sendToSelf", { text: "Note" })).reply).toMatchObject({ ok: true });
+    expect(postedName(fake, 0)).toBe("");
+  });
+
+  it("#35 review: the name comes only from the token that names the signed-in user, not from another token of the same session", async () => {
+    const { fake, worker } = await setup({ services: { csa, mt: mtThrottled, chatsvc } });
+    for (const s of ["chatsvc", "csa", "mt", "substrate"]) {
+      const cap = fake.session.get(`capture:${s}`) as object;
+      // The first token names a name but no user; the user's own token has no name.
+      const headers = { authorization: `Bearer ${fakeJwt({ name: "Shared Desk" })}`, "x-skypetoken": fakeJwt({ skypeid: `orgid:${ME_OID}` }) };
+      fake.session.set(`capture:${s}`, { ...cap, headers, oid: ME_OID });
+    }
+    expect((await request(worker, "sendToSelf", { text: "Note" })).reply).toMatchObject({ ok: true });
+    expect(postedName(fake, 0)).toBe("");
+  });
+});
+
+// #35 review: a post is never sent twice. A post's script in a tab the browser discarded may still
+// run if the user wakes the tab before its deadline, so it isn't failed early (send_to_self's
+// caller would post again) and isn't sent again in another tab: it waits as before.
+describe("#35 review: send_to_self into a Teams tab the browser discards just as the post runs", () => {
+  it("#35 review: the post isn't failed by the discarded-tab check, isn't sent in the other tab, and is sent once when the tab wakes", async () => {
+    const { fake, worker } = await setup();
+    fake.tabs.push({ id: 2, url: `${TEAMS_ORIGIN}/v2/`, status: "complete" });
+    const run = fake.spies.executeScript.getMockImplementation()!;
+    fake.spies.executeScript.mockImplementation(async (opts) => {
+      if (opts.args[1] === "POST" && /\/messages$/.test(String(opts.args[0])) && opts.target.tabId === 1) fake.discardTab(1);
+      return run(opts);
+    });
+    const replies: any[] = [];
+    const done = worker.dispatch({ type: "request", id: "r1", method: "sendToSelf", params: { text: "Note" }, timeoutMs: 120_000 }, (r) => replies.push(r));
+    await until(() => fake.tabs.find((t) => t.id === 1)!.discarded === true, 3_000, "the post to reach the tab as it is discarded");
+    await new Promise((r) => setTimeout(r, 2_500)); // well past the 1 s a read waits before it looks at the tab
+    expect(replies, "the post was failed while its tab slept").toEqual([]);
+    fake.wake(1);
+    await done;
+    expect(replies[0]).toMatchObject({ ok: true, result: { sent: true } });
+    expect(chatPosts(fake).map((r) => r.tabId)).toEqual([1]);
   });
 });
 

@@ -601,12 +601,13 @@ describe("#35 Q2: a dropped peer's running calls keep their turns until the exte
     const dropped = await rawPeer(h.port, { pong });
     await until(() => hub.connected && c.connected, 3_000, "both sessions see the extension");
     const peerSocket = hub.peerSockets.at(-1)!; // the raw peer joined last
+    const sentAt = Date.now(); // before the hub gets it, so its time limit ends no earlier than sentAt + timeoutMs
     dropped.ws.send(JSON.stringify({ type: "request", id: "d1", method: "readMessages", params: { conversation: DROPPED_CHAT }, timeoutMs }));
     await until(() => ext.requests().length === 1, 3_000, "the peer's read runs at the extension");
     const droppedId = ext.requests()[0].id;
     /** The hub withdrew the dropped peer's read: it told the extension to drop it. */
     const withdrawn = () => ext.received.some((m) => m.type === "cancel" && m.id === droppedId);
-    return { hub, ext, c, dropped, peerSocket, withdrawn, finish: () => held.splice(0).forEach((go) => go()) };
+    return { hub, ext, c, dropped, peerSocket, sentAt, withdrawn, finish: () => held.splice(0).forEach((go) => go()) };
   }
 
   /** Once the read is withdrawn, c's read waits for the turn the dropped read still holds at the extension. */
@@ -632,7 +633,6 @@ describe("#35 Q2: a dropped peer's running calls keep their turns until the exte
   it("#35 Q2: a peer closed as too slow (1013) keeps its running read's turn until that read's time limit, when the extension never answers it; then c's read runs", async () => {
     const LIMIT = 8_000;
     const setup = await peerRunning({ answers: false, timeoutMs: LIMIT });
-    const sentAt = Date.now();
     // As in #186's test: a peer that doesn't read, and only its backlog's size is faked.
     (setup.dropped.ws as any)._socket.pause();
     Object.defineProperty(setup.peerSocket, "bufferedAmount", { get: () => 1024 * 1024 * 1024 });
@@ -640,7 +640,9 @@ describe("#35 Q2: a dropped peer's running calls keep their turns until the exte
     await until(setup.withdrawn, 3_000, "the hub to withdraw the slow peer's read");
     const { read } = await cWaits(setup);
     await expect(read).resolves.toEqual({ ok: true, method: "listChats" });
-    expect(Date.now() - sentAt, "c's read ran only once the dropped read's time limit was up").toBeGreaterThanOrEqual(LIMIT - 500);
+    // The hub gives the turn back at the read's time limit, LIMIT after sentAt or later; the margin
+    // only allows for timer precision (the bug freed it at the drop, about 3 s in).
+    expect(Date.now() - setup.sentAt, "c's read ran only once the dropped read's time limit was up").toBeGreaterThanOrEqual(LIMIT - 1_500);
     await until(() => setup.hub.running === 0, 3_000, "every turn to be given back");
   });
 });
