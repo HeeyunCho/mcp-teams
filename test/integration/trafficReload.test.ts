@@ -316,7 +316,7 @@ describe("#345: what api_traffic keeps in chrome.storage.local, and when it goes
     await teamsSendsCsa(fake, named());
     worker.savePendingTraffic();
     alarm(fake);
-    await new Promise((r) => setTimeout(r, 50));
+    await worker.handlers.status({}); // the alarm's and the requests' queued work has had its turn
     expect(localHoldsRecording(fake)).toBe(false);
   });
 });

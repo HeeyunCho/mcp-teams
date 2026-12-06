@@ -234,7 +234,10 @@ async function recordingUntil() {
  * ends, the log (written with the session's save, at most every half second) and the counts (written
  * when a new token counts). Only what api_traffic returns anyway: the log's entries (method, host,
  * path, status, header and query *names*, auth scheme) and the counts; never a token, a credential
- * header or a digest. Removed from chrome.storage.local when the window ends: on record: false, and
+ * header or a digest. But a path is kept as Teams sent it (up to 300 characters), so it can carry
+ * conversation, thread or user ids, or a SharePoint personal site's path with file names, and these
+ * now sit in Chrome's local storage database on disk while the window is open; if Chrome quits during
+ * the window they stay there until the next browser start drops or restores them. Removed from chrome.storage.local when the window ends: on record: false, and
  * once its end has passed, at the next save of the log, api_traffic call or reconnect alarm (every
  * 30 s), or the start of the next worker. In the sideloaded copy only: the web store copy never
  * records, so it never writes them.
