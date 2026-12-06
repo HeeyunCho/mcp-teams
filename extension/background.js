@@ -2675,8 +2675,13 @@ let retryTimer = null;
  * frozen or hung: drop its connection and connect again (or to whoever took the port over).
  */
 export const HEARTBEAT_TIMEOUT_MS = 45_000;
-/** The watchdog never waits less: a busy machine runs timers late, and that isn't a frozen hub. */
-const MIN_HEARTBEAT_TIMEOUT_MS = 2_000;
+/**
+ * The watchdog never waits less: a busy machine runs timers late, and that isn't a frozen hub.
+ * A peer's watchdog on the server has the same floor, MIN_HUB_SILENCE_MS in src/bridge.ts (the
+ * server imports nothing from here); keep the two equal (test/integration/watchdog.test.ts
+ * checks it). Exported for that test.
+ */
+export const MIN_HEARTBEAT_TIMEOUT_MS = 2_000;
 /**
  * A watchdog that runs later than this fraction of its wait after it was due finds the worker
  * stalled. Overdue timers run before the messages that came meanwhile are read, so the hub's ping

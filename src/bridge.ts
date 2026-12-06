@@ -482,8 +482,13 @@ function oldestLacking(extensions: ExtensionInfo[], feature: string): ExtensionI
  */
 export const DRAIN_MAX_WAIT_MS = 5_000;
 
-/** A peer's watchdog never waits less for its hub's ping: a busy machine runs timers late. */
-const MIN_HUB_SILENCE_MS = 2_000;
+/**
+ * A peer's watchdog never waits less for its hub's ping: a busy machine runs timers late. The
+ * extension's watchdog has the same floor, MIN_HEARTBEAT_TIMEOUT_MS in extension/background.js
+ * (the extension is plain JS and shares no module with the server); keep the two equal
+ * (test/integration/watchdog.test.ts checks it). Exported for that test.
+ */
+export const MIN_HUB_SILENCE_MS = 2_000;
 
 /**
  * A liveness check (the hub's ticks, a peer's watchdog) that runs later than this fraction of
