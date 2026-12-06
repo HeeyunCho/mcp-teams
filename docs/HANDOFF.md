@@ -1,5 +1,32 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-06, Mac, later: #35 done with #344 and #346; #345 diagnosed)
+
+`main` = `624a3e4` (Merge #346). The last release is still **0.3.118** with extension **1.7.0**, and the Mac runs it. Unreleased on `main`: #344 and #346, both of which change the extension, so the next release bumps it.
+
+**Merged this session:**
+- **#344 (`3610fc9`), closes #186, #35 Q1:** `forgetAccount` clears the traffic log; old-token retries are skipped; the switching request is kept; a failed end-time save warns; the 2 s floor constants are cross-referenced; the bridge has read-only getters for tests, and `test/unit/noPrivateReads.test.ts` scans for private reads. Its first CI failed on Windows (a turn count read once); fixed with an `until()` wait.
+- **#346 (`624a3e4`), #35 Q2 and the Q3 fixes:**
+  - the sender name (`imdisplayname`) is filled while mt is throttled, from the session token only when its oid matches, never logged;
+  - a dropped peer's running calls keep their turns until answered or timed out;
+  - a read in a discarded Teams tab is retried once in an awake tab; a post is never failed early or resent (round 1's review blocker was a possible double post);
+  - Q3 fixes: `LOST_CALL.tooLarge` takes `number|string` (no cast), `hubTurn` guards a second `takeAgain`, a comment in the lostCall test.
+  - Three fresh `/code-review` rounds; 1394 passed, 9 skipped on Node 24 and Node 20.
+- **#35 closed**, fully decided. Q3 accepted as is: item C, the positional parameters, the lostCall scan's blind spot, item F and the remaining smells.
+
+**#335's live check (partial, recorded on #335):** one run in the sideloaded 1.7.0. `tokenUsers`: chatsvc, csa, mt and substrate each 1 named, 0 unnamed; sharepoint 0/0. No 401 renewal was seen. Recommendation: keep #341's stop as is; no evidence for #332's option (c). The run was cut short because the extension reloaded and wiped the recording (#345).
+
+**#345, diagnosed:** Chrome reloaded all the unpacked extensions at once (11:50:00Z and 12:32:54Z, `extension-closed code=1001` in `~/.mcp-teams/server.log`); mcp-teams and the tests did not cause it. Likely trigger: the **Update** button on `chrome://extensions` (alternative: something on the remote-debugging port 9222). The fix keeps the recording end time, log and `tokenUsers` counts in `chrome.storage.local` while a window is open, clears them at its end, and makes `api_traffic` say when a reload ended a recording. It is being built test-first in an agent PR that closes #345.
+
+**Next:**
+1. Review and merge the #345 PR.
+2. A release (asks first) so the sideloaded extension carries #344, #346 and #345.
+3. Rerun #335's live check (needs the maintainer's OK), ideally through one 401 renewal, without pressing Update on `chrome://extensions`.
+
+**Waiting on the maintainer:** whether Update on `chrome://extensions` was pressed around 11:50Z and 12:32Z (#345); the #335 rerun's OK; the Windows PC update (steps in the section below); the live look at editing in the send window (#319); #217's web store check on a clean profile.
+
+**Suggested skills:** `code-review` (fresh, never by the author), `tdd`, `teams:troubleshoot`.
+
 ## Resume here (session of 2026-12-06, Mac: #332 and #335's counter merged; 0.3.118 released)
 
 `main` = `e4aa855` (`chore(release): v0.3.118 (extension 1.7.0)`). The Mac runs **0.3.118** with extension **1.7.0**. The manager restarted `teams` at 11:41:48Z ("launch target changed"), and 1.7.0 connected at 11:41:55Z. No PR is open except this handoff's. Every agent worktree and PR branch is removed.
