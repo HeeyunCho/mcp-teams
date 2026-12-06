@@ -999,10 +999,13 @@ async function runInTab(tab, url, method, headers, body, ctx = null) {
   let discardCheck;
   const asleep = new Promise((_, reject) => {
     discardCheck = setTimeout(() => {
-      chrome.tabs.get(tab.id).then(
-        (t) => t?.discarded && !settled && reject(tabFailed("script", TAB_ASLEEP, ctx)),
-        () => {}, // closed: the script fails by itself
-      );
+      // Any failure to look (the tab closed: its script fails by itself) leaves the wait as it was.
+      Promise.resolve()
+        .then(() => chrome.tabs.get(tab.id))
+        .then(
+          (t) => t?.discarded && !settled && reject(tabFailed("script", TAB_ASLEEP, ctx)),
+          () => {},
+        );
     }, DISCARD_CHECK_MS);
   });
   asleep.catch(() => {}); // it may lose the race
