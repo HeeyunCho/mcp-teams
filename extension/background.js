@@ -927,6 +927,14 @@ const secondsOf = (ms) => +(ms / 1000).toFixed(1);
 /** How long after its deadline a tab script may take to report back before the tab counts as frozen. */
 const SCRIPT_MARGIN_MS = 1_000;
 
+/**
+ * How long a tab script may take to come back before the worker looks whether the browser
+ * discarded (put to sleep) its tab: a discarded tab runs no script, so waiting longer is for nothing.
+ */
+const DISCARD_CHECK_MS = 1_000;
+const TAB_ASLEEP =
+  "The Teams tab is asleep (the browser discarded it to save memory), so it didn't run the request. Switch to the Teams tab to wake it, then try again.";
+
 /** An error after which the request may have reached Teams (no answer came): `outcomeUnknown`. */
 function unanswered(message) {
   return Object.assign(new Error(message), { outcomeUnknown: true });
@@ -957,6 +965,11 @@ function notSentHere(ctx) {
  * One fetch in the tab, by REQUEST_TIMEOUT_MS or the request's deadline (ctx), whichever
  * comes first. Nothing starts once the request was withdrawn, and a tab that doesn't run
  * the script in time (frozen, discarded) fails the call instead of holding it.
+ *
+ * A tab the browser discarded since it was looked up runs no script at all: when the script
+ * hasn't come back after DISCARD_CHECK_MS, the tab is looked at once, and a discarded one fails
+ * as a tab failure (tabFailed "script", #35), so sendTo sends a read once more in a Teams tab
+ * that is awake. The discarded tab is never woken (README "When Teams has no session").
  */
 async function runInTab(tab, url, method, headers, body, ctx = null) {
   ctx?.check();
@@ -982,11 +995,24 @@ async function runInTab(tab, url, method, headers, body, ctx = null) {
     .catch((err) => {
       throw tabFailed("script", String(err?.message ?? err), ctx);
     });
+  let settled = false;
+  let discardCheck;
+  const asleep = new Promise((_, reject) => {
+    discardCheck = setTimeout(() => {
+      chrome.tabs.get(tab.id).then(
+        (t) => t?.discarded && !settled && reject(tabFailed("script", TAB_ASLEEP, ctx)),
+        () => {}, // closed: the script fails by itself
+      );
+    }, DISCARD_CHECK_MS);
+  });
+  asleep.catch(() => {}); // it may lose the race
   let injection;
   try {
-    [injection] = await guarded(Promise.race([run, scriptTimeout]), ctx);
+    [injection] = await guarded(Promise.race([run, scriptTimeout, asleep]), ctx);
   } finally {
+    settled = true;
     clearTimeout(timer);
+    clearTimeout(discardCheck);
   }
   const res = injection?.result;
   if (!res) throw tabFailed("script", "Could not run inside the Teams tab. Reload the Teams tab and try again.", ctx);
@@ -1107,6 +1133,8 @@ async function sendTo(key, tab, findTab, url, method, headers, body, ctx, { wait
       foundAgain = true;
       const found = await guarded(findTab(), ctx);
       if (err.tabFailed === "fetch" && found.id === tab.id && originOf(found) === originOf(tab)) throw err;
+      // Only discarded Teams tabs are left (findTeamsTab prefers an awake one): none is woken (#35).
+      if (found.discarded) throw tabFailed("script", TAB_ASLEEP, ctx);
       if (found.status === "loading") await guarded(waitForTabLoaded(found.id), ctx);
       tab = found;
       continue;
