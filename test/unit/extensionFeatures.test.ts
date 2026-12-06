@@ -46,6 +46,15 @@ describe("#219: the extension's declared features", () => {
   });
 });
 
+describe("#335: api_traffic's tokenUsers", () => {
+  it("is a declared feature (it changed apiTraffic's answer), which an extension before it lacks", () => {
+    expect(CAPABILITIES.features).toContain("tokenUsers");
+    expect(EXTENSION_FEATURES.tokenUsers).toBe("1.7.0");
+    expect(missingFeatures({ version: "1.6.0" })).toEqual(["tokenUsers"]);
+    expect(missingFeatures({ version: "1.7.0" })).toEqual([]);
+  });
+});
+
 describe("#311: send_to_self's length cap", () => {
   it("is the same 4,000 characters in the server's schema and in the extension", () => {
     const cap = (file: string) => /const SELF_NOTE_MAX_CHARS = ([\d_]+);/.exec(readFileSync(file, "utf8"))?.[1];

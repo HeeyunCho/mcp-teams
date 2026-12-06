@@ -95,16 +95,68 @@ describe("#335: api_traffic counts the captured tokens that name a user, per ser
     expect((await worker.handlers.apiTraffic({})).tokenUsers.csa).toEqual({ named: 1, unnamed: 1 });
   });
 
-  it("tokens Teams sends while recording is off aren't counted", async () => {
+  it("tokens Teams sends while recording is off aren't counted, except the sessions held when recording starts, each once", async () => {
     const { fake, worker } = await devWorker();
     await teamsSends(fake, "csa", named());
-    await teamsSends(fake, "sharepoint", nobody());
+    await teamsSends(fake, "sharepoint", nobody()); // not captured, so not held either
     expect((await worker.handlers.apiTraffic({})).tokenUsers).toEqual(NONE);
-    await worker.handlers.apiTraffic({ record: true });
-    await teamsSends(fake, "csa", nobody());
+    // csa's session, held since before, counts once when recording starts, and not again when Teams sends it.
+    expect((await worker.handlers.apiTraffic({ record: true })).tokenUsers.csa).toEqual({ named: 1, unnamed: 0 });
+    await teamsSends(fake, "csa", named());
+    await teamsSends(fake, "csa", nobody(ISSUED + 60));
     await worker.handlers.apiTraffic({ record: false });
     await teamsSends(fake, "csa", named(ISSUED + 120));
-    expect((await worker.handlers.apiTraffic({})).tokenUsers.csa).toEqual({ named: 0, unnamed: 1 });
+    const r = await worker.handlers.apiTraffic({});
+    expect(r.tokenUsers.csa).toEqual({ named: 1, unnamed: 1 });
+    expect(r.tokenUsers.sharepoint).toEqual(ZERO);
+  });
+
+  it("counts carry across recording windows until clear: a session held when recording starts again isn't counted twice", async () => {
+    const { fake, worker } = await devWorker();
+    await worker.handlers.apiTraffic({ record: true });
+    await teamsSends(fake, "csa", named());
+    await worker.handlers.apiTraffic({ record: false });
+    expect((await worker.handlers.apiTraffic({ record: true })).tokenUsers.csa).toEqual({ named: 1, unnamed: 0 });
+  });
+
+  it("the same token with only another header changed (client version, client info, anchor mailbox) isn't counted again", async () => {
+    const { fake, worker } = await devWorker();
+    await worker.handlers.apiTraffic({ record: true });
+    const token = named();
+    for (const extra of [[], [{ name: "x-ms-client-version", value: "1415/fictional.1" }], [{ name: "x-ms-client-version", value: "1415/fictional.2" }], [{ name: "clientinfo", value: "fictional" }], [{ name: "x-anchormailbox", value: "fictional" }]]) {
+      for (const service of ["csa", "sharepoint"] as const) {
+        await fake.fire("beforeSendHeaders", { url: URLS[service], initiator: TEAMS_ORIGIN, requestHeaders: [{ name: "Authorization", value: token }, ...extra] });
+      }
+    }
+    const r = await worker.handlers.apiTraffic({});
+    expect(r.tokenUsers.csa).toEqual({ named: 1, unnamed: 0 });
+    expect(r.tokenUsers.sharepoint).toEqual({ named: 1, unnamed: 0 });
+  });
+
+  it("two tokens alternating on one service count twice in all, not on every flip", async () => {
+    const { fake, worker } = await devWorker();
+    await worker.handlers.apiTraffic({ record: true });
+    for (let i = 0; i < 3; i++) {
+      for (const service of ["csa", "sharepoint"] as const) {
+        await teamsSends(fake, service, named());
+        await teamsSends(fake, service, nobody());
+      }
+    }
+    const r = await worker.handlers.apiTraffic({});
+    expect(r.tokenUsers.csa).toEqual({ named: 1, unnamed: 1 });
+    expect(r.tokenUsers.sharepoint).toEqual({ named: 1, unnamed: 1 });
+  });
+
+  it("#77: an old token of the previous account, dropped and retried several times, counts once", async () => {
+    const SAM = "00000000-0000-4000-8000-0000000000b1";
+    const { fake, worker } = await devWorker();
+    await worker.handlers.apiTraffic({ record: true });
+    const old = named(ISSUED); // the signed-in user's, issued first
+    await teamsSends(fake, "csa", old);
+    await teamsSends(fake, "csa", `Bearer ${fakeJwt({ oid: SAM, iat: ISSUED + 600 })}`); // switches to Sam
+    for (let i = 0; i < 3; i++) await teamsSends(fake, "csa", old); // Teams retries with the old token: dropped
+    expect((await worker.handlers.status({})).signedInAs).toBeTruthy();
+    expect((await worker.handlers.apiTraffic({})).tokenUsers.csa).toEqual({ named: 2, unnamed: 0 });
   });
 
   it("another page's request (not the Teams tab's) isn't counted", async () => {
