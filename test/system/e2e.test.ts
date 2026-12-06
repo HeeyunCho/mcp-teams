@@ -69,7 +69,7 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => {
     ext.on("message", async (raw) => {
       const msg = JSON.parse(raw.toString());
-      if (msg.type === "challenge") ext.send(JSON.stringify({ type: "hello", token: "tok", version: EXTENSION_VERSION, browser: "Chrome", capabilities: { features: ["cancelSend", "sizeCheck", "sendToSelf"], maxMessageBytes: 256 * 1024 * 1024 } }));
+      if (msg.type === "challenge") ext.send(JSON.stringify({ type: "hello", token: "tok", version: EXTENSION_VERSION, browser: "Chrome", capabilities: { features: ["cancelSend", "sizeCheck", "sendToSelf", "tokenUsers"], maxMessageBytes: 256 * 1024 * 1024 } }));
       if (msg.type === "welcome") resolve();
       if (msg.type !== "request") return;
       calls.push({ method: msg.method, params: msg.params });

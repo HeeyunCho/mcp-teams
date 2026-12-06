@@ -191,7 +191,7 @@ describe("#219: get_version says whether the extension is supported", () => {
   it("an extension of 1.0.0 that declares every checked feature, on a server of another version: supported, nothing missing", async () => {
     h = await bridgeHarness();
     const hub = await h.session("0.9.0");
-    await h.extension({ version: "1.0.0", capabilities: { features: ["cancelSend", "sizeCheck", "sendToSelf"], maxMessageBytes: 1024 } });
+    await h.extension({ version: "1.0.0", capabilities: { features: ["cancelSend", "sizeCheck", "sendToSelf", "tokenUsers"], maxMessageBytes: 1024 } });
     await until(() => hub.connected, 3_000, "the hub sees the extension");
     const v = await getVersion(hub);
     expect(v).toMatchObject({ extension: "1.0.0", extensionSupported: true, missingFeatures: [] });
@@ -203,7 +203,7 @@ describe("#219: get_version says whether the extension is supported", () => {
     const hub = await h.session();
     await h.extension({ version: "0.2.13" });
     await until(() => hub.connected, 3_000, "the hub sees the extension");
-    expect(await getVersion(hub)).toMatchObject({ extension: "0.2.13", extensionSupported: true, missingFeatures: ["sizeCheck", "sendToSelf"] });
+    expect(await getVersion(hub)).toMatchObject({ extension: "0.2.13", extensionSupported: true, missingFeatures: ["sizeCheck", "sendToSelf", "tokenUsers"] });
   });
 
   it("an extension below MIN_EXTENSION is reported unsupported with what to do, and gets no calls", async () => {

@@ -47,12 +47,8 @@ function captureSession(details) {
   // Whose session it is: the user its token was issued to (an object id is one tenant's).
   const oid = teams.tokenOid(headers) ?? svc.oid ?? null;
   const capture = { base: svc.base, region: svc.region ?? null, headers, at: Date.now(), oid };
-  return (captureQueue = captureQueue
-    .then(async () => {
-      // #335: a new token (not the stored session seen again) counts, in the sideloaded copy while api_traffic records.
-      if (await storeCapture(svc.service, capture)) countTokenUser(svc.service, headers);
-    })
-    .catch(() => {}));
+  countTokenUser(svc.service, headers); // #335: sideloaded copy, while api_traffic records
+  return (captureQueue = captureQueue.then(() => storeCapture(svc.service, capture)).catch(() => {}));
 }
 
 const CAPTURED_SERVICES = ["chatsvc", "csa", "mt", "substrate"];
@@ -80,9 +76,6 @@ async function signedInOid() {
  * closes (see accountUnsure). The capture is still dropped or switched as above. A switch back it
  * causes starts a new window, unsure from the start, and keeps an unsure state already there
  * (its `unsureSince`). A third user's switch is a normal one.
- *
- * Returns whether the capture was a new session (stored, or dropped as an old token), not the
- * stored one seen again: the #335 count takes only new ones.
  */
 async function storeCapture(service, capture) {
   const key = `capture:${service}`;
@@ -90,7 +83,7 @@ async function storeCapture(service, capture) {
   if (sameSession(held, capture) && (!capture.oid || capture.oid === was)) {
     seenAt.set(service, capture.at);
     for (const f of [...captureSeen]) f(service);
-    return false;
+    return;
   }
   const iat = teams.tokenIssuedAt(capture.headers);
   const unsure = !!capture.oid && !!was && was !== capture.oid && previousUserAgain(capture, lastSwitch);
@@ -99,7 +92,7 @@ async function storeCapture(service, capture) {
       [DROPPED_KEY]: { count: dropped.count + 1, lastAt: capture.at },
       [SWITCH_KEY]: { ...lastSwitch, unsureSince: lastSwitch.unsureSince ?? capture.at },
     });
-    return true;
+    return;
   }
   seenAt.delete(service);
   const update = { [key]: capture };
@@ -121,7 +114,6 @@ async function storeCapture(service, capture) {
     seenOid = update.oid;
     void tellProfile();
   }
-  return true;
 }
 
 /**
@@ -295,72 +287,87 @@ const TRAFFIC_UNAVAILABLE =
  * which #325's cursors and #332's search depend on. Counts only: never a token, a claim value or an id.
  *
  * Dev-only, gated as the traffic log is: only in a copy whose manifest holds the api_traffic hosts
- * (holdsTrafficHosts: the sideloaded copy; the web store copy never counts or stores it), and only
- * while api_traffic records (record: true, at most 30 minutes). api_traffic reports it as tokenUsers.
- * Kept in chrome.storage.session, so a restart of this worker keeps it; clear: true resets it.
+ * (holdsTrafficHosts: the sideloaded copy; the web store copy never counts, decodes or stores
+ * anything for it), and only while api_traffic records (record: true, at most 30 minutes). Nothing is
+ * decoded or hashed while recording is off. api_traffic reports it as tokenUsers. The counts are kept
+ * in chrome.storage.session (a restart of this worker keeps them) and carry across recording windows
+ * until clear: true resets them, so one check can span several windows and a 401 renewal.
  *
- * chatsvc, csa, mt and substrate count each new session the capture stores (or drops as an old
- * token, #77), so a 401 renewal's token counts and the same session sent again doesn't. SharePoint's
- * tokens aren't captured (the worker reads SharePoint with its cookies): they count from the traffic
- * listener's request headers, once per new token per origin (told apart by a SHA-256 digest held in
- * memory only, so after a restart of this worker each origin's token counts once more).
+ * What counts is a token, not a request or a change to the stored session. A token is told apart by
+ * a SHA-256 digest of its credential headers only (teams.CREDENTIAL_HEADERS, not the other replay
+ * headers), kept per service in memory only: never stored or returned, at most TOKEN_DIGESTS_MAX per
+ * service, oldest out first. So the same token sent again (with another client version, or retried
+ * as an old token, #77), or two tokens taking turns, each count once. chatsvc, csa, mt and substrate
+ * count from the capture's request headers, and when recording starts each session held then counts
+ * once, so a session Teams doesn't renew within the window still counts. SharePoint's tokens aren't
+ * captured (the worker reads SharePoint with its cookies): they count from the traffic listener's
+ * request headers. After a restart of this worker the digests are gone: a token seen again counts again.
  */
 const TOKEN_USERS_KEY = "tokenUsers";
 const TOKEN_USER_SERVICES = [...CAPTURED_SERVICES, "sharepoint"];
-const noTokenUsers = () => Object.fromEntries(TOKEN_USER_SERVICES.map((s) => [s, { named: 0, unnamed: 0 }]));
+const TOKEN_DIGESTS_MAX = 64;
 let tokenUsersQueue = Promise.resolve();
-const sharepointTokens = new Map(); // origin -> digest of the credential headers last counted (memory only)
-const SHAREPOINT_TOKEN_ORIGINS = 20;
+const tokenDigests = new Map(); // service -> Set of digests of the tokens counted (memory only)
 
-/**
- * Counts one token of `service`, in the sideloaded copy while api_traffic records. `isNew`, if
- * given, runs only then and says whether the token wasn't counted before.
- */
-function countTokenUser(service, headers, isNew = null) {
-  if (!holdsTrafficHosts()) return;
-  const which = teams.tokenOid(headers) ? "named" : "unnamed"; // only this is kept
+/** Every service's counts from what is held, zero where none are. */
+const withAllServices = (held = {}) => ({ ...Object.fromEntries(TOKEN_USER_SERVICES.map((s) => [s, { named: 0, unnamed: 0 }])), ...held });
+
+/** Recording is off, by the state already read (null: not read yet, so not known here). */
+const recordingKnownOff = () => trafficUntil !== null && Date.now() >= trafficUntil;
+
+/** Counts a token of `service` once, in the sideloaded copy while api_traffic records. */
+function countTokenUser(service, headers) {
+  if (!holdsTrafficHosts() || recordingKnownOff()) return;
+  // Whether it counts is decided as of now: a record: false right after doesn't drop a token already sent.
+  const at = Date.now();
+  const until = trafficUntil;
   tokenUsersQueue = tokenUsersQueue
     .then(async () => {
-      if (Date.now() >= (await recordingUntil())) return;
-      if (isNew && !(await isNew())) return;
-      const held = (await chrome.storage.session.get(TOKEN_USERS_KEY))[TOKEN_USERS_KEY] ?? noTokenUsers();
-      const counts = { ...noTokenUsers(), ...held };
+      if (at >= (until ?? (await recordingUntil()))) return;
+      const credentials = teams.CREDENTIAL_HEADERS.map((h) => headers[h] ?? "").join("\n");
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(credentials))).join(",");
+      const seen = tokenDigests.get(service) ?? new Set();
+      tokenDigests.set(service, seen);
+      if (seen.has(digest)) return;
+      seen.add(digest);
+      if (seen.size > TOKEN_DIGESTS_MAX) seen.delete(seen.values().next().value);
+      const which = teams.tokenOid(headers) ? "named" : "unnamed"; // only this is kept
+      const counts = withAllServices((await chrome.storage.session.get(TOKEN_USERS_KEY))[TOKEN_USERS_KEY]);
       counts[service] = { ...counts[service], [which]: counts[service][which] + 1 };
       await chrome.storage.session.set({ [TOKEN_USERS_KEY]: counts });
     })
     .catch(() => {});
 }
 
-/** A Teams tab request to SharePoint with a token counts once per new token per origin. */
+/** A Teams tab request to SharePoint with a token counts it; while recording is off nothing of it is read. */
 function countSharepointToken(details) {
-  if (!SHAREPOINT_URL.test(details.url)) return;
+  if (recordingKnownOff() || !SHAREPOINT_URL.test(details.url)) return;
   const headers = teams.pickHeaders(details.requestHeaders);
-  if (!headers) return;
-  const origin = new URL(details.url).origin;
-  const credentials = [headers.authorization, headers.authentication, headers["x-skypetoken"]].join("\n");
-  countTokenUser("sharepoint", headers, async () => {
-    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(credentials))).join(",");
-    if (sharepointTokens.get(origin) === digest) return false;
-    sharepointTokens.delete(origin);
-    sharepointTokens.set(origin, digest);
-    if (sharepointTokens.size > SHAREPOINT_TOKEN_ORIGINS) sharepointTokens.delete(sharepointTokens.keys().next().value);
-    return true;
-  });
+  if (headers) countTokenUser("sharepoint", headers);
+}
+
+/** When recording starts: each session held now counts once (unless it already has). */
+async function countHeldTokens() {
+  const held = await chrome.storage.session.get(CAPTURED_SERVICES.map((s) => `capture:${s}`));
+  for (const s of CAPTURED_SERVICES) {
+    const headers = held[`capture:${s}`]?.headers;
+    if (headers) countTokenUser(s, headers);
+  }
 }
 
 /** The counts so far, once the ones already queued are in; with clear, reset after reading. */
 async function tokenUsers({ clear = false } = {}) {
-  let counts;
+  let counts = withAllServices();
   await (tokenUsersQueue = tokenUsersQueue
     .then(async () => {
-      counts = { ...noTokenUsers(), ...(await chrome.storage.session.get(TOKEN_USERS_KEY))[TOKEN_USERS_KEY] };
+      counts = withAllServices((await chrome.storage.session.get(TOKEN_USERS_KEY))[TOKEN_USERS_KEY]);
       if (clear) {
-        sharepointTokens.clear();
+        tokenDigests.clear();
         await chrome.storage.session.remove(TOKEN_USERS_KEY);
       }
     })
     .catch(() => {}));
-  return counts ?? noTokenUsers();
+  return counts;
 }
 
 function recordRequest(details) {
@@ -2010,6 +2017,7 @@ export const handlers = {
         trafficUntil = record ? Date.now() + TRAFFIC_RECORD_MS : 0;
         await chrome.storage.session.set({ [TRAFFIC_UNTIL_KEY]: trafficUntil });
       }).catch(() => {}));
+      if (record) await countHeldTokens().catch(() => {});
     }
     let list;
     await updateTraffic((l) => {
