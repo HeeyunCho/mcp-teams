@@ -177,7 +177,15 @@ interface Turn {
   rejoin?: AbortController;
   /** The call is over: a turn handed to it now goes straight back. */
   done?: boolean;
+  /**
+   * The id of a request withdrawn because its peer went away, which the extension may still be
+   * running: its turn is kept until the extension answers it or its time limit is up (#35).
+   */
+  stillRunning?: string;
 }
+
+/** Hub: why a peer's calls are aborted when it goes away (closed, dropped for a missed ping, or too slow). */
+const PEER_GONE = Symbol("peer gone");
 
 /** Any extension's origin, trusted or not: what the TCP port lets connect (an extension or no Origin). */
 const ANY_EXTENSION_ORIGIN = /^(chrome-extension|extension):\/\/[a-z0-9]+$/i;
@@ -896,6 +904,8 @@ export class ExtensionBridge {
   /** Hub: per extension connection, its turns (keyed by session: null for the hub's own calls, else the peer) and who waits. */
   private turns = new Map<BridgeSocket, { queue: FairQueue<BridgeSocket | null>; waiting: Set<(err: Error) => void> }>();
   private pending = new Map<string, Pending>();
+  /** Hub: turns kept for a gone peer's withdrawn requests the extension may still run, by request id (see Turn.stillRunning). */
+  private keptTurns = new Map<string, { socket: BridgeSocket; timer: NodeJS.Timeout; release: () => void }>();
   private keepAlive?: NodeJS.Timeout;
   private peerBeat?: NodeJS.Timeout; // hub: pings the peers
   private retry?: NodeJS.Timeout;
@@ -1352,8 +1362,9 @@ export class ExtensionBridge {
         this.report("extension-dropped", { reason: "no-pong", transport: closing.transport });
       }
       else if (closing) this.report("extension-closed", { code, transport: closing.transport });
-      // A peer that went away can't be told the outcome of its calls: withdraw them.
-      for (const ac of this.peerCalls.get(ws)?.values() ?? []) ac.abort();
+      // A peer that went away can't be told the outcome of its calls: withdraw them (their turns
+      // stay taken while the extension may still run them, see Turn.stillRunning).
+      for (const ac of this.peerCalls.get(ws)?.values() ?? []) ac.abort(PEER_GONE);
       this.peerCalls.delete(ws);
       if (this.sockets.delete(ws)) {
         if (this.preferred === ws) this.preferred = undefined;
@@ -1590,7 +1601,12 @@ export class ExtensionBridge {
       return this.updateExtensions();
     }
     if (typeof msg.id !== "string") return;
-    if (msg.type === "response") return this.settle(msg);
+    if (msg.type === "response") {
+      // A gone peer's request the extension was still running is done now: its turn is free.
+      const kept = this.keptTurns.get(msg.id);
+      if (kept?.socket === ws) kept.release();
+      return this.settle(msg);
+    }
     // A queued call waiting out a throttle (35): {type:"gate-wait"} gives its turn back to the
     // others, {type:"gate-open"} asks for one again, and {type:"turn"} says it may go on.
     const p = this.pending.get(msg.id);
@@ -1685,7 +1701,7 @@ export class ExtensionBridge {
     this.droppedPeers.set(ws, "backlog");
     this.peers.delete(ws);
     // Its close may wait for the backlog; its calls are withdrawn now (as on close).
-    for (const ac of this.peerCalls.get(ws)?.values() ?? []) ac.abort();
+    for (const ac of this.peerCalls.get(ws)?.values() ?? []) ac.abort(PEER_GONE);
     this.peerCalls.delete(ws);
     ws.close(1013, "too slow");
   }
@@ -2067,7 +2083,10 @@ export class ExtensionBridge {
       } finally {
         turn.done = true;
         turn.rejoin?.abort();
-        if (turn.held) turn.queue.release(session); // handed to the next waiting call, if any
+        // Handed to the next waiting call, if any; a gone peer's request the extension may still
+        // be running keeps it until then.
+        if (turn.held && turn.stillRunning) this.keepTurn(target, turn, turn.stillRunning);
+        else if (turn.held) turn.queue.release(session);
       }
     } else {
       result = await this.send<T>(target, method, params, timeoutMs, signal, deadline);
@@ -2110,12 +2129,36 @@ export class ExtensionBridge {
     });
   }
 
+  /**
+   * Hub: keeps `turn` taken after its call ended, because a gone peer's request `id` may still run
+   * at the extension (#35): it is given back once the extension answers that request (see
+   * onExtensionMessage) or the call's time limit, which the extension stops by too, is up. Freeing
+   * it at once would let the hub send the extension more than maxConcurrentCalls at a time.
+   */
+  private keepTurn(socket: BridgeSocket, turn: Turn, id: string) {
+    const release = () => {
+      if (this.keptTurns.get(id)?.release !== release) return;
+      clearTimeout(timer);
+      this.keptTurns.delete(id);
+      turn.queue.release(turn.session);
+    };
+    const timer = setTimeout(release, Math.max(0, turn.end - Date.now()));
+    timer.unref?.();
+    this.keptTurns.set(id, { socket, timer, release });
+  }
+
   /** Hub: fails the calls still waiting for a turn on `socket` (every socket when not given); they were never sent. */
   private dropTurns(socket?: BridgeSocket) {
     for (const [s, { waiting }] of this.turns) {
       if (socket && s !== socket) continue;
       this.turns.delete(s);
       for (const leave of [...waiting]) leave(new Error(NOT_SENT.gone));
+    }
+    // Their queue is gone with the connection: nothing to give back.
+    for (const [id, kept] of this.keptTurns) {
+      if (socket && kept.socket !== socket) continue;
+      clearTimeout(kept.timer);
+      this.keptTurns.delete(id);
     }
   }
 
@@ -2141,7 +2184,7 @@ export class ExtensionBridge {
     // A peer waits a little longer than the hub, so the hub's own timeout message wins.
     const wait = Math.max(0, end - now) + (this.role === "peer" ? 5_000 : 0);
     return new Promise<T>((resolve, reject) => {
-      const onAbort = () => this.withdraw(id, target, cancelledError());
+      const onAbort = () => this.withdraw(id, target, cancelledError(), signal?.reason === PEER_GONE);
       const done = () => signal?.removeEventListener("abort", onAbort);
       const timer = setTimeout(() => this.withdraw(id, target, new Error(LOST_CALL.timedOut(method))), wait);
       this.pending.set(id, {
@@ -2166,12 +2209,16 @@ export class ExtensionBridge {
    * still counts for cancelGraceMs. So a send the user already clicked reports its real
    * outcome, and a confirmation window that closed reports "nothing was sent". Without an
    * answer by then, the call fails with `err`.
+   *
+   * `peerGone`: withdrawn because its peer went away. Its turn then stays taken until the
+   * extension answers it or its time limit is up (see keepTurn), not just until it fails here.
    */
-  private withdraw(id: string, target: BridgeSocket, err: Error) {
+  private withdraw(id: string, target: BridgeSocket, err: Error, peerGone = false) {
     const p = this.pending.get(id);
     if (!p || p.withdrawn) return;
     p.withdrawn = true;
     clearTimeout(p.timer);
+    if (peerGone && p.turn && target.readyState === OPEN) p.turn.stillRunning = id;
     const fail = () => {
       if (this.pending.get(id) !== p) return;
       this.pending.delete(id);
@@ -2229,6 +2276,8 @@ export class ExtensionBridge {
     if (!p) return;
     this.pending.delete(msg.id);
     clearTimeout(p.timer);
+    // Answered (a withdrawn send within its grace): the extension is done with it.
+    if (p.turn?.stillRunning === msg.id) p.turn.stillRunning = undefined;
     if (msg.ok) p.resolve(msg.result);
     else p.reject(new Error(msg.error ?? "extension error"));
   }

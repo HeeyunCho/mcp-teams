@@ -616,14 +616,14 @@ describe("#35 Q2: a dropped peer's running calls keep their turns until the exte
     await until(() => hub.queued === 1, 3_000, "c's read to wait for the turn the dropped peer's read still holds");
     expect(hub.running, "the dropped read's turn is still held").toBe(1);
     expect(ext.requests().map((r) => r.method)).toEqual(["readMessages"]);
-    return read;
+    return { read }; // wrapped: an async function's returned promise would be awaited
   }
 
   it("#35 Q2: a peer dropped for a missed ping keeps its running read's turn until the extension answers that read; then c's read runs", async () => {
     const setup = await peerRunning({ pong: false });
     await until(() => setup.dropped.closeCode !== undefined, 4 * PERIOD, "the frozen peer to be dropped");
     await until(setup.withdrawn, 3_000, "the hub to withdraw the dropped peer's read");
-    const read = await cWaits(setup);
+    const { read } = await cWaits(setup);
     setup.finish();
     await expect(read).resolves.toEqual({ ok: true, method: "listChats" });
     await until(() => setup.hub.running === 0, 3_000, "every turn to be given back");
@@ -638,7 +638,7 @@ describe("#35 Q2: a dropped peer's running calls keep their turns until the exte
     Object.defineProperty(setup.peerSocket, "bufferedAmount", { get: () => 1024 * 1024 * 1024 });
     await until(() => setup.hub.peerCount === 1, 4 * PERIOD, "the hub to close the slow peer at its ticks");
     await until(setup.withdrawn, 3_000, "the hub to withdraw the slow peer's read");
-    const read = await cWaits(setup);
+    const { read } = await cWaits(setup);
     await expect(read).resolves.toEqual({ ok: true, method: "listChats" });
     expect(Date.now() - sentAt, "c's read ran only once the dropped read's time limit was up").toBeGreaterThanOrEqual(LIMIT - 500);
     await until(() => setup.hub.running === 0, 3_000, "every turn to be given back");
