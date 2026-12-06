@@ -23,7 +23,7 @@
 2. A release (asks first) so the sideloaded extension carries #344, #346 and #345.
 3. Rerun #335's live check (needs the maintainer's OK), ideally through one 401 renewal, without pressing Update on `chrome://extensions`.
 
-**Waiting on the maintainer:** whether Update on `chrome://extensions` was pressed around 11:50Z and 12:32Z (#345); The #335 rerun's OK; the Windows PC update (steps in the section below); the live look at editing in the send window (#319); #217's web store check on a clean profile.
+**Waiting on the maintainer:** whether Update on `chrome://extensions` was pressed around 11:50Z and 12:32Z (#345); the #335 rerun's OK; the Windows PC update (steps in the section below); the live look at editing in the send window (#319); #217's web store check on a clean profile.
 
 **Suggested skills:** `code-review` (fresh, never by the author), `tdd`, `teams:troubleshoot`.
 
