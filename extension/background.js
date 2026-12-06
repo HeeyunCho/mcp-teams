@@ -313,9 +313,16 @@ function restartNote({ at, restored }) {
 async function keepWindow(until) {
   if (!until) return dropLocalWindow();
   traffic ??= (await chrome.storage.session.get(TRAFFIC_KEY))[TRAFFIC_KEY] ?? [];
-  const counts = (await chrome.storage.session.get(TOKEN_USERS_KEY))[TOKEN_USERS_KEY];
   localWindowHeld = true;
-  await chrome.storage.local.set({ [LOCAL_UNTIL_KEY]: until, [LOCAL_TRAFFIC_KEY]: traffic, ...(counts ? { [LOCAL_TOKEN_USERS_KEY]: counts } : {}) });
+  await chrome.storage.local.set({ [LOCAL_UNTIL_KEY]: until, [LOCAL_TRAFFIC_KEY]: traffic });
+  // The counts in their own queue, after those already being counted, so an older read of them
+  // can't land after a newer count's write and store a lower count.
+  await (tokenUsersQueue = tokenUsersQueue
+    .then(async () => {
+      const counts = (await chrome.storage.session.get(TOKEN_USERS_KEY))[TOKEN_USERS_KEY];
+      if (counts && recordingOpen()) await chrome.storage.local.set({ [LOCAL_TOKEN_USERS_KEY]: counts });
+    })
+    .catch(() => {}));
 }
 
 /**
