@@ -932,8 +932,10 @@ const SCRIPT_MARGIN_MS = 1_000;
  * discarded (put to sleep) its tab: a discarded tab runs no script, so waiting longer is for nothing.
  */
 const DISCARD_CHECK_MS = 1_000;
+// Only for reads (see runInTab): a post into a sleeping tab isn't failed early, so this never
+// reaches sendFailure, where "may have been posted" would contradict it.
 const TAB_ASLEEP =
-  "The Teams tab is asleep (the browser discarded it to save memory), so it didn't run the request. Switch to the Teams tab to wake it, then try again.";
+  "The Teams tab is asleep (the browser discarded it to save memory), so it didn't run this read. Switch to the Teams tab to wake it, then try again.";
 
 /** An error after which the request may have reached Teams (no answer came): `outcomeUnknown`. */
 function unanswered(message) {
@@ -966,12 +968,14 @@ function notSentHere(ctx) {
  * comes first. Nothing starts once the request was withdrawn, and a tab that doesn't run
  * the script in time (frozen, discarded) fails the call instead of holding it.
  *
- * A tab the browser discarded since it was looked up runs no script at all: when the script
- * hasn't come back after DISCARD_CHECK_MS, the tab is looked at once, and a discarded one fails
- * as a tab failure (tabFailed "script", #35), so sendTo sends a read once more in a Teams tab
- * that is awake. The discarded tab is never woken (README "When Teams has no session").
+ * A tab the browser discarded since it was looked up runs no script at all. For a read
+ * (`repeatable`), when the script hasn't come back after DISCARD_CHECK_MS the tab is looked at
+ * once, and a discarded one fails as a tab failure (tabFailed "script", #35), so sendTo sends the
+ * read once more in a Teams tab that is awake. The discarded tab is never woken (README "When
+ * Teams has no session"). A post isn't checked: its script may still run if the user wakes the
+ * tab before the deadline, so failing it early would invite a second post. It waits as before.
  */
-async function runInTab(tab, url, method, headers, body, ctx = null) {
+async function runInTab(tab, url, method, headers, body, ctx = null, { repeatable = false } = {}) {
   ctx?.check();
   const start = Date.now();
   const deadline = Math.min(start + REQUEST_TIMEOUT_MS, ctx?.deadline ?? Infinity);
@@ -998,6 +1002,7 @@ async function runInTab(tab, url, method, headers, body, ctx = null) {
   let settled = false;
   let discardCheck;
   const asleep = new Promise((_, reject) => {
+    if (!repeatable) return; // a post: never failed while its script may still run
     discardCheck = setTimeout(() => {
       // Any failure to look (the tab closed: its script fails by itself) leaves the wait as it was.
       Promise.resolve()
@@ -1130,7 +1135,7 @@ async function sendTo(key, tab, findTab, url, method, headers, body, ctx, { wait
     if (waited || repeat) await recheck?.();
     let res;
     try {
-      res = await runInTab(tab, url, method, headers, body, ctx);
+      res = await runInTab(tab, url, method, headers, body, ctx, { repeatable });
     } catch (err) {
       if (!err?.tabFailed || !repeatable || foundAgain) throw err;
       foundAgain = true;
