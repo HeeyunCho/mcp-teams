@@ -87,9 +87,12 @@ function userToken(headers) {
   return null;
 }
 
+/** The headers that carry a request's tokens (as pickHeaders keeps them, lowercase), in the order tokenOid reads them. */
+export const CREDENTIAL_HEADERS = Object.freeze(["authorization", "authentication", "x-skypetoken"]);
+
 /** The decoded payloads of a request's JWTs (unverified, nothing else of them kept). */
 function* tokenClaims(headers) {
-  for (const value of [headers?.authorization, headers?.authentication, headers?.["x-skypetoken"]]) {
+  for (const value of CREDENTIAL_HEADERS.map((h) => headers?.[h])) {
     const jwt = /([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]*$/.exec(String(value ?? ""));
     if (!jwt) continue;
     try {

@@ -296,12 +296,12 @@ export function registerTools(server: McpServer, bridge: ExtensionBridge, config
     {
       title: "Show the Teams web app's API calls (diagnostic)",
       description:
-        "Lists the API endpoints the open Teams tab called while recording was on: method, host, path, status, which headers were sent (names only, never values) and the auth scheme. Used to find out which API Teams uses for a feature. Recording is off until you turn it on: first call with record: true, then click through the feature in Teams, then call again to list what it called. Recording stops after 30 minutes or with record: false; what was recorded stays until clear. Records only in the sideloaded copy of the extension, whose manifest holds the Microsoft hosts the Teams tab calls; the web store copy (Chrome Web Store, Edge Add-ons) answers that it isn't available in this build.",
+        "Lists the API endpoints the open Teams tab called while recording was on: method, host, path, status, which headers were sent (names only, never values) and the auth scheme. Used to find out which API Teams uses for a feature. Recording is off until you turn it on: first call with record: true, then click through the feature in Teams, then call again to list what it called. Recording stops after 30 minutes or with record: false; what was recorded stays until clear. tokenUsers counts, per service (chatsvc, csa, mt, substrate, sharepoint), the distinct tokens the Teams tab sent while recording (and the sessions held when recording starts) that name a user (named) and that don't (unnamed): counts only, never a token or an id. They carry across record: true calls until clear, so a check can span several windows and a 401 renewal. Records only in the sideloaded copy of the extension, whose manifest holds the Microsoft hosts the Teams tab calls; the web store copy (Chrome Web Store, Edge Add-ons) answers that it isn't available in this build.",
       inputSchema: z.object({
         record: z.boolean().optional().describe("true: start recording the Teams tab's API calls (for 30 minutes); false: stop recording. Leave out to only list"),
         filter: z.string().optional().describe("Only requests whose host or path contains this text"),
         limit: z.number().int().min(1).max(400).default(100),
-        clear: z.boolean().default(false).describe("Clear the recorded traffic after returning it"),
+        clear: z.boolean().default(false).describe("Clear the recorded traffic, and reset tokenUsers, after returning them"),
       }),
     },
     safe(async (args, extra) => text(await bridge.call("apiTraffic", args, undefined, extra.signal))),

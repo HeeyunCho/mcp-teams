@@ -47,7 +47,9 @@ function captureSession(details) {
   // Whose session it is: the user its token was issued to (an object id is one tenant's).
   const oid = teams.tokenOid(headers) ?? svc.oid ?? null;
   const capture = { base: svc.base, region: svc.region ?? null, headers, at: Date.now(), oid };
-  return (captureQueue = captureQueue.then(() => storeCapture(svc.service, capture)).catch(() => {}));
+  const stored = (captureQueue = captureQueue.then(() => storeCapture(svc.service, capture)).catch(() => {}));
+  countTokenUser(svc.service, headers); // #335: after the capture is queued; sideloaded copy, while api_traffic records
+  return stored;
 }
 
 const CAPTURED_SERVICES = ["chatsvc", "csa", "mt", "substrate"];
@@ -277,8 +279,103 @@ const TRAFFIC_UNAVAILABLE =
   "It works in the sideloaded copy (a clone of mcp-teams loaded unpacked, or the copy setup installs), " +
   "whose manifest.json holds teams.TRAFFIC_URLS and teams.TRAFFIC_WS_URLS in host_permissions; the web store copy leaves them out.";
 
+// ------------------------------------------------------------ token users (#335, sideloaded copy only)
+
+/**
+ * How many of the tokens the Teams tab sent name a user (an `oid`, or the orgid in `skypeid`: what
+ * teams.tokenOid reads) and how many don't, per service: { chatsvc, csa, mt, substrate, sharepoint },
+ * each { named, unnamed }. For a read-only live check of how often real tokens name no user (#335),
+ * which #325's cursors and #332's search depend on. Counts only: never a token, a claim value or an id.
+ *
+ * Dev-only, gated as the traffic log is: only in a copy whose manifest holds the api_traffic hosts
+ * (holdsTrafficHosts: the sideloaded copy; the web store copy never counts, decodes or stores
+ * anything for it), and only while api_traffic records (record: true, at most 30 minutes). Nothing is
+ * decoded or hashed while recording is off. api_traffic reports it as tokenUsers. The counts are kept
+ * in chrome.storage.session (a restart of this worker keeps them) and carry across recording windows
+ * until clear: true resets them, so one check can span several windows and a 401 renewal.
+ *
+ * What counts is a token, not a request or a change to the stored session. A token is told apart by
+ * a SHA-256 digest of its credential headers only (teams.CREDENTIAL_HEADERS, not the other replay
+ * headers), kept per service in memory only: never stored or returned, at most TOKEN_DIGESTS_MAX per
+ * service, oldest out first. So the same token sent again (with another client version, or retried
+ * as an old token, #77), or two tokens taking turns, each count once. chatsvc, csa, mt and substrate
+ * count from the capture's request headers, and when recording starts each session held then counts
+ * once, so a session Teams doesn't renew within the window still counts. SharePoint's tokens aren't
+ * captured (the worker reads SharePoint with its cookies): they count from the traffic listener's
+ * request headers. After a restart of this worker the digests are gone: a token seen again counts again.
+ */
+const TOKEN_USERS_KEY = "tokenUsers";
+const TOKEN_USER_SERVICES = [...CAPTURED_SERVICES, "sharepoint"];
+const TOKEN_DIGESTS_MAX = 64;
+/** Whether this copy counts at all, read once from the manifest: the web store copy does no work per request for it. */
+const COUNTS_TOKENS = holdsTrafficHosts();
+let tokenUsersQueue = Promise.resolve();
+const tokenDigests = new Map(); // service -> Set of digests of the tokens counted (memory only)
+
+/** Every service's counts from what is held, zero where none are. */
+const withAllServices = (held = {}) => ({ ...Object.fromEntries(TOKEN_USER_SERVICES.map((s) => [s, { named: 0, unnamed: 0 }])), ...held });
+
+/** Recording is off, by the state already read (null: not read yet, so not known here). */
+const recordingKnownOff = () => trafficUntil !== null && Date.now() >= trafficUntil;
+
+/** Counts a token of `service` once, in the sideloaded copy while api_traffic records. */
+function countTokenUser(service, headers) {
+  if (!COUNTS_TOKENS || recordingKnownOff()) return;
+  // Whether it counts is decided as of now: a record: false right after doesn't drop a token already sent.
+  const at = Date.now();
+  const until = trafficUntil;
+  tokenUsersQueue = tokenUsersQueue
+    .then(async () => {
+      if (at >= (until ?? (await recordingUntil()))) return;
+      const credentials = teams.CREDENTIAL_HEADERS.map((h) => headers[h] ?? "").join("\n");
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(credentials))).join(",");
+      const seen = tokenDigests.get(service) ?? new Set();
+      tokenDigests.set(service, seen);
+      if (seen.has(digest)) return;
+      seen.add(digest);
+      if (seen.size > TOKEN_DIGESTS_MAX) seen.delete(seen.values().next().value);
+      const which = teams.tokenOid(headers) ? "named" : "unnamed"; // only this is kept
+      const counts = withAllServices((await chrome.storage.session.get(TOKEN_USERS_KEY))[TOKEN_USERS_KEY]);
+      counts[service] = { ...counts[service], [which]: counts[service][which] + 1 };
+      await chrome.storage.session.set({ [TOKEN_USERS_KEY]: counts });
+    })
+    .catch(() => {});
+}
+
+/** A Teams tab request to SharePoint with a token counts it; while recording is off nothing of it is read. */
+function countSharepointToken(details) {
+  if (!COUNTS_TOKENS || recordingKnownOff() || !SHAREPOINT_URL.test(details.url)) return;
+  const headers = teams.pickHeaders(details.requestHeaders);
+  if (headers) countTokenUser("sharepoint", headers);
+}
+
+/** When recording starts: each session held now counts once (unless it already has). */
+async function countHeldTokens() {
+  const held = await chrome.storage.session.get(CAPTURED_SERVICES.map((s) => `capture:${s}`));
+  for (const s of CAPTURED_SERVICES) {
+    const headers = held[`capture:${s}`]?.headers;
+    if (headers) countTokenUser(s, headers);
+  }
+}
+
+/** The counts so far, once the ones already queued are in; with clear, reset after reading. */
+async function tokenUsers({ clear = false } = {}) {
+  let counts = withAllServices();
+  await (tokenUsersQueue = tokenUsersQueue
+    .then(async () => {
+      counts = withAllServices((await chrome.storage.session.get(TOKEN_USERS_KEY))[TOKEN_USERS_KEY]);
+      if (clear) {
+        tokenDigests.clear();
+        await chrome.storage.session.remove(TOKEN_USERS_KEY);
+      }
+    })
+    .catch(() => {}));
+  return counts;
+}
+
 function recordRequest(details) {
   if (!teams.isTeamsOrigin(details.initiator)) return;
+  countSharepointToken(details);
   const entry = teams.summarizeRequest(details);
   return updateTraffic((list) => teams.recordTraffic(list, entry), { ifRecording: true });
 }
@@ -1990,6 +2087,7 @@ export const handlers = {
         trafficUntil = record ? Date.now() + TRAFFIC_RECORD_MS : 0;
         await chrome.storage.session.set({ [TRAFFIC_UNTIL_KEY]: trafficUntil });
       }).catch(() => {}));
+      if (record) await countHeldTokens().catch(() => {});
     }
     let list;
     await updateTraffic((l) => {
@@ -2002,6 +2100,7 @@ export const handlers = {
       recording,
       ...(recording ? { recordingUntil: new Date(until).toISOString() } : {}),
       recorded: list.length,
+      tokenUsers: await tokenUsers({ clear }),
       requests: teams.filterTraffic(list, { filter, limit }),
       ...(recording
         ? {}

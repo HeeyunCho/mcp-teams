@@ -36,13 +36,23 @@ describe("#219: the extension's declared features", () => {
 
   it("an extension that declares features is taken at its word, whatever its version", () => {
     expect(featuresOfExtension({ version: "0.3.79", capabilities: { features: ["sizeCheck"], maxMessageBytes: null } })).toEqual(["sizeCheck"]);
-    expect(missingFeatures({ version: "0.0.1", capabilities: { features: ["cancelSend", "sizeCheck", "sendToSelf"], maxMessageBytes: null } })).toEqual([]);
+    expect(missingFeatures({ version: "0.0.1", capabilities: { features: [...CAPABILITIES.features], maxMessageBytes: null } })).toEqual([]);
   });
 
   it("#311: an extension released before send_to_self lacks sendToSelf, whether it declares features or not", () => {
     expect(CAPABILITIES.features).toContain("sendToSelf");
     expect(missingFeatures({ version: "1.2.5", capabilities: { features: ["cancelSend", "sizeCheck"], maxMessageBytes: null } })).toEqual(["sendToSelf"]);
     expect(missingFeatures({ version: "0.3.79" })).toEqual(["sendToSelf"]);
+  });
+});
+
+// ADR 0003: a dev-only, additive answer field the server never checks needs no feature string.
+describe("#335: api_traffic's tokenUsers", () => {
+  it("isn't a feature: a web store copy of 1.6.0 lacks nothing, so get_version tells no store user to update", () => {
+    expect(CAPABILITIES.features).not.toContain("tokenUsers");
+    expect(Object.keys(EXTENSION_FEATURES)).not.toContain("tokenUsers");
+    expect(missingFeatures({ version: "1.6.0" })).toEqual([]);
+    expect(missingFeatures({ version: "1.6.0", capabilities: { features: ["cancelSend", "sizeCheck", "sendToSelf"], maxMessageBytes: null } })).toEqual([]);
   });
 });
 

@@ -6,6 +6,8 @@ import { proof } from "../../src/bridge.js";
 import { BASES, connectWorker, createFakeChrome, EXTENSION_VERSION, loadWorker, ME_OID, NativeWebSocket, openedSockets, reply, stopWorkers, TEAMS_ORIGIN, type Worker } from "../helpers/fakeChrome.js";
 import { fakeJwt } from "../helpers/jwt.js";
 import { keyedProfile } from "../helpers/profile.js";
+// @ts-expect-error plain JS module of the extension, without types
+import { CAPABILITIES } from "../../extension/features.js";
 import { until } from "../helpers/timing.js";
 
 const TOKEN = "worker-connection-token";
@@ -237,7 +239,7 @@ describe("worker connection", () => {
     worker.registerListeners();
     link = await connectWorker(fake, hub.welcomed);
     const hello = hub.received.find((m) => m.type === "hello");
-    expect(hello.capabilities).toEqual({ features: ["cancelSend", "sizeCheck", "sendToSelf"], maxMessageBytes: 64 * 1024 * 1024 });
+    expect(hello.capabilities).toEqual({ features: [...CAPABILITIES.features], maxMessageBytes: 64 * 1024 * 1024 });
   });
 
   const keyed = (oid: string) => keyedProfile(TOKEN, oid);
