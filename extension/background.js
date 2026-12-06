@@ -625,7 +625,8 @@ async function userTeamsTabs(tabs) {
 }
 
 /**
- * The Teams tab to run requests in: one on the origin of the service's capture, else any. With
+ * The Teams tab to run requests in: an awake one on the origin of the service's capture, else an
+ * awake one on Teams' other origin, else one on the capture's origin, else any (#35). With
  * only the helper open, it opens one as with none (the helper is about to close), except for a
  * call that requireTeamsTab checked: that one fails as it would have with none open (#280).
  */
@@ -635,7 +636,9 @@ async function findTeamsTab(origin, ctx = null) {
   if (!tabs.length) return knownTab(ctx, await openTeamsTab());
   const sameOrigin = tabs.filter((t) => origin && t.url?.startsWith(origin));
   const pool = sameOrigin.length ? sameOrigin : tabs;
-  return pool.find((t) => !t.discarded && t.status === "complete") ?? pool[0];
+  const ready = (t) => !t.discarded && t.status === "complete";
+  // An awake tab on Teams' other origin before a sleeping one on the capture's (#35).
+  return pool.find(ready) ?? tabs.find(ready) ?? pool[0];
 }
 
 const NO_TEAMS_TAB = "There is no Teams tab open. Open Teams in your browser, sign in, then try again.";
