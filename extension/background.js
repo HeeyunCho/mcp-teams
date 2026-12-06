@@ -391,6 +391,12 @@ async function getCapture(service) {
   return cap && seen > cap.at ? { ...cap, at: seen } : cap;
 }
 
+/** Whether Teams' chat session is held and its token names no user (it may be anyone's, #332). */
+async function namelessChatSession() {
+  const cap = await getCapture("chatsvc");
+  return !!cap && !cap.oid;
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
@@ -1419,20 +1425,20 @@ async function cachedSessions(info, maxPages = MAX_PAGES) {
  * get_meeting don't read the whole chat again. `meter` ({ spent }) counts the pages read.
  * `switches`: accountSwitches when the caller looked the meeting up, if it did (see
  * fetchMessagePages): a switch since then fails the read, also when the calls are cached (#327).
- * `named`: the read needs a chat session whose token names a user (see fetchMessagePages), also
- * when the calls are cached.
+ * `requireNamedSession`: the read needs a chat session whose token names a user (see
+ * fetchMessagePages), also when the calls are cached.
  */
-async function meetingSessions(info, ctx = null, { maxPages = MAX_PAGES, meter = null, switches = accountSwitches, named = false } = {}) {
+async function meetingSessions(info, ctx = null, { maxPages = MAX_PAGES, meter = null, switches = accountSwitches, requireNamedSession = false } = {}) {
   const hit = await cachedSessions(info, maxPages);
   if (hit) {
     // No page is read, so fetchMessagePages doesn't check: a meeting looked up as one account
     // is never answered with another's cached calls.
     if (switches !== accountSwitches) throw new Error(MESSAGES_ACCOUNT_CHANGED);
-    if (named && !(await getCapture("chatsvc"))?.oid) throw new Error(MESSAGES_ACCOUNT_CHANGED);
+    if (requireNamedSession && (await namelessChatSession())) throw new Error(MESSAGES_ACCOUNT_CHANGED);
     return hit;
   }
   const key = sessionsKey(await getCapture("chatsvc"), info.id);
-  const entry = { at: 0, maxPages, ...(await readSessions(info, ctx, { maxPages, meter, switches, named })) };
+  const entry = { at: 0, maxPages, ...(await readSessions(info, ctx, { maxPages, meter, switches, requireNamedSession })) };
   // Kept only when the chat was read as the account it is filed under: a session that changed
   // meanwhile (a switch, or a 401 that brought another base) may have read part of it.
   if (key && key === sessionsKey(await getCapture("chatsvc"), info.id)) {
@@ -1449,10 +1455,10 @@ async function sessionsOf(info, ctx = null, switches = accountSwitches) {
   return (await meetingSessions(info, ctx, { switches })).sessions;
 }
 
-async function readSessions(info, ctx = null, { maxPages = MAX_PAGES, meter = null, switches = accountSwitches, named = false } = {}) {
+async function readSessions(info, ctx = null, { maxPages = MAX_PAGES, meter = null, switches = accountSwitches, requireNamedSession = false } = {}) {
   let read;
   try {
-    read = await fetchMessagePages(info.id, { limit: 2000, includeSystem: true, ctx, maxPages, meter, switches, named });
+    read = await fetchMessagePages(info.id, { limit: 2000, includeSystem: true, ctx, maxPages, meter, switches, requireNamedSession });
   } catch (err) {
     if (/HTTP 403/.test(err.message) && info.external) {
       throw new Error(`"${info.title}" was organized by another organization, and Teams no longer lets you read its meeting chat.`);
@@ -1528,11 +1534,11 @@ const messagesTarget = (id, threadId) => (threadId ? `${id};messageid=${threadId
  * the read began, if before this (a caller that looked the conversation up first), so a switch
  * landing in between is caught too (#77). `account`: the oid a cursor was checked against, if
  * reading on from one (#183 item 5): a page is then read only with a session of that user, never
- * with one of another user or whose token names none (it may be anyone's). `named`: no page is
- * read with a session whose token names no user, which fails as MESSAGES_ACCOUNT_CHANGED (a
- * search across meetings begun with a session naming one, #332).
+ * with one of another user or whose token names none (it may be anyone's). `requireNamedSession`:
+ * no page is read with a chat session whose token names no user, which fails as
+ * MESSAGES_ACCOUNT_CHANGED (a search across meetings while the signed-in account is known, #332).
  */
-async function fetchMessagePages(id, { limit, olderThan, includeSystem, threadId, from, ctx = null, maxPages = MAX_PAGES, meter = null, switches = accountSwitches, account, named = false }) {
+async function fetchMessagePages(id, { limit, olderThan, includeSystem, threadId, from, ctx = null, maxPages = MAX_PAGES, meter = null, switches = accountSwitches, account, requireNamedSession = false }) {
   const target = messagesTarget(id, threadId);
   const first = from ?? `/v1/users/ME/conversations/${encodeURIComponent(target)}/messages?view=${encodeURIComponent(MESSAGES_VIEW)}&pageSize=${Math.min(200, Math.max(20, limit * 2))}&startTime=1`;
   let path = first;
@@ -1546,7 +1552,7 @@ async function fetchMessagePages(id, { limit, olderThan, includeSystem, threadId
   let readAs; // the oid the pages are read as, from the first session used
   const sameAccount = (cap) => {
     if (account !== undefined && (cap.oid ?? null) !== account) throw new Error(CURSOR_SESSION_UNKNOWN);
-    if (named && !cap.oid) throw new Error(MESSAGES_ACCOUNT_CHANGED);
+    if (requireNamedSession && !cap.oid) throw new Error(MESSAGES_ACCOUNT_CHANGED);
     if (readAs === undefined) readAs = cap.oid ?? null;
     if ((cap.oid ?? null) !== readAs) throw new Error(MESSAGES_ACCOUNT_CHANGED);
   };
@@ -1769,12 +1775,15 @@ export const handlers = {
     // Taken before the meeting is looked up (#327), as in getMeeting, or before the list of
     // meetings is read: no meeting on a list read as one account is read as another (#329).
     const switches = accountSwitches;
-    // Across meetings, whether Teams' chat session named a user (its token's oid) when the list
-    // was read (#332): if it did, no meeting is read with one that names none, which may be
-    // anyone's. Taken before the list, or after it when there was no chat session yet.
-    let named = !meeting && !!(await getCapture("chatsvc"))?.oid;
     let list = meeting ? [await resolveMeeting(meeting, ctx)] : (await teamsAndChats(true, ctx)).meetings.filter((m) => m.hasTranscript);
-    named ||= !meeting && !!(await getCapture("chatsvc"))?.oid;
+    // Across meetings, once the signed-in account is known (storeCapture keeps its oid, from any
+    // service's token), nothing is read with a chat session whose token names no user, which may
+    // be anyone's (#332): the search stops instead, before a meeting or a transcript, and in the
+    // chat read. Asked each time, so it holds from the first capture that names the account, also
+    // in a search started after such a stop. A search of one meeting fails as account changed
+    // instead (#327), and other reads are unchanged.
+    const requireNamedSession = async () => !meeting && !!(await signedInOid());
+    const accountUnknown = async () => (await requireNamedSession()) && (await namelessChatSession());
     list = [...list].sort((a, b) => (b.lastActivity ?? "").localeCompare(a.lastActivity ?? "")).slice(0, Math.min(maxMeetings, SEARCH_MAX_MEETINGS));
     // One named meeting's chat is read as far as get_meeting reads it; across meetings, only
     // the newest pages of each, where the latest calls are.
@@ -1798,21 +1807,19 @@ export const handlers = {
     let searched = 0;
     let stoppedBy = null;
     let transcriptsNotSearched = 0;
-    // "account unknown": the meeting stopped at (not searched), and whether the chat session
-    // that names no user is the renewed one (else the one the read began with).
-    let stoppedAt = null;
-    let renewedNamesNoUser = true;
+    // "account unknown": stopped before this meeting's chat was read (not searched; null when
+    // stopped among its transcripts).
+    let stoppedBefore = null;
     for (const info of list) {
       if (shown >= limit) {
         stoppedBy = "limit"; // enough matches; older meetings aren't read
         break;
       }
       ctx?.check(); // withdrawn: no more meetings are read
-      // Renewed since (by any read, this search's or another's) with a session naming no user:
-      // no meeting is read with it (#332).
-      if (named && !(await getCapture("chatsvc"))?.oid) {
+      // Renewed (by any read, this search's or another's) with a chat session naming no user.
+      if (await accountUnknown()) {
         stoppedBy = "account unknown";
-        stoppedAt = info.title;
+        stoppedBefore = info.title;
         break;
       }
       // A chat that isn't cached must fit in the budget with at least one transcript.
@@ -1820,38 +1827,50 @@ export const handlers = {
         stoppedBy = "budget";
         break;
       }
+      let read = null;
+      let failed = null;
+      for (let again = false; !read && !failed && !stoppedBy; again = true) {
+        try {
+          read = await meetingSessions(info, ctx, { maxPages, meter, switches, requireNamedSession: await requireNamedSession() });
+        } catch (err) {
+          ctx?.check();
+          // Only the messages error is checked here: meetingSessions can't throw
+          // TRANSCRIPT_ACCOUNT_CHANGED (transcriptOf does, caught below).
+          if (err.message !== MESSAGES_ACCOUNT_CHANGED) failed = err;
+          // The one meeting asked for, read as another account, fails the search (#327). Across
+          // meetings, so does a switch since the list was read: no other meeting on it is read
+          // as that account (#329).
+          else if (meeting || switches !== accountSwitches) throw err;
+          // No switch: the chat session was renewed during the read. To one naming no user
+          // (#332): the search stops as before a meeting, and this one isn't searched.
+          else if (await namelessChatSession()) {
+            stoppedBy = "account unknown";
+            stoppedBefore = info.title;
+          }
+          // From one naming no user (when no account was known yet) to one naming the user, as
+          // between meetings: the chat is read again with it, once, if the budget allows.
+          else if (again || left() < maxPages + 1) failed = err;
+        }
+      }
+      if (stoppedBy) break;
       searched++;
-      let sessions;
-      try {
-        const read = await meetingSessions(info, ctx, { maxPages, meter, switches, named });
-        if (read.cut) {
-          chatsCut.push(info.title);
-          pagesRead.set(read.pages, [...(pagesRead.get(read.pages) ?? []), info.title]);
-        }
-        sessions = read.sessions.filter((s) => s.transcriptUrl);
-      } catch (err) {
-        ctx?.check();
-        // The one meeting asked for, read as another account, fails the search (#327). Across
-        // meetings, so does a switch since the list was read: no other meeting on it is read as
-        // that account (#329). With no switch, the read met a renewed session where the session
-        // before or after it names no user (a user's own renewal names that user, or
-        // storeCapture switches): which account it reads as is unknown, so the search stops
-        // (#332). No other meeting's chat or transcript is read with it, this meeting counts as
-        // not searched, and what was found so far is returned. Only the messages error is
-        // checked here: meetingSessions can't throw TRANSCRIPT_ACCOUNT_CHANGED (transcriptOf
-        // does, caught below).
-        if (err.message === MESSAGES_ACCOUNT_CHANGED) {
-          if (meeting || switches !== accountSwitches) throw err;
-          searched--;
-          stoppedBy = "account unknown";
-          stoppedAt = info.title;
-          renewedNamesNoUser = !(await getCapture("chatsvc"))?.oid;
-          break;
-        }
-        skipped.push({ meeting: info.title, reason: err.message });
+      if (failed) {
+        skipped.push({ meeting: info.title, reason: failed.message });
         continue;
       }
+      if (read.cut) {
+        chatsCut.push(info.title);
+        pagesRead.set(read.pages, [...(pagesRead.get(read.pages) ?? []), info.title]);
+      }
+      const sessions = read.sessions.filter((s) => s.transcriptUrl);
       for (const [i, s] of sessions.reverse().entries()) {
+        // As before a meeting: no transcript is read once the chat session names no user, so
+        // nothing more is read (its cache key is that session's account).
+        if (await accountUnknown()) {
+          stoppedBy = "account unknown";
+          transcriptsNotSearched = sessions.length - i;
+          break;
+        }
         if ((left() < 1 || outOfTime()) && !transcripts.get(await transcriptKey(s))) {
           stoppedBy = left() < 1 ? "budget" : "time";
           transcriptsNotSearched = sessions.length - i;
@@ -1911,12 +1930,13 @@ export const handlers = {
       );
     }
     if (stoppedBy === "account unknown") {
-      // notSearched counts the meeting stopped at.
-      const parts = [[1, `"${stoppedAt}"`], ...(notSearched > 1 ? [olderMeetings(notSearched - 1)] : [])];
-      const why = renewedNamesNoUser
-        ? "Teams renewed its chat session with one whose token names no user, so which account it reads as is unknown, and nothing more was read with it"
-        : "the session its chat was being read with had a token that names no user, and Teams renewed it with one that names a user, so which account the chat was read as is unknown, and nothing more was read";
-      notes.push(`Stopped at "${stoppedAt}": ${why}. ${notSearchedText(parts)}. Search again in a moment, once Teams has a chat session that names the account.`);
+      // Stopped before a meeting (counted in notSearched), or among a meeting's transcripts.
+      const parts = stoppedBefore
+        ? [[1, `"${stoppedBefore}"`], ...(notSearched > 1 ? [olderMeetings(notSearched - 1)] : [])]
+        : [olderTranscripts(), ...(notSearched ? [olderMeetings(notSearched)] : [])];
+      notes.push(
+        `Stopped at "${stoppedBefore ?? list[searched - 1].title}": Teams' chat session now has a token that names no user, so which account it reads as is unknown, and nothing more was read with it. ${notSearchedText(parts)}. Search again once Teams has a chat session that names the account.`,
+      );
     }
     if (chatsCut.length) {
       // The pages actually read: a chat served from the cache may have been read further (by
