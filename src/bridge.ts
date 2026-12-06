@@ -1021,22 +1021,27 @@ export class ExtensionBridge {
     return n;
   }
 
+  /** Read-only, for tests: the extension connections the hub keeps turns for (one queue each); 0 on a peer. */
+  get turnQueueCount(): number {
+    return this.turns.size;
+  }
+
   /** Read-only, for tests: the sessions joined to this hub as peers; 0 on a peer. */
   get peerCount(): number {
     return this.peers.size;
   }
 
-  /** Read-only, for tests: the hub's connections to its peers, in the order they joined (a copy). */
+  /** Read-only, for tests: the hub's connections to its peers, in the order they joined. The array is a copy; the sockets are the live ones. */
   get peerSockets(): readonly BridgeSocket[] {
     return [...this.peers];
   }
 
-  /** Read-only, for tests: the hub's connections to its extensions (a copy). */
+  /** Read-only, for tests: the hub's connections to its extensions. The array is a copy; the sockets are the live ones. */
   get extensionSockets(): readonly BridgeSocket[] {
     return [...this.sockets.keys()];
   }
 
-  /** Read-only, for tests: a peer's connection to its hub; undefined on a hub, or while not joined. */
+  /** Read-only, for tests: a peer's live connection to its hub (not a copy); undefined on a hub, or while not joined. */
   get hubConnection(): BridgeSocket | undefined {
     return this.hub;
   }
