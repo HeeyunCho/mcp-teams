@@ -220,7 +220,7 @@ let webRequestSeq = 0;
 const trafficSeqs = new Map();
 
 async function recordingUntil() {
-  await restoredRecording();
+  await restoreOnce();
   trafficUntil ??= (await chrome.storage.session.get(TRAFFIC_UNTIL_KEY))[TRAFFIC_UNTIL_KEY] ?? 0;
   return trafficUntil;
 }
@@ -239,19 +239,20 @@ async function recordingUntil() {
  * 30 s), or the start of the next worker. In the sideloaded copy only: the web store copy never
  * records, so it never writes them.
  *
- * A worker that finds no window in chrome.storage.session but one in chrome.storage.local was
- * reloaded (or the browser restarted) while recording: it restores the window if it is still open,
- * else drops it, and api_traffic says which (reloadedWhileRecording) until clear: true. The token
- * digests stay in memory only, so after a reload a token sent before it counts again.
+ * A worker that finds no window in chrome.storage.session but one in chrome.storage.local comes after
+ * a reload of the extension or a browser start (Chrome quit during the window, or before a removal
+ * after its end ran); it can't tell which. It restores the window if it is still open, else drops it,
+ * and api_traffic says which (restartedDuringWindow) until clear: true. The token digests stay in
+ * memory only, so after either a token sent before it counts again.
  */
 const LOCAL_UNTIL_KEY = "trafficWindow:until";
 const LOCAL_TRAFFIC_KEY = "trafficWindow:traffic";
 const LOCAL_TOKEN_USERS_KEY = "trafficWindow:tokenUsers";
 const LOCAL_RECORDING_KEYS = [LOCAL_UNTIL_KEY, LOCAL_TRAFFIC_KEY, LOCAL_TOKEN_USERS_KEY];
-/** chrome.storage.session: { at, restored } of the last reload that found a window in chrome.storage.local. */
-const TRAFFIC_RELOAD_KEY = "trafficReload";
+/** chrome.storage.session: { at, restored } of the last worker start (after a reload or a browser start) that found a window in chrome.storage.local. */
+const TRAFFIC_RESTART_KEY = "trafficRestart";
 const WORKER_STARTED_AT = Date.now();
-let recordingRestore = null;
+let restoreRun = null;
 /** Whether chrome.storage.local may hold a window: null (not known to this worker), true or false. */
 let localWindowHeld = null;
 
@@ -259,9 +260,9 @@ let localWindowHeld = null;
 const recordingOpen = () => trafficUntil !== null && Date.now() < trafficUntil;
 
 /** Once per worker, before the recording's state is first read: restores a window a reload cleared. */
-function restoredRecording() {
+function restoreOnce() {
   if (!COUNTS_TOKENS) return Promise.resolve(); // the web store copy never records
-  return (recordingRestore ??= restoreRecording().catch(() => {}));
+  return (restoreRun ??= restoreRecording().catch(() => {}));
 }
 
 async function restoreRecording() {
@@ -272,7 +273,7 @@ async function restoreRecording() {
   if (!until || Date.now() >= until) {
     localWindowHeld = false;
     if (Object.keys(held).length) await chrome.storage.local.remove(LOCAL_RECORDING_KEYS);
-    if (until) await chrome.storage.session.set({ [TRAFFIC_RELOAD_KEY]: { at: WORKER_STARTED_AT, restored: false } });
+    if (until) await chrome.storage.session.set({ [TRAFFIC_RESTART_KEY]: { at: WORKER_STARTED_AT, restored: false } });
     return;
   }
   localWindowHeld = true;
@@ -280,7 +281,7 @@ async function restoreRecording() {
     [TRAFFIC_UNTIL_KEY]: until,
     [TRAFFIC_KEY]: held[LOCAL_TRAFFIC_KEY] ?? [],
     ...(held[LOCAL_TOKEN_USERS_KEY] ? { [TOKEN_USERS_KEY]: held[LOCAL_TOKEN_USERS_KEY] } : {}),
-    [TRAFFIC_RELOAD_KEY]: { at: WORKER_STARTED_AT, restored: true },
+    [TRAFFIC_RESTART_KEY]: { at: WORKER_STARTED_AT, restored: true },
   });
 }
 
@@ -298,13 +299,14 @@ async function dropEndedWindow() {
   await dropLocalWindow();
 }
 
-/** What api_traffic says about a reload that found a window (`reload`: { at, restored }). */
-function reloadNote({ at, restored }) {
+/** What api_traffic says about a worker start that found a window in chrome.storage.local (`restart`: { at, restored }). */
+function restartNote({ at, restored }) {
   const when = new Date(at).toISOString();
+  const what = `At ${when} the extension started again after an extension reload (e.g. Update on chrome://extensions) or a browser start, which clear its session storage`;
   return restored
-    ? `The extension was reloaded at ${when} while recording (e.g. Update on chrome://extensions); the recording, its log and tokenUsers were restored. ` +
-        "Tokens are told apart in memory only, so a token the Teams tab sent before the reload is counted again if it sends it after: read tokenUsers as an upper bound. clear: true resets this."
-    : `The extension was reloaded at ${when}, after the recording window had ended, so what it recorded (the log and tokenUsers) was lost. clear: true resets this.`;
+    ? `${what}, during a recording window; the recording, its log and tokenUsers were restored. ` +
+        "Tokens are told apart in memory only, so a token the Teams tab sent before then is counted again if it sends it after: read tokenUsers as an upper bound. clear: true resets this."
+    : `${what}, after the recording window had ended, so what that window recorded (the log and tokenUsers) was lost. clear: true resets this.`;
 }
 
 /** record: true opened a window (`until`): keep it in chrome.storage.local with the log and counts so far. record: false: drop it. */
@@ -326,7 +328,7 @@ async function keepWindow(until) {
 function updateTraffic(fn, { ifRecording = false, ifAccount = null } = {}) {
   trafficQueue = trafficQueue
     .then(async () => {
-      await restoredRecording();
+      await restoreOnce();
       if (ifRecording && Date.now() >= (await recordingUntil())) return;
       if (ifAccount) {
         const signedIn = await signedInOid();
@@ -442,7 +444,7 @@ function countTokenUser(service, headers) {
   const until = trafficUntil;
   tokenUsersQueue = tokenUsersQueue
     .then(async () => {
-      await restoredRecording();
+      await restoreOnce();
       if (at >= (until ?? (await recordingUntil()))) return;
       const credentials = teams.CREDENTIAL_HEADERS.map((h) => headers[h] ?? "").join("\n");
       const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(credentials))).join(",");
@@ -485,7 +487,7 @@ async function tokenUsers({ clear = false } = {}) {
   let counts = withAllServices();
   await (tokenUsersQueue = tokenUsersQueue
     .then(async () => {
-      await restoredRecording();
+      await restoreOnce();
       counts = withAllServices((await chrome.storage.session.get(TOKEN_USERS_KEY))[TOKEN_USERS_KEY]);
       if (clear) {
         tokenDigests.clear();
@@ -2286,7 +2288,7 @@ export const handlers = {
 
   async apiTraffic({ filter, limit = 100, clear = false, record }) {
     if (!holdsTrafficHosts()) throw new Error(TRAFFIC_UNAVAILABLE);
-    await restoredRecording();
+    await restoreOnce();
     if (typeof record === "boolean") {
       // In the log's queue, so events already reported are recorded (or not) under the old setting.
       await (trafficQueue = trafficQueue.then(async () => {
@@ -2311,11 +2313,11 @@ export const handlers = {
     const until = await recordingUntil();
     const recording = Date.now() < until;
     if (!recording) await dropEndedWindow().catch(() => {});
-    const reload = (await chrome.storage.session.get(TRAFFIC_RELOAD_KEY))[TRAFFIC_RELOAD_KEY];
-    if (clear && reload) await chrome.storage.session.remove(TRAFFIC_RELOAD_KEY);
+    const restart = (await chrome.storage.session.get(TRAFFIC_RESTART_KEY))[TRAFFIC_RESTART_KEY];
+    if (clear && restart) await chrome.storage.session.remove(TRAFFIC_RESTART_KEY);
     const notes = [
       ...(recording ? [] : ["Recording is off. Call api_traffic with record: true, use the feature in the Teams tab, then call api_traffic again to list its requests."]),
-      ...(reload ? [reloadNote(reload)] : []),
+      ...(restart ? [restartNote(restart)] : []),
     ];
     return {
       recording,
@@ -2323,7 +2325,7 @@ export const handlers = {
       recorded: list.length,
       tokenUsers: await tokenUsers({ clear }),
       requests: teams.filterTraffic(list, { filter, limit }),
-      ...(reload ? { reloadedWhileRecording: { at: new Date(reload.at).toISOString(), restored: reload.restored } } : {}),
+      ...(restart ? { restartedDuringWindow: { at: new Date(restart.at).toISOString(), restored: restart.restored } } : {}),
       ...(notes.length ? { note: notes.join(" ") } : {}),
     };
   },
