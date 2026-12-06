@@ -3405,19 +3405,35 @@ function guarded(promise, ctx) {
  * The hub's turn a request holds (newer hubs say so with `turn: true`): giveBack() lets other
  * calls have it ({type:"gate-wait"}), takeAgain() asks for one ({type:"gate-open"}) and resolves
  * when the hub's {type:"turn"} comes (given()).
+ *
+ * It holds one turn, so it is handed out once (#35): giving it back again, or asking again while
+ * it waits for it (or still holds it), sends nothing more; every takeAgain meanwhile goes on with
+ * that one turn, and a turn the hub gives unasked is ignored. Exported for the tests.
  */
-function hubTurn(id, send) {
-  let resume = null;
+export function hubTurn(id, send) {
+  let held = true;
+  let back = null; // the wait for the turn back: { promise, resume }
   return {
-    giveBack: () => send({ type: "gate-wait", id }),
-    takeAgain: () =>
-      new Promise((resolve) => {
-        resume = resolve;
+    giveBack() {
+      if (!held) return;
+      held = false;
+      send({ type: "gate-wait", id });
+    },
+    takeAgain() {
+      if (held) return Promise.resolve();
+      if (!back) {
+        let resume;
+        const promise = new Promise((resolve) => (resume = resolve));
+        back = { promise, resume };
         send({ type: "gate-open", id });
-      }),
+      }
+      return back.promise;
+    },
     given() {
-      resume?.();
-      resume = null;
+      if (!back) return;
+      held = true;
+      back.resume();
+      back = null;
     },
   };
 }
