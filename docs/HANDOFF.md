@@ -1,5 +1,67 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-02 → 12-05, Mac: #332 built but not reviewed; #35 half-decided)
+
+`main` = `81fb0a0`. Since the last section, only docs have landed: #337 (Windows rules, above) and #339 (README images). The last release is still **0.3.117** with extension **1.6.0**, and the Mac runs it. No PR is open. Nothing unreleased is on `main` except docs.
+
+**In flight: pick these up first.**
+- **#332, built and not reviewed.** It lives in the agent worktree `.claude/worktrees/agent-a18fefa272659fc1f`, on branch `worktree-agent-a18fefa272659fc1f`, based on `ace5ee0`. It is not pushed.
+  - **Commits:** `eaa2e57` (red: the last `tenants.test.ts` test now expects the search to stop) and `437d84b` (the fix).
+  - **What it does:** `search_transcripts` across meetings stops with `stoppedBy: "account unknown"` and a note, once a renewal brings a token that names no user. It reads nothing more with that session. A named meeting, or a real switch, still fails as account changed.
+  - **Docs:** the `src/tools.ts` description now lists all four `stoppedBy` values, and the README and the snapshot are updated.
+  - **Author's results:** the red test failed for the right reason. `npm test` and the Node 20 run pass (1338), and the load loop passed 12 of 12.
+  - **The fresh `/code-review` was cut off** when the session ended (2026-12-02). **Next:**
+    1. Rebase the branch onto `main`.
+    2. Run a new fresh review. The brief: check that the stop reads nothing more, that a real switch can't be swallowed as "account unknown", and the result shape (`meetingsSearched` counts the stopped meeting).
+    3. Fix any blockers.
+    4. Push and open a PR, "Closes #332".
+  - The author's open points for that review: the tool description now names "limit" too; `meetingsSearched`; and the note's wording ("search again in a moment").
+- **#35, the last plan decision: Q1 of 3 was asked and not yet answered.** An audit against `main` at 0.3.117 (2026-12-02) found:
+  - **Done** through #186–#190 (#281, #299, #237): all Tooling and docs, 8 of 9 Tests, and 10 of 12 Safe-behaviour items.
+  - **Still open:**
+    - **Tests:** tests read private state (`peers`, `ping`, `turns`, `restartHub()`, `closeSlowPeer()`).
+    - **Safe behaviour:** `imdisplayname` stays empty while mt is throttled (`bg:2128,2139`); the recording's end-time write is swallowed (`bg:1921-1925`).
+    - **All 10 Refactors:**
+      - item C (the 401 path clears `ctx.tabs`);
+      - item D (`forgetAccount` leaves the traffic log, a privacy edge);
+      - positional parameters (`bridge.call`/`send`);
+      - the `LOST_CALL.tooLarge` cast;
+      - the 2 s floor defined twice (`bridge.ts:486`, `bg:2502`);
+      - the literal-only `lostCall` scan;
+      - a dropped peer's slots freed early;
+      - two #41 non-blockers;
+      - item F smells;
+      - a discarded tab gets no retry (`bg:841`).
+  - **Q1, asked:** do the plan's four small items as one agent PR:
+    1. clear the traffic log in `forgetAccount`;
+    2. log the end-time write instead of swallowing it;
+    3. cross-reference the 2 s floor;
+    4. add read-only `running`/`peerCount` getters, plus a `docs/testing.md` rule that tests never read private fields.
+
+    That would also close **#186**, whose checklist is otherwise done. The recommendation was yes, with "Closes #186" and "Part of #35".
+  - **Still to ask:** Q2, do or drop the other minor bugs (`imdisplayname`, slots freed early, discarded tab with no retry); Q3, drop or accept the pure refactors. Then close or retitle #35.
+- **#335, waiting on the maintainer's go-ahead:** the read-only live check of how often real tokens name no user. It can't be done with today's code: `api_traffic` keeps header names only, and reading Teams' stored tokens is off-limits. It first needs a small dev-only counter in the extension, built test-first, then a counts-only run with the maintainer's OK. Its result decides #332's wider option (c).
+
+**Waiting on the maintainer (not agent work):**
+- Click into the Teams tab, so 1.6.0 captures a session.
+- The live look at editing in the send window (#319): send to someone, edit, then Send.
+- #217's web store copy check on a clean profile.
+- Update the Windows PC to 0.3.117 with extension 1.6.0.
+
+**Working rules from this stretch** (on top of those above):
+- **Every code change:** a test-first subagent in its own worktree; a red `test:` commit first; then a fresh `/code-review` by a different agent. Review findings go back to the author through `SendMessage`. Send-safety and account-safety fixes get a fresh re-review.
+- **Merging:** one PR at a time, with the full 40-character `--match-head-commit`. Read it with `gh pr view N --json headRefOid`; never type it from memory, as a typo is refused. Before merging the second of two PRs that touch the same file, run the overlapping tests on `main` plus the second PR in a temporary worktree.
+- **The required check:** it's now `test`, a gate over four `npm test (os, Node)` legs (#331). A `name:` on that job would rename it and block every PR.
+- **Releases:** one per batch, `level=auto`. Predict the extension's version from the commit types under `extension/`: past 1.0, `feat:` bumps the minor. After `npm i -g`, look for `server restart name=teams` in `~/.mcp-local-manager/manager.log`, then run `get_version`.
+- **"Send-safety files":** `accountUnsure`, `oldTokenDrop`, `sendWindow` and `autoSend` (`test/integration/`). One subagent ran a different set by mistake.
+- **Live checks:** read-only, and printing counts only, for example the #23 id check through `readMessages`. `probe` is off in the Mac's Chrome.
+
+**Suggested skills:**
+- `code-review`, for #332's review, given to a fresh subagent.
+- `grilling`, for #35's Q1–Q3, one at a time as the maintainer prefers.
+- `tdd`, for #35's agent PR and #335's counter.
+- `teams:troubleshoot`, if the Teams tab doesn't come back.
+
 ## Resume here (session of 2026-12-02, Mac, day: #330, #331, #333, #334 merged; 0.3.117 released)
 
 `main` = `30fc8b2` (`chore(release): v0.3.117 (extension 1.6.0)`). The last release is **0.3.117**, with extension **1.6.0**, and the Mac runs it.
