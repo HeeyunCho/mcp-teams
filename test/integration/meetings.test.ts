@@ -3,6 +3,7 @@
 // the next older page) and a fake OneDrive holding each call's transcript.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BASES, createFakeChrome, loadWorker, openedSockets, reply, SHAREPOINT_ORIGIN, TEAMS_ORIGIN, type SentRequest, type WorkerResponse } from "../helpers/fakeChrome.js";
+import { fakeJwt } from "../helpers/jwt.js";
 import { until } from "../helpers/timing.js";
 
 /** Meeting chat n (1 = most recent). */
@@ -465,13 +466,16 @@ describe("#179: one search_transcripts call makes a bounded number of Teams requ
     expect(r.note).toBeUndefined();
   });
 
-  it("#241: a search of one named meeting that Teams throttles past its deadline answers in time, with the matches it read and how many transcripts weren't", async () => {
+  it.each([
+    [10, "7 older transcripts of \"Contoso review 1\" weren't searched. To search them,"],
+    [4, "1 older transcript of \"Contoso review 1\" wasn't searched. To search it,"],
+  ])("#241: a search of one named meeting (%i calls) that Teams throttles past its deadline answers in time, with the matches it read and how many transcripts weren't", async (callCount, noteText) => {
     // The clock stands still: a gate a 429 shut stays shut until the test moves the clock on.
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-10-01T10:00:00Z"));
     // One page holding 10 calls (callIds 101-110), each with its own transcript. Read newest
     // first: the newest 3 (101, 102, 103) come back, then OneDrive throttles every read for 1 s.
-    const calls = Array.from({ length: 10 }, (_, i) => 101 + i);
+    const calls = Array.from({ length: callCount }, (_, i) => 101 + i);
     const chatsvc = (req: SentRequest) =>
       /\/conversations\/[^/]*meeting_contoso-001[^/]*\/messages/.test(req.path) ? { messages: calls.flatMap((n) => callMessages(n)), _metadata: {} } : undefined;
     let served = 0;
@@ -507,9 +511,9 @@ describe("#179: one search_transcripts call makes a bounded number of Teams requ
     expect(r.matches).toBe(6);
     // The 4th (read twice, throttled both times) and the 6 older ones weren't searched, and nothing more was sent.
     expect(fake.count("sharepoint")).toBe(5);
-    expect(r.transcriptsNotSearched).toBe(7);
+    expect(r.transcriptsNotSearched).toBe(callCount - 3);
     expect(r.stoppedBy).toBe("time");
-    expect(r.note).toMatch(/7 older transcripts of "Contoso review 1" weren't searched/);
+    expect(r.note).toContain(noteText);
     expect(r.note).toMatch(/throttled/);
     expect(r.skipped).toBeUndefined();
   }, 15_000);
@@ -524,5 +528,66 @@ describe("#179: one search_transcripts call makes a bounded number of Teams requ
     expect(r.chatsCut).toEqual(["Contoso review 1"]);
     expect(r.note).toMatch(/newest 20 pages/);
     expect(r.note).not.toMatch(/newest 5 pages/);
+  });
+});
+
+describe("#332 review: what wasn't searched is said in the singular for one", () => {
+  it("#332: a search stopped at limit with one older meeting left says it wasn't searched", async () => {
+    const fake = createFakeChrome({ services: { csa: csaWith(2), chatsvc: chatsvcWith(1), sharepoint } });
+    const worker = await loadWorker(fake);
+    const r = await worker.handlers.searchTranscripts({ query: "budget", limit: 2, meetings: 2 });
+    expect(r.stoppedBy).toBe("limit");
+    expect(r.notSearched).toBe(1);
+    expect(r.note).toContain("Stopped at limit: 1 older meeting with a transcript wasn't searched. Raise limit to search it.");
+  });
+
+  it("#332: a search stopped at the request budget with one older meeting left says it wasn't searched", async () => {
+    // 6 requests a meeting (5 chat pages and a transcript): after 16, 4 are left, too few for the 17th.
+    const fake = createFakeChrome({ services: { csa: csaWith(17), chatsvc: chatsvcWith(20), sharepoint } });
+    const worker = await loadWorker(fake);
+    const r = await worker.handlers.searchTranscripts({ query: "budget", meetings: 17, limit: 200 });
+    expect(r.stoppedBy).toBe("budget");
+    expect(r.meetingsSearched).toBe(16);
+    expect(r.notSearched).toBe(1);
+    expect(r.note).toContain("the most one search across meetings makes: 1 older meeting with a transcript wasn't searched. To search it,");
+  });
+});
+
+describe("#332 review: a renewal to a user, when no user was known, isn't an account-unknown stop", () => {
+  it("#332: sessions naming no user at the start (no account known), and a 401 on the first meeting's chat renewed with one naming a user: the meeting is read again with it, and both are searched", async () => {
+    const OID = "00000000-0000-4000-8000-0000000000d1";
+    const NAMED = `skypetoken=${fakeJwt({ skypeid: `orgid:${OID}`, rgn: "emea" })}`;
+    let renewed = false;
+    const fake = createFakeChrome({
+      services: {
+        csa: csaWith(2),
+        sharepoint,
+        chatsvc: async (req: SentRequest) => {
+          if (!renewed && decodeURIComponent(req.path).includes(meetingId(1))) {
+            renewed = true;
+            await fake.fire("beforeSendHeaders", {
+              url: `${BASES.chatsvc}/v1/users/ME/conversations?view=msnp24Equivalent`,
+              initiator: TEAMS_ORIGIN,
+              requestHeaders: [{ name: "Authentication", value: NAMED }],
+            });
+            fake.session.set("capture:chatsvc", { ...(fake.session.get("capture:chatsvc") as object), at: Date.now() + 60_000 });
+            return reply(401);
+          }
+          return chatsvcWith(1)(req);
+        },
+      },
+    });
+    // The fake's sessions name no user ("Bearer fake"), and no account is known yet either.
+    fake.session.delete("oid");
+    const worker = await loadWorker(fake);
+    worker.registerListeners();
+    const r = await worker.handlers.searchTranscripts({ query: "budget", meetings: 2 });
+    expect(renewed).toBe(true);
+    expect(r.stoppedBy).toBeUndefined();
+    expect(r.skipped).toBeUndefined();
+    expect(r.meetingsSearched).toBe(2);
+    expect(r.results.map((x: { id: string }) => x.id)).toEqual([meetingId(1), meetingId(2)]);
+    // Meeting 1: the refused page, then a read with the renewed session.
+    expect(chatRequestsOf(fake, 1).map((q) => q.headers.authentication === NAMED)).toEqual([false, true]);
   });
 });
