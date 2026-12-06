@@ -625,7 +625,9 @@ async function userTeamsTabs(tabs) {
 }
 
 /**
- * The Teams tab to run requests in: one on the origin of the service's capture, else any. With
+ * The Teams tab to run requests in: one on the origin of the service's capture (else any), a
+ * loaded and awake one first, then one still loading. Only when every tab on the capture's origin
+ * is asleep (discarded) does an awake one on Teams' other origin come before them (#35). With
  * only the helper open, it opens one as with none (the helper is about to close), except for a
  * call that requireTeamsTab checked: that one fails as it would have with none open (#280).
  */
@@ -635,7 +637,12 @@ async function findTeamsTab(origin, ctx = null) {
   if (!tabs.length) return knownTab(ctx, await openTeamsTab());
   const sameOrigin = tabs.filter((t) => origin && t.url?.startsWith(origin));
   const pool = sameOrigin.length ? sameOrigin : tabs;
-  return pool.find((t) => !t.discarded && t.status === "complete") ?? pool[0];
+  const awake = (t) => !t.discarded;
+  const ready = (t) => awake(t) && t.status === "complete";
+  // Teams' other origin only when every tab on the capture's is asleep (#35): one still loading
+  // there is waited for (sendTo, or it calls its services by itself).
+  const other = pool.every((t) => t.discarded) ? (tabs.find(ready) ?? tabs.find(awake)) : undefined;
+  return pool.find(ready) ?? other ?? pool.find(awake) ?? pool[0];
 }
 
 const NO_TEAMS_TAB = "There is no Teams tab open. Open Teams in your browser, sign in, then try again.";
@@ -927,6 +934,16 @@ const secondsOf = (ms) => +(ms / 1000).toFixed(1);
 /** How long after its deadline a tab script may take to report back before the tab counts as frozen. */
 const SCRIPT_MARGIN_MS = 1_000;
 
+/**
+ * How long a tab script may take to come back before the worker looks whether the browser
+ * discarded (put to sleep) its tab: a discarded tab runs no script, so waiting longer is for nothing.
+ */
+const DISCARD_CHECK_MS = 1_000;
+// Only for reads (see runInTab): a post into a sleeping tab isn't failed early, so this never
+// reaches sendFailure, where "may have been posted" would contradict it.
+const TAB_ASLEEP =
+  "The Teams tab is asleep (the browser discarded it to save memory), so it didn't run this read. Switch to the Teams tab to wake it, then try again.";
+
 /** An error after which the request may have reached Teams (no answer came): `outcomeUnknown`. */
 function unanswered(message) {
   return Object.assign(new Error(message), { outcomeUnknown: true });
@@ -957,8 +974,15 @@ function notSentHere(ctx) {
  * One fetch in the tab, by REQUEST_TIMEOUT_MS or the request's deadline (ctx), whichever
  * comes first. Nothing starts once the request was withdrawn, and a tab that doesn't run
  * the script in time (frozen, discarded) fails the call instead of holding it.
+ *
+ * A tab the browser discarded since it was looked up runs no script at all. For a read
+ * (`repeatable`), when the script hasn't come back after DISCARD_CHECK_MS the tab is looked at
+ * once, and a discarded one fails as a tab failure (tabFailed "script", #35), so sendTo sends the
+ * read once more in a Teams tab that is awake. The discarded tab is never woken (README "When
+ * Teams has no session"). A post isn't checked: its script may still run if the user wakes the
+ * tab before the deadline, so failing it early would invite a second post. It waits as before.
  */
-async function runInTab(tab, url, method, headers, body, ctx = null) {
+async function runInTab(tab, url, method, headers, body, ctx = null, { repeatable = false } = {}) {
   ctx?.check();
   const start = Date.now();
   const deadline = Math.min(start + REQUEST_TIMEOUT_MS, ctx?.deadline ?? Infinity);
@@ -982,11 +1006,28 @@ async function runInTab(tab, url, method, headers, body, ctx = null) {
     .catch((err) => {
       throw tabFailed("script", String(err?.message ?? err), ctx);
     });
+  let settled = false;
+  let discardCheck;
+  const asleep = new Promise((_, reject) => {
+    if (!repeatable) return; // a post: never failed while its script may still run
+    discardCheck = setTimeout(() => {
+      // Any failure to look (the tab closed: its script fails by itself) leaves the wait as it was.
+      Promise.resolve()
+        .then(() => chrome.tabs.get(tab.id))
+        .then(
+          (t) => t?.discarded && !settled && reject(tabFailed("script", TAB_ASLEEP, ctx)),
+          () => {},
+        );
+    }, DISCARD_CHECK_MS);
+  });
+  asleep.catch(() => {}); // it may lose the race
   let injection;
   try {
-    [injection] = await guarded(Promise.race([run, scriptTimeout]), ctx);
+    [injection] = await guarded(Promise.race([run, scriptTimeout, asleep]), ctx);
   } finally {
+    settled = true;
     clearTimeout(timer);
+    clearTimeout(discardCheck);
   }
   const res = injection?.result;
   if (!res) throw tabFailed("script", "Could not run inside the Teams tab. Reload the Teams tab and try again.", ctx);
@@ -1101,12 +1142,14 @@ async function sendTo(key, tab, findTab, url, method, headers, body, ctx, { wait
     if (waited || repeat) await recheck?.();
     let res;
     try {
-      res = await runInTab(tab, url, method, headers, body, ctx);
+      res = await runInTab(tab, url, method, headers, body, ctx, { repeatable });
     } catch (err) {
       if (!err?.tabFailed || !repeatable || foundAgain) throw err;
       foundAgain = true;
       const found = await guarded(findTab(), ctx);
       if (err.tabFailed === "fetch" && found.id === tab.id && originOf(found) === originOf(tab)) throw err;
+      // Only discarded Teams tabs are left (findTeamsTab prefers an awake one): none is woken (#35).
+      if (found.discarded) throw tabFailed("script", TAB_ASLEEP, ctx);
       if (found.status === "loading") await guarded(waitForTabLoaded(found.id), ctx);
       tab = found;
       continue;
@@ -1356,6 +1399,22 @@ async function lookupNames(mris, ctx = null, { wait = false } = {}) {
   ctx?.check();
   const missing = error ?? throttle;
   return missing && { ...missing, mris: notAsked };
+}
+
+/**
+ * The signed-in user's display name (`me`: their MRI) from a captured session issued to them: the
+ * `name` claim of the token that names them (tokenUserName), or null. No request: for a post's
+ * sender name when mt couldn't be asked (throttled, or failing), so the name isn't sent empty
+ * (#35). Only a session and a token whose user is `me` count, so no other name is ever used.
+ */
+async function myNameFromSessions(me) {
+  for (const service of CAPTURED_SERVICES) {
+    const cap = await getCapture(service);
+    if (!cap?.oid || `8:orgid:${cap.oid}` !== me) continue;
+    const name = teams.tokenUserName(cap.headers, cap.oid);
+    if (name) return name;
+  }
+  return null;
 }
 
 /** Names untitled chats by their members; returns why names are missing, if they are (see lookupNames). */
@@ -2333,6 +2392,7 @@ async function postMessage({ conversation, text, threadId, subject }, account, {
   const target = threadId ? `${conversation.id};messageid=${threadId}` : conversation.id;
   const me = await myMri();
   if (me) await lookupNames([me], ctx);
+  const myName = (me && (names.get(me) || (await myNameFromSessions(me)))) || "";
   const body = {
     id: "-1",
     type: "Message",
@@ -2343,7 +2403,7 @@ async function postMessage({ conversation, text, threadId, subject }, account, {
     content: teams.textToHtml(text),
     messagetype: "RichText/Html",
     contenttype: "Text",
-    imdisplayname: (me && names.get(me)) || "",
+    imdisplayname: myName,
     clientmessageid: teams.clientMessageId(),
     properties: { importance: "", subject: subject ?? "", title: "", cards: "[]", links: "[]", mentions: "[]", onbehalfof: null, files: "[]", policyViolation: null, formatVariant: "TEAMS" },
     postType: "Standard",
@@ -3360,19 +3420,34 @@ function guarded(promise, ctx) {
  * The hub's turn a request holds (newer hubs say so with `turn: true`): giveBack() lets other
  * calls have it ({type:"gate-wait"}), takeAgain() asks for one ({type:"gate-open"}) and resolves
  * when the hub's {type:"turn"} comes (given()).
+ *
+ * It holds one turn, so it is handed out once (#35): giving it back again, or asking again while
+ * it waits for it (or still holds it), sends nothing more; every takeAgain meanwhile goes on with
+ * that one turn, and a turn the hub gives unasked is ignored. Exported for the tests.
  */
-function hubTurn(id, send) {
-  let resume = null;
+export function hubTurn(id, send) {
+  let held = true;
+  let back = null; // the wait for the turn back: { promise, resume }
   return {
-    giveBack: () => send({ type: "gate-wait", id }),
-    takeAgain: () =>
-      new Promise((resolve) => {
-        resume = resolve;
-        send({ type: "gate-open", id });
-      }),
+    giveBack() {
+      if (!held) return;
+      held = false;
+      send({ type: "gate-wait", id });
+    },
+    takeAgain() {
+      if (held) return Promise.resolve();
+      if (back) return back.promise;
+      let resume;
+      const promise = new Promise((resolve) => (resume = resolve));
+      back = { promise, resume };
+      send({ type: "gate-open", id }); // the turn may come back before send returns
+      return promise;
+    },
     given() {
-      resume?.();
-      resume = null;
+      if (!back) return;
+      held = true;
+      back.resume();
+      back = null;
     },
   };
 }

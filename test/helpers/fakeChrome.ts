@@ -494,11 +494,20 @@ export function createFakeChrome({
     freezeTab(tabId: number) {
       if (!frozen.has(tabId)) frozen.set(tabId, []);
     },
-    /** A frozen tab wakes: the scripts that waited run now. */
+    /** A frozen tab wakes: the scripts that waited run now. A discarded tab is no longer discarded. */
     wake(tabId: number) {
+      const t = tabs.find((x) => x.id === tabId);
+      if (t?.discarded) t.discarded = false;
       const waiting = frozen.get(tabId) ?? [];
       frozen.delete(tabId);
       for (const w of waiting) w();
+    },
+    /** The browser discards (puts to sleep) a tab: `discarded` in what tabs.get and tabs.query report, and it runs no scripts until wake(). */
+    discardTab(tabId: number) {
+      const t = tabs.find((x) => x.id === tabId);
+      if (!t) throw new Error(`fakeChrome: no tab ${tabId}`);
+      t.discarded = true;
+      if (!frozen.has(tabId)) frozen.set(tabId, []);
     },
     /** Chrome reports that the user closed a window. */
     closeWindow: (windowId: number) => windowRemoved.listeners.forEach((l) => l(windowId)),
@@ -580,6 +589,11 @@ export interface Worker {
   reloadIfUpdatedOnDisk: (now?: number) => Promise<boolean>;
   /** How long a reload into the same version on disk waits before it is tried again. */
   SELF_UPDATE_RETRY_MS: number;
+  /**
+   * The hub's turn a request holds (#35), as dispatch makes it for a request with `turn: true`:
+   * giveBack() sends {type:"gate-wait"}, takeAgain() sends {type:"gate-open"} and resolves on given().
+   */
+  hubTurn: (id: string, send: (msg: { type: string; id: string }) => void) => { giveBack: () => void; takeAgain: () => Promise<void>; given: () => void };
 }
 
 /** Every worker loadWorker loaded that stopWorkers hasn't stopped yet. */

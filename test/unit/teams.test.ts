@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the extension
 import * as teams from "../../extension/teams.js";
+import { fakeJwt } from "../helpers/jwt.js";
 
 const OID = "99999999-8888-4777-8666-555555555555";
 
@@ -705,5 +706,32 @@ describe("isoTime", () => {
 
   it("gives null for no time, a time that isn't a date, and an object that can't be converted, without throwing", () => {
     for (const v of [null, undefined, "", 0, "soon", {}, { toString: 1 }, Object.create(null)]) expect(teams.isoTime(v)).toBeNull();
+  });
+});
+
+// #35: a post's sender name from a session token. mt's capture takes its oid from the request's URL,
+// not its token, so the token itself must name the user for its name to count.
+describe("tokenUserName", () => {
+  const OTHER = "11111111-2222-4333-8444-555555555555";
+  const bearer = (claims: object) => ({ authorization: `Bearer ${fakeJwt(claims)}` });
+
+  it("#35: the name of the token that names the user", () => {
+    expect(teams.tokenUserName(bearer({ oid: OID, name: "Pat Lee" }), OID)).toBe("Pat Lee");
+    expect(teams.tokenUserName({ "x-skypetoken": fakeJwt({ skypeid: `orgid:${OID}`, name: "Pat Lee" }) }, OID.toUpperCase())).toBe("Pat Lee");
+  });
+
+  it("#35 review: null when the token names another user", () => {
+    expect(teams.tokenUserName(bearer({ oid: OTHER, name: "Sam Other" }), OID)).toBeNull();
+  });
+
+  it("#35 review: null when the token has a name but names no user (no oid)", () => {
+    expect(teams.tokenUserName(bearer({ name: "Shared Desk" }), OID)).toBeNull();
+    expect(teams.tokenUserName({ ...bearer({ name: "Shared Desk" }), "x-skypetoken": fakeJwt({ skypeid: `orgid:${OID}` }) }, OID)).toBeNull();
+  });
+
+  it("#35: null without a name, a token or an oid to match", () => {
+    expect(teams.tokenUserName(bearer({ oid: OID }), OID)).toBeNull();
+    expect(teams.tokenUserName({ authorization: "Bearer fake" }, OID)).toBeNull();
+    expect(teams.tokenUserName(bearer({ oid: OID, name: "Pat Lee" }), null)).toBeNull();
   });
 });
