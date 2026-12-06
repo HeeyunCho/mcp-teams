@@ -1,9 +1,10 @@
 // 2.3: the extension's watchdog. The hub sends {type:"ping"} every keep-alive period; when none has
 // come for about 2 periods (the welcome's heartbeatMs, else 45 s; never under 2 s) the worker
 // connects again, so a hub that froze is noticed instead of holding the worker's connection open.
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
-import { proof } from "../../src/bridge.js";
+import { MIN_HUB_SILENCE_MS, proof } from "../../src/bridge.js";
 import { FAST, TOKEN as HUB_TOKEN, bridgeHarness, type BridgeHarness } from "../helpers/bridgeHarness.js";
 import { stall } from "../helpers/timing.js";
 import { connectWorker, createFakeChrome, loadWorker, NativeWebSocket, openedSockets, stopWorkers } from "../helpers/fakeChrome.js";
@@ -175,4 +176,20 @@ describe("2.3: extension watchdog", () => {
     expect(closes[0] - stallEnds[1]).toBeGreaterThanOrEqual(0);
     expect(closes[0] - stallEnds[1]).toBeLessThan(0.5 * PERIOD);
   }, 30_000);
+});
+
+// #35: the 2 s floor under a liveness wait is defined on each side of the server/extension boundary:
+// a peer's watchdog for its hub (src/bridge.ts) and the extension's watchdog (extension/background.js).
+// The extension is plain JS loaded unpacked and the server imports nothing from it, so they can't
+// share one constant; each names the other, and this keeps them equal.
+describe("#35: the 2 s floor under a watchdog's wait", () => {
+  it("is 2 s on the server (MIN_HUB_SILENCE_MS) and the same in the extension (MIN_HEARTBEAT_TIMEOUT_MS), and each source names the other", async () => {
+    const worker = await loadWorker(createFakeChrome());
+    expect(MIN_HUB_SILENCE_MS).toBe(2_000);
+    expect(worker.MIN_HEARTBEAT_TIMEOUT_MS).toBe(MIN_HUB_SILENCE_MS);
+    const bridgeSource = readFileSync(new URL("../../src/bridge.ts", import.meta.url), "utf8");
+    const workerSource = readFileSync(new URL("../../extension/background.js", import.meta.url), "utf8");
+    expect(bridgeSource, "src/bridge.ts points at the extension's floor").toContain("MIN_HEARTBEAT_TIMEOUT_MS");
+    expect(workerSource, "extension/background.js points at the server's floor").toContain("MIN_HUB_SILENCE_MS");
+  });
 });

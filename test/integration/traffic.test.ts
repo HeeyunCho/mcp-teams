@@ -4,7 +4,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 // @ts-expect-error plain JS extension module without types
 import { EXTENSION_HOSTS } from "../../extension/teams.js";
-import { createFakeChrome, loadWorker, openedSockets, type FakeChrome } from "../helpers/fakeChrome.js";
+import { BASES, createFakeChrome, loadWorker, openedSockets, TEAMS_ORIGIN, type FakeChrome } from "../helpers/fakeChrome.js";
+import { fakeJwt } from "../helpers/jwt.js";
 import { until } from "../helpers/timing.js";
 
 afterEach(() => {
@@ -95,6 +96,65 @@ describe("3.4: the traffic log records only while api_traffic turned it on", () 
     await until(() => trafficWrites(first) > 0, 3_000, "the pending save of the log");
     expect((await first.chrome.storage.session.get("traffic")).traffic).toHaveLength(1);
     expect(await next.chrome.storage.session.get("traffic")).toEqual({});
+  });
+});
+
+// #35 (#40 review 3, #186): when recording ends is saved, so a restart of the service worker keeps
+// it. A failed save used to be swallowed; it is logged to the service worker's console instead.
+describe("#35: a failed save of when recording ends", () => {
+  it("is logged to the service worker's console with the storage error, not swallowed; recording still starts", async () => {
+    const fake = createFakeChrome({ trafficHosts: true });
+    const worker = await loadWorker(fake);
+    worker.registerListeners();
+    const set = fake.chrome.storage.session.set.getMockImplementation()!;
+    fake.chrome.storage.session.set.mockImplementation(async (items: Record<string, unknown>) => {
+      if ("trafficUntil" in items) throw new Error("fictional QUOTA_BYTES quota exceeded");
+      return set(items);
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(await worker.handlers.apiTraffic({ record: true })).toMatchObject({ recording: true });
+      expect(warn).toHaveBeenCalledTimes(1);
+      const line = warn.mock.calls[0].map(String).join(" ");
+      expect(line).toMatch(/api_traffic/);
+      expect(line).toMatch(/when recording ends/);
+      expect(line).toContain("fictional QUOTA_BYTES quota exceeded");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+// #35 item D (#186): the log holds the Teams tab's paths, which can name the signed-in user's chats and
+// people. An account switch forgets what the previous account saw (forgetAccount), and the log too.
+describe("#35: an account switch clears the api_traffic log", () => {
+  const SAM = "00000000-0000-4000-8000-0000000000b1";
+
+  it("what was recorded before Teams switched to another account is gone from api_traffic and from storage; recording goes on", async () => {
+    const fake = createFakeChrome({ trafficHosts: true });
+    const worker = await loadWorker(fake);
+    worker.registerListeners();
+    await worker.handlers.apiTraffic({ record: true });
+    await teamsCalls(fake, "users/ME/fictionalBeforeTheSwitch");
+    expect(await worker.handlers.apiTraffic({})).toMatchObject({ recorded: 1 });
+    worker.savePendingTraffic();
+
+    // Teams' tab now sends Sam's token: the account switched.
+    await fake.fire("beforeSendHeaders", {
+      url: `${BASES.csa}/api/v1/teams/users/me`,
+      initiator: TEAMS_ORIGIN,
+      requestHeaders: [{ name: "Authorization", value: `Bearer ${fakeJwt({ oid: SAM, iat: 1_790_000_600 })}` }],
+    });
+    await until(async () => (await fake.chrome.storage.session.get("oid")).oid === SAM, 2_000, "the switch to Sam to be stored");
+    await teamsCalls(fake, "users/ME/fictionalAfterTheSwitch");
+
+    const r = await worker.handlers.apiTraffic({});
+    expect(r.recording).toBe(true);
+    const paths = r.requests.map((q: { path: string }) => q.path);
+    expect(paths.some((p: string) => p.includes("fictionalBeforeTheSwitch")), "the previous account's request is gone").toBe(false);
+    expect(paths.some((p: string) => p.includes("fictionalAfterTheSwitch")), "recording goes on for the new account").toBe(true);
+    worker.savePendingTraffic();
+    expect(JSON.stringify((await fake.chrome.storage.session.get("traffic")).traffic ?? [])).not.toContain("fictionalBeforeTheSwitch");
   });
 });
 

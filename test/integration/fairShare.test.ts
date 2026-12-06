@@ -93,6 +93,38 @@ async function oneTurn(handle: (req: Request) => unknown) {
 
 const sentOf = (ext: FakeExtension, method: string) => ext.requests().filter((r) => r.method === method).length;
 
+// #35 (#186): tests read the hub's turns and peers through read-only getters, never its private fields.
+describe("#35: the hub's read-only counts for tests", () => {
+  it("running counts the turns in use on the extensions (the hub's own calls and its peers'): 2 while two scans run, 0 once they end; a peer's is 0", async () => {
+    const tab = heldScans();
+    h = await bridgeHarness({ ...FAST, maxConcurrentCalls: 2 });
+    const hub = await h.session();
+    const ext = await h.extension({ handle: tab.handle });
+    const peer = await h.session();
+    await until(() => hub.connected && peer.connected, 3_000, "both sessions see the extension");
+    expect(hub.running).toBe(0);
+    const scans = [hub.call("searchTranscripts", { query: "contoso" }, 30_000), peer.call("searchTranscripts", { query: "fabrikam" }, 30_000)];
+    await until(() => sentOf(ext, "searchTranscripts") === 2, 3_000, "both scans reach the extension");
+    expect(hub.running).toBe(2);
+    expect(peer.running, "a peer hands out no turns").toBe(0);
+    tab.letGo();
+    await Promise.all(scans);
+    expect(hub.running).toBe(0);
+  });
+
+  it("peerCount counts the sessions joined to the hub as peers, and drops when one closes; a peer's is 0", async () => {
+    h = await bridgeHarness(FAST);
+    const hub = await h.session();
+    expect(hub.peerCount).toBe(0);
+    const a = await h.session();
+    const b = await h.session();
+    expect(hub.peerCount).toBe(2);
+    expect(a.peerCount, "a peer has no peers").toBe(0);
+    await b.close();
+    await until(() => hub.peerCount === 1, 3_000, "the hub to see the peer leave");
+  });
+});
+
 describe("waiting for a turn", () => {
   it("2.4: a call cancelled while it waits for its turn leaves the line: nothing is sent, nothing stays in flight, not a lost call", async () => {
     const tab = heldScans();
