@@ -2093,7 +2093,11 @@ export const handlers = {
       await (trafficQueue = trafficQueue.then(async () => {
         trafficUntil = record ? Date.now() + TRAFFIC_RECORD_MS : 0;
         await chrome.storage.session.set({ [TRAFFIC_UNTIL_KEY]: trafficUntil });
-      }).catch(() => {}));
+      }).catch((err) => {
+        // Recording still follows the setting in memory; only a restart of this worker would lose it.
+        // The storage's own error only: never a token, a claim value or an id.
+        console.warn(`[mcp-teams] api_traffic: couldn't save when recording ends (${err?.message ?? err}); a restart of the service worker goes back to the saved setting`);
+      }));
       if (record) await countHeldTokens().catch(() => {});
     }
     let list;
