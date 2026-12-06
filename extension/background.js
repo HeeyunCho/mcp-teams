@@ -1358,6 +1358,22 @@ async function lookupNames(mris, ctx = null, { wait = false } = {}) {
   return missing && { ...missing, mris: notAsked };
 }
 
+/**
+ * The signed-in user's display name (`me`: their MRI) from the token of a captured session issued
+ * to them (its `name` claim), or null. No request: for a post's sender name when mt couldn't be
+ * asked (throttled, or failing), so the name isn't sent empty (#35). Only a session whose user is
+ * `me` counts, so another account's name is never used.
+ */
+async function myNameFromSessions(me) {
+  for (const service of CAPTURED_SERVICES) {
+    const cap = await getCapture(service);
+    if (!cap?.oid || `8:orgid:${cap.oid}` !== me) continue;
+    const name = teams.tokenAccount(cap.headers)?.name;
+    if (name) return name;
+  }
+  return null;
+}
+
 /** Names untitled chats by their members; returns why names are missing, if they are (see lookupNames). */
 async function nameChats(chats, ctx = null) {
   const me = await myMri();
@@ -2333,6 +2349,7 @@ async function postMessage({ conversation, text, threadId, subject }, account, {
   const target = threadId ? `${conversation.id};messageid=${threadId}` : conversation.id;
   const me = await myMri();
   if (me) await lookupNames([me], ctx);
+  const myName = (me && (names.get(me) || (await myNameFromSessions(me)))) || "";
   const body = {
     id: "-1",
     type: "Message",
@@ -2343,7 +2360,7 @@ async function postMessage({ conversation, text, threadId, subject }, account, {
     content: teams.textToHtml(text),
     messagetype: "RichText/Html",
     contenttype: "Text",
-    imdisplayname: (me && names.get(me)) || "",
+    imdisplayname: myName,
     clientmessageid: teams.clientMessageId(),
     properties: { importance: "", subject: subject ?? "", title: "", cards: "[]", links: "[]", mentions: "[]", onbehalfof: null, files: "[]", policyViolation: null, formatVariant: "TEAMS" },
     postType: "Standard",
