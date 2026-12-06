@@ -2,8 +2,9 @@
 // extension at once, and a freed turn goes round the sessions (the hub's own calls are one
 // session, each peer another), so one session's long scans can't starve another's quick read.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { isLostCall, LOST_CALL, MIN_SEND_EXTENSION, NOT_SENT, type ExtensionBridge } from "../../src/bridge.js";
-import type { FairQueue } from "../../src/fairqueue.js";
+import type { AddressInfo } from "node:net";
+import { WebSocketServer } from "ws";
+import { isLostCall, LOST_CALL, MIN_SEND_EXTENSION, NOT_SENT } from "../../src/bridge.js";
 import { bridgeHarness, FAST, TOKEN, type BridgeHarness, type FakeExtension, type Request } from "../helpers/bridgeHarness.js";
 import { until } from "../helpers/timing.js";
 import { connectWorker, createFakeChrome, loadWorker, NativeWebSocket, openedSockets, stopWorkers, reply } from "../helpers/fakeChrome.js";
@@ -26,12 +27,23 @@ afterEach(async () => {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * The hub's turn queues, one per extension connection. The bridge exposes only `queued` (calls
- * waiting for a turn), not the turns in use (FairQueue.running), so this reads its private `turns`
- * (#186). A hub that restarts forgets its queues: take them before, to check them after.
+ * Lets a test fail the hub's TCP listener as a real failure would: its WebSocketServer emits an
+ * error after it listens, which listen's error handler turns into a restart in place (#35: tests
+ * use the bridge's real inputs, not its private restartHub()). Call it before the hub listens.
  */
-const queuesOf = (hub: ExtensionBridge): FairQueue<unknown>[] => [...((hub as any).turns as Map<unknown, { queue: FairQueue<unknown> }>).values()].map((t) => t.queue);
-const running = (queues: FairQueue<unknown>[]) => queues.reduce((n, q) => n + q.running, 0);
+function failingListener() {
+  const servers: WebSocketServer[] = [];
+  const emit = WebSocketServer.prototype.emit;
+  vi.spyOn(WebSocketServer.prototype, "emit").mockImplementation(function (this: WebSocketServer, event: string | symbol, ...args: unknown[]) {
+    if (event === "listening") servers.push(this);
+    return emit.call(this, event, ...args);
+  });
+  return (port: number, message: string) => {
+    const server = servers.find((s) => (s.address() as AddressInfo | null)?.port === port);
+    expect(server, "the hub's listener on its port").toBeDefined();
+    server!.emit("error", new Error(message));
+  };
+}
 
 /** How a call ended: its error, or null when it answered. */
 const outcome = (p: Promise<unknown>) => p.then(() => null, (e: Error) => e);
@@ -209,7 +221,7 @@ describe("waiting for a turn", () => {
     }
     await sleep(100);
     expect(sentOf(ext, "listChats"), "the read never reached the extension").toBe(0);
-    expect(running(queuesOf(hub)), "its turn was given back").toBe(0);
+    expect(hub.running, "its turn was given back").toBe(0);
     expect(hub.inFlight).toEqual({ pending: 0, peerCalls: 0 });
   });
 
@@ -357,8 +369,7 @@ describe("throttled calls and turns", () => {
     busy = false;
     for (const r of await Promise.all(reads)) expect(r).toMatchObject({ teams: [] });
     // #41: each read gave its turn back at the gate and took one again; once they all ended, no turn is left held.
-    expect(queuesOf(hub)).toHaveLength(1);
-    expect(running(queuesOf(hub)), "turns still held after every call ended").toBe(0);
+    expect(hub.running, "turns still held after every call ended").toBe(0);
     expect(hub.queued).toBe(0);
   }, 15_000);
 
@@ -423,23 +434,27 @@ describe("#186: calls waiting for a turn when the hub restarts or steps down", (
     const own = outcome(hub.call("listChats", {}, 30_000));
     const theirs = outcome(peer.call("readMessages", { conversation: "19:contoso-launch@thread.v2" }, 30_000));
     await until(() => hub.queued === 2, 3_000, "both reads wait for the turn");
-    return { hub, ext, tab, scan, own, theirs, queues: queuesOf(hub) };
+    return { hub, ext, tab, scan, own, theirs };
   }
 
-  /** The reads that only waited never reached the extension (on any connection), and no turn is left held. */
-  function nothingQueuedWasSent(ext: FakeExtension, queues: FairQueue<unknown>[]) {
+  /**
+   * The reads that only waited never reached the extension (on any connection), and no turn is held.
+   * The hub forgets a connection's turns when it stops serving, so `running` shows the turns of
+   * whatever it serves now, not of the connection it dropped.
+   */
+  function nothingQueuedWasSent(ext: FakeExtension, hub: { running: number }) {
     const methods = ext.requests().map((r) => r.method);
     expect(methods).not.toContain("listChats");
     expect(methods).not.toContain("readMessages");
-    expect(queues).toHaveLength(1);
-    expect(running(queues), "turns still held").toBe(0);
+    expect(hub.running, "turns still held").toBe(0);
   }
 
   it("#186: a hub that restarts fails the calls waiting for a turn, unsent: its own as not sent (gone), a peer's as hubRestarted", async () => {
-    const { hub, ext, tab, scan, own, theirs, queues } = await twoWaiting();
-    // What a failed listener does (listen's error handler); nothing else restarts a hub in place.
+    const failListener = failingListener();
+    const { hub, ext, tab, scan, own, theirs } = await twoWaiting();
+    // A failed listener is the one thing that restarts a hub in place.
     const reason = LOST_CALL.serverError("fictional listener failure");
-    (hub as any).restartHub(reason);
+    failListener(h!.port, "fictional listener failure");
 
     const ownErr = await own;
     expect(ownErr?.message).toBe(NOT_SENT.gone);
@@ -449,12 +464,12 @@ describe("#186: calls waiting for a turn when the hub restarts or steps down", (
     expect((await scan)?.message).toBe(reason);
     expect(hub.queued).toBe(0);
     tab.letGo();
-    nothingQueuedWasSent(ext, queues);
+    nothingQueuedWasSent(ext, hub);
   });
 
   it("#186: a hub that steps down fails the calls still waiting for a turn when its wait is up, unsent: its own as not sent (gone), a peer's as hubRestarted", async () => {
     // The scan never ends, so the hub hands over once stepDownMaxWaitMs is up.
-    const { hub, ext, tab, scan, own, theirs, queues } = await twoWaiting({ stepDownMaxWaitMs: 300 });
+    const { hub, ext, tab, scan, own, theirs } = await twoWaiting({ stepDownMaxWaitMs: 300 });
     await h!.session("1.0.1"); // a newer server joins: the hub steps down for it
 
     const ownErr = await own;
@@ -464,7 +479,7 @@ describe("#186: calls waiting for a turn when the hub restarts or steps down", (
     expect((await scan)?.message).toBe(LOST_CALL.updated);
     expect(hub.queued).toBe(0);
     tab.letGo();
-    nothingQueuedWasSent(ext, queues);
+    nothingQueuedWasSent(ext, hub);
   });
 });
 
@@ -506,11 +521,11 @@ describe("#41: a call waiting for its turn back after a throttle", () => {
     tab.gateOpen(xId);
     await until(() => hub.queued === 1, 3_000, "X waits for its turn back");
     const turnSentTo = (id: string) => ext.received.some((m) => m.type === "turn" && m.id === id);
-    return { hub, ext, tab, ac, x, xId, scan, queues: queuesOf(hub), turnSentTo };
+    return { hub, ext, tab, ac, x, xId, scan, turnSentTo };
   }
 
   it("#41: a call cancelled while it waits for its turn back ends as withdrawn, leaves the line, and the queue is back to 0 running", async () => {
-    const { hub, ext, tab, ac, x, xId, scan, queues, turnSentTo } = await waitingForTurnBack();
+    const { hub, ext, tab, ac, x, xId, scan, turnSentTo } = await waitingForTurnBack();
     ac.abort();
     const err = await x;
     // It was sent (it may have reached Teams before the gate): withdrawn, a lost call.
@@ -521,28 +536,29 @@ describe("#41: a call waiting for its turn back after a throttle", () => {
     tab.letGo();
     expect(await scan).toBeNull();
     expect(turnSentTo(xId), "X was given a turn after it was cancelled").toBe(false);
-    expect(running(queues), "turns still held").toBe(0);
+    expect(hub.running, "turns still held").toBe(0);
   });
 
   it("#41: a hub restart while a call waits for its turn back fails it at once, and it is never given a turn", async () => {
-    const { hub, tab, x, xId, scan, queues, turnSentTo } = await waitingForTurnBack();
+    const failListener = failingListener();
+    const { hub, tab, x, xId, scan, turnSentTo } = await waitingForTurnBack();
     const reason = LOST_CALL.serverError("fictional listener failure");
-    (hub as any).restartHub(reason); // as a failed listener does
+    failListener(h!.port, "fictional listener failure");
     expect((await x)?.message).toBe(reason);
     expect((await scan)?.message).toBe(LOST_CALL.hubRestarted);
     expect(hub.queued).toBe(0);
     tab.letGo();
     expect(turnSentTo(xId)).toBe(false);
-    expect(running(queues), "turns still held").toBe(0);
+    expect(hub.running, "turns still held").toBe(0);
   });
 
   it("#41: the extension disconnecting while a call waits for its turn back fails it at once, and it is never given a turn", async () => {
-    const { hub, ext, x, xId, scan, queues, turnSentTo } = await waitingForTurnBack();
+    const { hub, ext, x, xId, scan, turnSentTo } = await waitingForTurnBack();
     await ext.close();
     expect((await x)?.message).toBe(LOST_CALL.disconnected);
     expect((await scan)?.message).toBe(LOST_CALL.disconnected);
     expect(hub.queued).toBe(0);
     expect(turnSentTo(xId)).toBe(false);
-    expect(running(queues), "turns still held").toBe(0);
+    expect(hub.running, "turns still held").toBe(0);
   });
 });

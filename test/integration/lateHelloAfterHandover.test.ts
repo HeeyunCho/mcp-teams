@@ -209,9 +209,9 @@ describe("a connection still at its challenge when the bridge closes", () => {
     const peer = await h.session("0.3.80");
     expect(peer.role).toBe("peer");
     let peerClosed: number | undefined;
-    (hub as any).peers.forEach((p: WebSocket) => p.once("close", (code: number) => (peerClosed = code)));
+    hub.peerSockets.forEach((p) => p.on("close", (code: number) => (peerClosed = code)));
     const late = await challenged(h.port);
-    expect((hub as any).handshaking.size).toBe(1);
+    expect(hub.handshakingCount).toBe(1);
 
     // Not awaited first: the listener's close waits for every connection on it to end.
     const closing = hub.close();
@@ -219,7 +219,7 @@ describe("a connection still at its challenge when the bridge closes", () => {
     await closing;
     // close() gives no code (1005 on the wire) to peers and extensions; the one at its challenge
     // gets the same, not the hand-over's 1012 (this hub isn't handing over, its process ends).
-    expect({ late: late.closed, handshaking: (hub as any).handshaking.size }).toEqual({ late: peerClosed, handshaking: 0 });
+    expect({ late: late.closed, handshaking: hub.handshakingCount }).toEqual({ late: peerClosed, handshaking: 0 });
     late.ws.terminate();
   }, 10_000);
 });

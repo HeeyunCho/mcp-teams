@@ -354,8 +354,8 @@ describe("several browsers at once", () => {
     const started = Date.now();
     await expect(bridge.call("listChats", {}, timeoutMs)).rejects.toThrow(NOT_SENT.gone);
     expect(Date.now() - started).toBeLessThan(timeoutMs / 2);
-    // No turn was taken for the closed connection.
-    expect((bridge as any).turns.size).toBe(0);
+    // No turn is held for the closed connection, and nothing waits for one.
+    expect({ running: bridge.running, queued: bridge.queued }).toEqual({ running: 0, queued: 0 });
     // The next call goes to the browser still open.
     await expect(bridge.call("listChats", {}, timeoutMs)).resolves.toEqual({ from: "Chrome" });
     expect(chromeGot).toEqual(["status", "listChats"]);

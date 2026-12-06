@@ -139,10 +139,10 @@ describe("2.3: peer heartbeat", { timeout: 15_000 }, () => {
     await h.session();
     await h.extension();
     const peer = await h.session();
-    const hubSocket = (peer as any).hub;
+    const hubSocket = peer.hubConnection as WebSocket;
     await new Promise((r) => setTimeout(r, 4 * PERIOD));
     expect(peer.role).toBe("peer");
-    expect((peer as any).hub).toBe(hubSocket);
+    expect(peer.hubConnection).toBe(hubSocket);
     expect(await peer.call("status", {})).toEqual({ ok: true });
   });
 
@@ -154,26 +154,26 @@ describe("2.3: peer heartbeat", { timeout: 15_000 }, () => {
     h = await bridgeHarness(OPTIONS);
     const hub = await h.session();
     const peer = await h.session();
-    const hubSocket = (peer as any).hub;
+    const hubSocket = peer.hubConnection as WebSocket;
     // The peer pongs as it hears the ping; then everything stalls past the hub's next tick (but
     // not the peer's watchdog, 2 periods), so when that tick runs the pong is still unread.
     await new Promise<void>((r) => hubSocket.once("ping", () => (stall(1.75 * PERIOD), r())));
     await new Promise((r) => setTimeout(r, 1.5 * PERIOD));
-    expect((peer as any).hub === hubSocket, "the peer kept its hub connection").toBe(true);
-    expect((hub as any).peers.size).toBe(1);
+    expect(peer.hubConnection === hubSocket, "the peer kept its hub connection").toBe(true);
+    expect(hub.peerCount).toBe(1);
   });
 
   it("2.3: a peer keeps its live hub when the peer stalls past its watchdog", async () => {
     h = await bridgeHarness(OPTIONS);
     const hub = await h.session();
     const peer = await h.session();
-    const hubSocket = (peer as any).hub;
+    const hubSocket = peer.hubConnection as WebSocket;
     // As the hub reads the peer's pong, everything stalls well past the peer's watchdog (due 2
     // periods after the ping, late from 1 more): when it runs, the hub's next ping is unread.
-    const peerSocket = [...(hub as any).peers][0];
+    const peerSocket = hub.peerSockets[0] as WebSocket;
     await new Promise<void>((r) => peerSocket.once("pong", () => (stall(3.5 * PERIOD), r())));
     await new Promise((r) => setTimeout(r, 1.5 * PERIOD));
-    expect((peer as any).hub === hubSocket, "the peer kept its hub connection").toBe(true);
+    expect(peer.hubConnection === hubSocket, "the peer kept its hub connection").toBe(true);
     expect(peer.role).toBe("peer");
   });
 
@@ -283,16 +283,16 @@ describe("2.3: slow peers", () => {
     const big = "x".repeat(8 * 1024 * 1024);
     const ext = await h.extension({ handle: () => big });
     const peer = await rawPeer(h.port);
-    const peerSocket = [...(hub as any).peers][0];
+    const peerSocket = hub.peerSockets[0] as WebSocket;
     (peer.ws as any)._socket.pause();
     peer.ws.send(JSON.stringify({ type: "request", id: "r1", method: "readMessages", params: {}, timeoutMs: 60_000 }));
     await until(() => ext.requests().length === 1, 3_000, "the request to reach the extension");
     // From when the backlog shows (Windows may take the whole answer into its loopback buffers,
     // so it may never show: then from now).
     let t0 = Date.now();
-    await until(() => peerSocket.bufferedAmount > LIMIT || (hub as any).peers.size === 0, 6 * keepAliveMs, "the backlog");
-    if ((hub as any).peers.size) t0 = Date.now();
-    await until(() => (hub as any).peers.size === 0, 4 * keepAliveMs, "the hub to drop the stalled peer");
+    await until(() => peerSocket.bufferedAmount > LIMIT || hub.peerCount === 0, 6 * keepAliveMs, "the backlog");
+    if (hub.peerCount) t0 = Date.now();
+    await until(() => hub.peerCount === 0, 4 * keepAliveMs, "the hub to drop the stalled peer");
     const tookMs = Date.now() - t0;
     (peer.ws as any)._socket.resume();
     await until(() => peer.closeCode !== undefined, 10_000, "the stalled peer to see the close");
@@ -328,7 +328,7 @@ describe("2.3: slow peers", () => {
     // beat, which starts when the peer joins, runs on the fake one.
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const peer = await rawPeer(h.port);
-    const peerSocket = [...(hub as any).peers][0];
+    const peerSocket = hub.peerSockets[0] as WebSocket;
     (peer.ws as any)._socket.pause();
     peer.ws.send(JSON.stringify({ type: "request", id: "r1", method: "readMessages", params: {}, timeoutMs: 60_000 }));
     await until(() => ext.requests().length === 1, 3_000, "the request to reach the extension");
@@ -341,7 +341,7 @@ describe("2.3: slow peers", () => {
     expect(peerSocket.readyState, "tick 2 kept the backlogged peer").toBe(WebSocket.OPEN);
     // Tick 3: the backlog lasted two ticks in a row: closed as slow.
     vi.advanceTimersByTime(keepAliveMs);
-    expect((hub as any).peers.size, "tick 3 closed the peer").toBe(0);
+    expect(hub.peerCount, "tick 3 closed the peer").toBe(0);
     (peer.ws as any)._socket.resume();
     await until(() => peer.closeCode !== undefined, 10_000, "the stalled peer to see the close");
     expect(peer.closeCode).toBe(1013);
@@ -358,25 +358,25 @@ describe("2.3: slow peers", () => {
     let pinged = false;
     const ext = await h.extension({ handle: async () => (await until(() => pinged, 4 * keepAliveMs, "a ping to the peer"), big) });
     const peer = await h.session();
-    const peerSocket = [...(hub as any).peers][0];
-    const ping = peerSocket.ping.bind(peerSocket);
+    const peerSocket = hub.peerSockets[0] as WebSocket;
+    const ping = peerSocket.ping.bind(peerSocket) as (...args: unknown[]) => void;
     // Pings after the first go out 150 ms late (a busy hub), so a skipped one is always missed.
     peerSocket.ping = (...args: unknown[]) => {
       const late = pinged;
       pinged = true;
       setTimeout(() => peerSocket.readyState === 1 && ping(...args), late ? 150 : 0);
     };
-    const hubSocket = (peer as any).hub;
+    const hubSocket = peer.hubConnection as WebSocket;
     // The peer stops reading right after it heard the ping the answer follows.
-    hubSocket.once("ping", () => hubSocket._socket.pause());
+    hubSocket.once("ping", () => (hubSocket as any)._socket.pause());
     const call = peer.call<string>("readMessages", {}, 60_000);
     await until(() => ext.requests().length === 1, 3_000, "the request to reach the extension");
-    await until(() => (hub as any).backlogged.has(peerSocket), 3 * keepAliveMs, "the hub to see the backlog at a tick");
-    hubSocket._socket.resume();
+    await until(() => hub.sawBacklog(peerSocket), 3 * keepAliveMs, "the hub to see the backlog at a tick");
+    (hubSocket as any)._socket.resume();
     expect((await call).length).toBe(big.length);
     await new Promise((r) => setTimeout(r, 2 * keepAliveMs));
-    expect((peer as any).hub).toBe(hubSocket);
-    expect((hub as any).peers.size).toBe(1);
+    expect(peer.hubConnection).toBe(hubSocket);
+    expect(hub.peerCount).toBe(1);
   }, 30_000);
 
   it("2.3: over 4x the limit, a peer that doesn't read is closed (1013) at once, between ticks", async () => {
@@ -413,13 +413,13 @@ describe("2.3: slow peers", () => {
     const big = "x".repeat(512 * 1024);
     await h.extension({ handle: () => big });
     const peer = await h.session();
-    const hubSocket = (peer as any).hub;
+    const hubSocket = peer.hubConnection as WebSocket;
     for (let round = 0; round < 3; round++) {
       const results = await Promise.all(Array.from({ length: 6 }, () => peer.call<string>("readMessages", {})));
       expect(results.every((r) => r.length === big.length)).toBe(true);
       await new Promise((r) => setTimeout(r, keepAliveMs));
     }
-    expect((peer as any).hub).toBe(hubSocket);
+    expect(peer.hubConnection).toBe(hubSocket);
     expect(peer.role).toBe("peer");
   }, 20_000);
 
@@ -429,9 +429,9 @@ describe("2.3: slow peers", () => {
     const big = "x".repeat(2 * 1024 * 1024);
     await h.extension({ handle: () => big });
     const peer = await h.session();
-    const hubSocket = (peer as any).hub;
+    const hubSocket = peer.hubConnection as WebSocket;
     for (let i = 0; i < 6; i++) expect((await peer.call<string>("readMessages", {})).length).toBe(big.length);
-    expect((peer as any).hub).toBe(hubSocket);
+    expect(peer.hubConnection).toBe(hubSocket);
   }, 20_000);
 });
 
@@ -535,7 +535,7 @@ describe("#186: a peer dropped with calls waiting for a turn", { timeout: 15_000
     const c = await h.session();
     const dropped = await rawPeer(h.port, { pong });
     await until(() => hub.connected && c.connected, 3_000, "both sessions see the extension");
-    const peerSocket = [...(hub as any).peers].at(-1); // the raw peer joined last
+    const peerSocket = hub.peerSockets.at(-1)!; // the raw peer joined last
     const scan = hub.call("searchTranscripts", { query: "contoso" }, 30_000);
     scan.catch(() => {}); // awaited in othersTakeTheTurns; a failed test leaves it to cleanup
     await until(() => ext.requests().length === 1, 3_000, "the scan holds the only turn");
@@ -555,8 +555,7 @@ describe("#186: a peer dropped with calls waiting for a turn", { timeout: 15_000
     ]);
     await scan;
     expect(ext.requests().filter((r) => r.params?.conversation === DROPPED_CHAT)).toEqual([]);
-    const queues = [...(hub as any).turns.values()].map((t: any) => t.queue);
-    expect(queues.reduce((n: number, q: any) => n + q.running, 0), "turns still held").toBe(0);
+    expect(hub.running, "turns still held").toBe(0);
   }
 
   it("#186: a peer dropped for a missed ping leaves the line: queued is 0, and another session's calls take the turns", async () => {
@@ -570,9 +569,15 @@ describe("#186: a peer dropped with calls waiting for a turn", { timeout: 15_000
     const setup = await peerWaiting();
     // A peer that doesn't read: its close can't complete, so only the hub's own withdrawal frees the line.
     (setup.dropped.ws as any)._socket.pause();
-    // What the hub's tick does to a peer whose backlog lasts (the tick itself is tested in "2.3: slow peers").
-    (setup.hub as any).closeSlowPeer(setup.peerSocket);
-    expect(setup.hub.queued).toBe(0);
+    // The hub's ticks see a backlog that lasts (a real one is made in "2.3: slow peers"; here only its
+    // size is faked, so nothing has to be sent to the peer while its reads wait), and close it as slow.
+    Object.defineProperty(setup.peerSocket, "bufferedAmount", { get: () => 1024 * 1024 * 1024 });
+    await until(() => setup.hub.peerCount === 1, 4 * PERIOD, "the hub to close the slow peer at its ticks");
+    expect(setup.hub.queued, "its reads left the line as it was closed").toBe(0);
+    // Closed as slow (1013), not dropped for a ping it couldn't answer while it didn't read (1006).
+    (setup.dropped.ws as any)._socket.resume();
+    await until(() => setup.dropped.closeCode !== undefined, 3_000, "the slow peer to see the close");
+    expect(setup.dropped.closeCode).toBe(1013);
     await othersTakeTheTurns(setup);
   });
 });

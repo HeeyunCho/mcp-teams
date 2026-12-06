@@ -119,7 +119,7 @@ describe("2.3: extension watchdog", () => {
     const worker = await loadWorker(fake);
     worker.registerListeners();
     link = await connectWorker(fake, () => bridge.connected);
-    const extensionSocket = () => [...(bridge as any).sockets.keys()][0];
+    const extensionSocket = () => bridge.extensionSockets[0];
     const before = extensionSocket();
     await new Promise((r) => setTimeout(r, 4 * PERIOD));
     expect(extensionSocket()).toBe(before);
