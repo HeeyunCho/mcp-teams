@@ -444,7 +444,7 @@ export function registerTools(server: McpServer, bridge: ExtensionBridge, config
     {
       title: "Search meeting transcripts",
       description:
-        "Finds what was said in meetings: the transcript lines containing all words of the query, each with the line before it, from the most recent meetings with a transcript (or one meeting). Then read_transcript with `from` reads around a match.",
+        "Finds what was said in meetings: the transcript lines containing all words of the query, each with the line before it, from the most recent meetings with a transcript (or one meeting). Then read_transcript with `from` reads around a match. A search that stops early returns the matches found so far, with `stoppedBy` (\"limit\", \"budget\", \"time\", or \"account unknown\" when Teams' chat session has a token naming no user) and a `note` saying what wasn't searched.",
       inputSchema: z.object({
         query: z.string().trim().min(1).describe("Words that must all appear in a line (case-insensitive)"),
         meeting: meeting.optional(),

@@ -947,20 +947,40 @@ describe("77.3: what a 401 and an account switch make the worker read again", ()
   const NOBODY = `skypetoken=${fakeJwt({ rgn: "emea", iat: ISSUED.a + 60 })}`;
   const meeting2Reads = (fake: Fake, from: number) => since(fake, from).filter((r) => messagesOf(r) === encodeURIComponent(MEETING_2));
 
+  /** Who a renewed chat session (after a 401) is for: tenant a again, tenant b, or nobody (a token naming no user). */
+  type Renewal = "a" | "b" | "nobody";
+  /** Tokens for a chat session of `to`: the same user's fresh one, b's, or one naming no user (with a's bearer). */
+  const renewedTokens = (to: Renewal) => (to === "b" ? TOKENS.b : { bearer: TOKENS.a.bearer, skype: to === "a" ? FRESH_A : NOBODY });
+
   /**
    * Signed in as tenant a, with two meetings with a transcript: "Contoso review" (MEETING, the
    * newer, searched first) and "Contoso retro" (MEETING_2). With `switchAt`, Teams switches to
-   * b while the first meeting is read: before its chat page, or its transcript, answers. With
-   * "renewal", there is no switch: the first meeting's chat page is refused (401) and Teams' next
-   * chat session carries a token naming no user (NOBODY), which that read can't go on with.
+   * b while the first meeting is read: before its chat page, or its transcript, answers.
+   *
+   * With `renewal`, a chat page is refused (401) and Teams renews its chat session for `to`,
+   * through the worker's own capture of Teams' request: the first meeting's chat page ("first
+   * chat"), the second's ("second chat"), or by a separate read_messages of the chat with Alex,
+   * which the search doesn't make: while the first meeting's transcript is read
+   * ("read_messages"), or while its chat page is on its way ("read_messages in chat", so that
+   * page is answered as a and the renewal lands before its transcript is read).
+   *
+   * `chatLate`: there is no chat session when the search reads the meeting list (Teams' first
+   * chat request comes a moment after the list is read), as the list is read with csa only.
    */
-  async function twoMeetings(switchAt?: "chat" | "transcript" | "renewal") {
+  async function twoMeetings(switchAt?: "chat" | "transcript", renewal?: { at: "first chat" | "second chat" | "read_messages" | "read_messages in chat"; to: Renewal }, { chatLate = false } = {}) {
     let switched = false;
-    let renewed = false;
+    let renewOn: string | null = renewal ? { "first chat": MEETING, "second chat": MEETING_2, read_messages: null, "read_messages in chat": null }[renewal.at] : null;
+    let otherRead: Promise<unknown> | null = null;
     const toB = async () => {
       switched = true;
       for (const s of ["csa", "chatsvc", "mt"] as const) await teamsRequest(fake, s, "b");
     };
+    const otherReadNow = async () => {
+      renewOn = WITH_ALEX;
+      otherRead = worker.handlers.readMessages({ conversation: WITH_ALEX }).catch((err: Error) => err);
+      await otherRead;
+    };
+    let chatPending = chatLate;
     const base = services(() => undefined);
     const older = new Date(DAY - 86_400_000).toISOString();
     const fake = createFakeChrome({
@@ -968,6 +988,10 @@ describe("77.3: what a 401 and an account switch make the worker read again", ()
       services: {
         ...base,
         csa: (req: SentRequest) => {
+          if (chatPending && tenantOf(req) === "a") {
+            chatPending = false;
+            setTimeout(() => void teamsRequest(fake, "chatsvc", "a"), 30);
+          }
           const answer = base.csa(req) as { chats?: unknown[] };
           answer.chats?.push({
             id: MEETING_2,
@@ -981,27 +1005,34 @@ describe("77.3: what a 401 and an account switch make the worker read again", ()
         },
         chatsvc: async (req: SentRequest) => {
           const id = messagesOf(req);
-          if (req.headers.authentication === NOBODY) return { messages: id === encodeURIComponent(MEETING_2) ? callMessages2 : callMessages, _metadata: {} };
-          if (switchAt === "renewal" && !renewed && id === encodeURIComponent(MEETING)) {
-            renewed = true;
-            fake.session.set("capture:chatsvc", { ...(fake.session.get("capture:chatsvc") as object), headers: { authentication: NOBODY }, oid: undefined, at: Date.now() + 60_000 });
+          if (renewal && renewOn && id === encodeURIComponent(renewOn)) {
+            renewOn = null;
+            // Stored as the worker stores Teams' requests (storeCapture: a switch for b, none for
+            // a or nobody); dated after the 401, as Teams' next request would be.
+            await teamsRequest(fake, "chatsvc", renewal.to === "b" ? "b" : "a", renewedTokens(renewal.to));
+            fake.session.set("capture:chatsvc", { ...(fake.session.get("capture:chatsvc") as object), at: Date.now() + 60_000 });
             return reply(401);
           }
+          if (renewal?.at === "read_messages in chat" && !otherRead && id === encodeURIComponent(MEETING)) await otherReadNow();
+          if (req.headers.authentication === NOBODY) return { messages: id === encodeURIComponent(MEETING_2) ? callMessages2 : callMessages, _metadata: {} };
           if (switchAt === "chat" && !switched && id === encodeURIComponent(MEETING) && tenantOf(req) === "a") await toB();
           if (accountOf(req) && id === encodeURIComponent(MEETING_2)) return { messages: callMessages2, _metadata: {} };
           return base.chatsvc(req);
         },
         sharepoint: async (req: SentRequest) => {
           if (switchAt === "transcript" && !switched && req.url.startsWith(TRANSCRIPT_URL)) await toB();
+          if (renewal?.at === "read_messages" && !otherRead && req.url.startsWith(TRANSCRIPT_URL)) await otherReadNow();
           return req.url.startsWith(TRANSCRIPT_URL_2) ? transcript : base.sharepoint(req);
         },
       },
     });
     const worker = await loadWorker(fake);
     worker.registerListeners();
-    for (const s of ["csa", "chatsvc", "mt"] as const) await teamsRequest(fake, s, "a");
-    return { fake, worker, switched: () => switched };
+    for (const s of chatLate ? (["csa", "mt"] as const) : (["csa", "chatsvc", "mt"] as const)) await teamsRequest(fake, s, "a");
+    return { fake, worker, switched: () => switched, otherRead: () => otherRead };
   }
+  /** The account-unknown note: the chat session's token names no user. */
+  const NAMELESS_NOTE = /Teams' chat session now has a token that names no user/;
   const searchAll = (w: Worker) => w.handlers.searchTranscripts({ query: "plan" }) as Promise<Record<string, unknown>>;
 
   it("#329: search_transcripts across meetings with no switch reads both meetings as tenant a and answers from both", async () => {
@@ -1024,14 +1055,118 @@ describe("77.3: what a 401 and an account switch make the worker read again", ()
     expect(fake.sent.map(tenantOf)).not.toContain("b");
   });
 
-  it("#329: with no switch, a 401 on the first meeting's chat renewed with a session naming no user skips that meeting and searches on", async () => {
-    // Not a switch: the read can't go on as the user it began as, so that meeting is skipped as
-    // before, and the search doesn't fail.
-    const { fake, worker, switched } = await twoMeetings("renewal");
+  it("#332: with no switch, a 401 on the first meeting's chat renewed with a session naming no user stops the search: it returns what it found, stoppedBy \"account unknown\", and reads nothing more with that session", async () => {
+    // Not a switch, so the search doesn't fail (#329); but which account the renewed session
+    // reads as is unknown, so no other meeting's chat or transcript is read with it.
+    const { fake, worker, switched } = await twoMeetings(undefined, { at: "first chat", to: "nobody" });
     const r = await searchAll(worker);
     expect(switched()).toBe(false);
-    expect(r.skipped).toEqual([{ meeting: "Contoso review", reason: expect.stringMatching(CHANGED) }]);
-    expect((r.results as { meeting: string }[]).map((x) => x.meeting)).toEqual(["Contoso retro"]);
+    expect(r.stoppedBy).toBe("account unknown");
+    expect(r.results).toEqual([]);
+    expect(r.skipped).toBeUndefined();
+    // The meeting it stopped at wasn't searched: it counts with the older one.
+    expect(r.meetingsSearched).toBe(0);
+    expect(r.notSearched).toBe(2);
+    expect(r.note).toMatch(NAMELESS_NOTE);
+    expect(r.note).toMatch(/"Contoso review" and 1 older meeting with a transcript weren't searched/);
+    expect(meetingReads(fake, 0).map((q) => q.headers.authentication === NOBODY)).toEqual([false]);
+    expect(meeting2Reads(fake, 0)).toEqual([]);
+    expect(transcriptReads(fake, 0)).toEqual([]);
+    expect(fake.sent.map(tenantOf)).not.toContain("b");
+  });
+
+  it("#332: a separate read_messages renews the chat session with one naming no user while the first meeting's transcript is read: the search keeps the first meeting's matches and stops before the second", async () => {
+    const { fake, worker, switched, otherRead } = await twoMeetings(undefined, { at: "read_messages", to: "nobody" });
+    const r = await searchAll(worker);
+    expect(switched()).toBe(false);
+    // The other read made the renewal (and, read as a until then, refused the nameless session).
+    expect(await otherRead()).toMatchObject({ message: expect.stringMatching(CHANGED) });
+    expect(r.stoppedBy).toBe("account unknown");
+    expect((r.results as { meeting: string }[]).map((x) => x.meeting)).toEqual(["Contoso review"]);
+    expect(r.meetingsSearched).toBe(1);
+    expect(r.notSearched).toBe(1);
+    expect(r.note).toMatch(/names no user/);
+    expect(r.note).toMatch(/"Contoso retro" wasn't searched/);
+    expect(meeting2Reads(fake, 0)).toEqual([]);
+    expect(transcriptReads(fake, 0).map((q) => q.url.startsWith(TRANSCRIPT_URL_2))).toEqual([false]);
+    expect(fake.sent.filter((q) => q.headers.authentication === NOBODY).map(messagesOf)).toEqual([]);
+  });
+
+  it("#332: a 401 on the second meeting's chat renewed with a session naming no user: the first meeting's matches are kept and the second isn't searched", async () => {
+    const { fake, worker } = await twoMeetings(undefined, { at: "second chat", to: "nobody" });
+    const r = await searchAll(worker);
+    expect(r.stoppedBy).toBe("account unknown");
+    expect((r.results as { meeting: string }[]).map((x) => x.meeting)).toEqual(["Contoso review"]);
+    expect(r.meetingsSearched).toBe(1);
+    expect(r.notSearched).toBe(1);
+    expect(r.note).toMatch(/Stopped at "Contoso retro"/);
+    expect(r.note).toMatch(/"Contoso retro" wasn't searched/);
+    expect(meeting2Reads(fake, 0).map((q) => q.headers.authentication === NOBODY)).toEqual([false]);
+    expect(transcriptReads(fake, 0).map((q) => q.url.startsWith(TRANSCRIPT_URL_2))).toEqual([false]);
+  });
+
+  it("#332: searching again after the stop, with the chat session still naming no user, stops again before any meeting is read", async () => {
+    const { fake, worker } = await twoMeetings(undefined, { at: "first chat", to: "nobody" });
+    expect((await searchAll(worker)).stoppedBy).toBe("account unknown");
+    const again = fake.sent.length;
+    const r = await searchAll(worker);
+    expect(r.stoppedBy).toBe("account unknown");
+    expect(r.meetingsSearched).toBe(0);
+    expect(r.notSearched).toBe(2);
+    expect(r.results).toEqual([]);
+    expect(r.note).toMatch(NAMELESS_NOTE);
+    expect(meetingReads(fake, again)).toEqual([]);
+    expect(meeting2Reads(fake, again)).toEqual([]);
+    expect(transcriptReads(fake, again)).toEqual([]);
+  });
+
+  it("#332: no chat session when the list is read; once the first meeting's chat is read as a, a separate read_messages renews it with one naming no user: the search stops before the second meeting", async () => {
+    const { fake, worker, otherRead } = await twoMeetings(undefined, { at: "read_messages", to: "nobody" }, { chatLate: true });
+    const r = await searchAll(worker);
+    expect(await otherRead()).toMatchObject({ message: expect.stringMatching(CHANGED) });
+    expect(meetingReads(fake, 0).map(tenantOf)).toEqual(["a"]);
+    expect(r.stoppedBy).toBe("account unknown");
+    expect((r.results as { meeting: string }[]).map((x) => x.meeting)).toEqual(["Contoso review"]);
+    expect(r.meetingsSearched).toBe(1);
+    expect(r.notSearched).toBe(1);
+    expect(meeting2Reads(fake, 0)).toEqual([]);
+    expect(fake.sent.filter((q) => q.headers.authentication === NOBODY)).toEqual([]);
+  });
+
+  it("#332: a separate read_messages renews the chat session with one naming no user after the first meeting's chat is read and before its transcript is: the transcript isn't read, and is counted in transcriptsNotSearched", async () => {
+    const { fake, worker, otherRead } = await twoMeetings(undefined, { at: "read_messages in chat", to: "nobody" });
+    const r = await searchAll(worker);
+    expect(await otherRead()).toMatchObject({ message: expect.stringMatching(CHANGED) });
+    expect(meetingReads(fake, 0).map(tenantOf)).toEqual(["a"]);
+    expect(r.stoppedBy).toBe("account unknown");
+    expect(r.results).toEqual([]);
+    expect(r.meetingsSearched).toBe(1);
+    expect(r.transcriptsNotSearched).toBe(1);
+    expect(r.notSearched).toBe(1);
+    expect(r.note).toMatch(NAMELESS_NOTE);
+    expect(r.note).toMatch(/1 older transcript of "Contoso review" and 1 older meeting with a transcript weren't searched/);
+    expect(transcriptReads(fake, 0)).toEqual([]);
+    expect(meeting2Reads(fake, 0)).toEqual([]);
+  });
+
+  it("#332: a 401 renewed for the same user during search_transcripts across meetings: both meetings are searched, with no stoppedBy", async () => {
+    const { fake, worker } = await twoMeetings(undefined, { at: "first chat", to: "a" });
+    const r = await searchAll(worker);
+    expect(r.stoppedBy).toBeUndefined();
+    expect(r.meetingsSearched).toBe(2);
+    expect((r.results as { meeting: string }[]).map((x) => x.meeting)).toEqual(["Contoso review", "Contoso retro"]);
+    expect(r.skipped).toBeUndefined();
+    expect(r.note).toBeUndefined();
+    expect(meetingReads(fake, 0).map(accountOf)).toEqual(["a", "a"]);
+    expect(meeting2Reads(fake, 0).map((q) => q.headers.authentication)).toEqual([FRESH_A]);
+    expect(transcriptReads(fake, 0)).toHaveLength(2);
+  });
+
+  it("#332: a 401 renewed with tenant b's session during search_transcripts across meetings still fails the search as account changed, and nothing is read as b", async () => {
+    const { fake, worker } = await twoMeetings(undefined, { at: "first chat", to: "b" });
+    await expect(searchAll(worker)).rejects.toThrow(CHANGED);
+    expect(meeting2Reads(fake, 0)).toEqual([]);
+    expect(transcriptReads(fake, 0)).toEqual([]);
     expect(fake.sent.map(tenantOf)).not.toContain("b");
   });
 });

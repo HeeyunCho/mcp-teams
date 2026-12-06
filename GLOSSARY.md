@@ -101,3 +101,7 @@ _Avoid_: self chat, personal chat
 **Unsure account**:
 The state of the signed-in account when it isn't certain which account Teams shows: the previous account showed again within 30 s of a switch (its request ignored, or switching back). It lasts until that switch's 30 s are over; meanwhile sends are refused and reads go on, with a note.
 _Avoid_: ambiguous account, account conflict
+
+**Account-unknown stop**:
+A `search_transcripts` across meetings ending early, with `stoppedBy: "account unknown"`, because the signed-in account is known but Teams' chat session has a token that names no user, so which account that chat session reads as is unknown. It stops before the next meeting or transcript, keeps the matches found so far, and reads nothing more with that chat session; a meeting it stopped before counts as not searched. Not a switch: a switch fails the search.
+_Avoid_: unknown account, nameless session

@@ -3,6 +3,7 @@
 // the next older page) and a fake OneDrive holding each call's transcript.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BASES, createFakeChrome, loadWorker, openedSockets, reply, SHAREPOINT_ORIGIN, TEAMS_ORIGIN, type SentRequest, type WorkerResponse } from "../helpers/fakeChrome.js";
+import { fakeJwt } from "../helpers/jwt.js";
 import { until } from "../helpers/timing.js";
 
 /** Meeting chat n (1 = most recent). */
@@ -94,7 +95,7 @@ afterEach(() => {
 
 describe("meeting chat read once per call", () => {
   it("1.3: read_transcript and 3 continueFrom pages read the meeting chat once (one page set, not four)", async () => {
-    const fake = createFakeChrome({ services: { csa: csaWith(1), chatsvc: chatsvcWith(3), sharepoint } });
+    const fake = createFakeChrome({ namedSessions: true, services: { csa: csaWith(1), chatsvc: chatsvcWith(3), sharepoint } });
     const worker = await loadWorker(fake);
     let r = await worker.handlers.readTranscript({ meeting: meetingId(1), maxLength: 1000 });
     const lines = [r.transcript];
@@ -109,7 +110,7 @@ describe("meeting chat read once per call", () => {
   });
 
   it("1.3: search_transcripts(limit=5) over 20 meetings stops after the meeting that gives the 5th match", async () => {
-    const fake = createFakeChrome({ services: { csa: csaWith(50), chatsvc: chatsvcWith(1), sharepoint } });
+    const fake = createFakeChrome({ namedSessions: true, services: { csa: csaWith(50), chatsvc: chatsvcWith(1), sharepoint } });
     const worker = await loadWorker(fake);
     // Each meeting's transcript has 2 matching lines: meetings 1 and 2 give 4, meeting 3 the 5th.
     const r = await worker.handlers.searchTranscripts({ query: "budget", limit: 5, meetings: 20 });
@@ -131,7 +132,7 @@ describe("meeting chat read once per call", () => {
   it("2.1: a cancelled search_transcripts makes no further requests", async () => {
     // Each transcript takes a moment to load, so the cancel comes while the scan is under way.
     const slow = (req: SentRequest) => new Promise((r) => setTimeout(() => r(sharepoint(req)), 100));
-    const fake = createFakeChrome({ services: { csa: csaWith(10), chatsvc: chatsvcWith(1), sharepoint: slow } });
+    const fake = createFakeChrome({ namedSessions: true, services: { csa: csaWith(10), chatsvc: chatsvcWith(1), sharepoint: slow } });
     const worker = await loadWorker(fake);
     const replies: any[] = [];
     const done = worker.dispatch({ type: "request", id: "s1", method: "searchTranscripts", params: { query: "budget", meetings: 10, limit: 200 } }, (r) => replies.push(r));
@@ -145,7 +146,7 @@ describe("meeting chat read once per call", () => {
   });
 
   it("1.3: the same meeting under another chatsvc base is not served from the cache", async () => {
-    const fake = createFakeChrome({ services: { csa: csaWith(1), chatsvc: chatsvcWith(1), sharepoint } });
+    const fake = createFakeChrome({ namedSessions: true, services: { csa: csaWith(1), chatsvc: chatsvcWith(1), sharepoint } });
     const worker = await loadWorker(fake);
     await worker.handlers.getMeeting({ meeting: meetingId(1) });
     expect(meetingChatRequests(fake)).toHaveLength(1);
@@ -163,7 +164,7 @@ describe("meeting chat read once per call", () => {
   it("1.3: the cached meeting chat expires and is read again", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-10-01T10:00:00Z"));
-    const fake = createFakeChrome({ services: { csa: csaWith(1), chatsvc: chatsvcWith(2), sharepoint } });
+    const fake = createFakeChrome({ namedSessions: true, services: { csa: csaWith(1), chatsvc: chatsvcWith(2), sharepoint } });
     const worker = await loadWorker(fake);
     await worker.handlers.getMeeting({ meeting: meetingId(1) });
     await worker.handlers.getMeeting({ meeting: meetingId(1) });
@@ -205,7 +206,7 @@ describe("meeting chat read once per call", () => {
   it("1.3: a meeting chat that failed to load is not cached: the next call reads it again", async () => {
     let fail = true;
     const chatsvc = chatsvcWith(1);
-    const fake = createFakeChrome({ services: { csa: csaWith(1), sharepoint, chatsvc: (req) => (fail ? reply(500) : chatsvc(req)) } });
+    const fake = createFakeChrome({ namedSessions: true, services: { csa: csaWith(1), sharepoint, chatsvc: (req) => (fail ? reply(500) : chatsvc(req)) } });
     const worker = await loadWorker(fake);
     await expect(worker.handlers.getMeeting({ meeting: meetingId(1) })).rejects.toThrow();
     fail = false;
@@ -216,7 +217,7 @@ describe("meeting chat read once per call", () => {
   });
 
   it("1.3: the cache holds 50 meeting chats: a 51st evicts the oldest, which is read again", async () => {
-    const fake = createFakeChrome({ services: { csa: csaWith(51), chatsvc: chatsvcWith(1), sharepoint } });
+    const fake = createFakeChrome({ namedSessions: true, services: { csa: csaWith(51), chatsvc: chatsvcWith(1), sharepoint } });
     const worker = await loadWorker(fake);
     for (let n = 1; n <= 51; n++) await worker.handlers.getMeeting({ meeting: meetingId(n) });
     expect(meetingChatRequests(fake)).toHaveLength(51);
@@ -276,7 +277,7 @@ describe("#178: the transcript cache keeps only what the tools read, and counts 
 
   it("#178: a transcript whose response is over the 8 MB cap only by what isn't kept (events) is cached", async () => {
     const big = streamTranscript({ events: [{ id: "e1", eventType: "Started", userDisplayName: "x".repeat(9 * 1024 * 1024) }] });
-    const fake = createFakeChrome({ services: { csa: csaWith(1), chatsvc: chatsvcWith(1), sharepoint: () => big } });
+    const fake = createFakeChrome({ namedSessions: true, services: { csa: csaWith(1), chatsvc: chatsvcWith(1), sharepoint: () => big } });
     const worker = await loadWorker(fake);
     await worker.handlers.readTranscript({ meeting: meetingId(1) });
     await worker.handlers.readTranscript({ meeting: meetingId(1), from: "00:00:20" });
@@ -308,7 +309,7 @@ describe("3.4: the transcript cache is bounded by bytes", () => {
   const transcriptReadsOf = (fake: { sent: SentRequest[] }, n: number) => fake.sent.filter((r) => r.service === "sharepoint" && r.url.includes(`/items/i${n}/`)).length;
 
   it("3.4: after 20 transcripts of 1 MB, the first is read from OneDrive again (fewer than 50 entries, but over the byte cap)", async () => {
-    const fake = createFakeChrome({ services: { csa: csaWith(20), chatsvc: chatsvcWith(1), sharepoint: bigSharepoint(() => 1 * MB) } });
+    const fake = createFakeChrome({ namedSessions: true, services: { csa: csaWith(20), chatsvc: chatsvcWith(1), sharepoint: bigSharepoint(() => 1 * MB) } });
     const worker = await loadWorker(fake);
     for (let n = 1; n <= 20; n++) await worker.handlers.readTranscript({ meeting: meetingId(n), maxLength: 1000 });
     expect(fake.count("sharepoint")).toBe(20);
@@ -321,7 +322,7 @@ describe("3.4: the transcript cache is bounded by bytes", () => {
   });
 
   it("3.4: a transcript bigger than the cap is not cached: each read fetches it, and it pushes nothing out", async () => {
-    const fake = createFakeChrome({ services: { csa: csaWith(2), chatsvc: chatsvcWith(1), sharepoint: bigSharepoint((n) => (n === 1 ? 10 * MB : 10_000)) } });
+    const fake = createFakeChrome({ namedSessions: true, services: { csa: csaWith(2), chatsvc: chatsvcWith(1), sharepoint: bigSharepoint((n) => (n === 1 ? 10 * MB : 10_000)) } });
     const worker = await loadWorker(fake);
     await worker.handlers.readTranscript({ meeting: meetingId(2), maxLength: 1000 });
     const first = await worker.handlers.readTranscript({ meeting: meetingId(1), maxLength: 1000 });
@@ -339,7 +340,7 @@ describe("#179: one search_transcripts call makes a bounded number of Teams requ
 
   it("#179: 50 meetings, each a long chat with a transcript, take at most 100 requests, and the result says the search stopped early", async () => {
     // Each meeting chat is 20 short pages (as Teams may send them), the call on the newest.
-    const fake = createFakeChrome({ services: { csa: csaWith(50), chatsvc: chatsvcWith(20), sharepoint } });
+    const fake = createFakeChrome({ namedSessions: true, services: { csa: csaWith(50), chatsvc: chatsvcWith(20), sharepoint } });
     const worker = await loadWorker(fake);
     const r = await worker.handlers.searchTranscripts({ query: "budget", meetings: 50, limit: 200 });
     // Before #179: 1,050 (50 chats × 20 pages, and 50 transcripts).
@@ -353,7 +354,7 @@ describe("#179: one search_transcripts call makes a bounded number of Teams requ
   });
 
   it("#179: a meeting chat longer than 5 pages is read to 5 pages, and the result names it as cut", async () => {
-    const fake = createFakeChrome({ services: { csa: csaWith(2), chatsvc: chatsvcWith(8), sharepoint } });
+    const fake = createFakeChrome({ namedSessions: true, services: { csa: csaWith(2), chatsvc: chatsvcWith(8), sharepoint } });
     const worker = await loadWorker(fake);
     const r = await worker.handlers.searchTranscripts({ query: "budget", meetings: 2 });
     expect(chatRequestsOf(fake, 1)).toHaveLength(5);
@@ -365,7 +366,7 @@ describe("#179: one search_transcripts call makes a bounded number of Teams requ
   });
 
   it("#179: a chat that fits in 5 pages is not reported as cut", async () => {
-    const fake = createFakeChrome({ services: { csa: csaWith(1), chatsvc: chatsvcWith(5), sharepoint } });
+    const fake = createFakeChrome({ namedSessions: true, services: { csa: csaWith(1), chatsvc: chatsvcWith(5), sharepoint } });
     const worker = await loadWorker(fake);
     const r = await worker.handlers.searchTranscripts({ query: "budget", meetings: 1 });
     expect(chatRequestsOf(fake, 1)).toHaveLength(5);
@@ -401,7 +402,7 @@ describe("#179: one search_transcripts call makes a bounded number of Teams requ
       else res.messages = notes(page, PER_PAGE);
       return res;
     };
-    const fake = createFakeChrome({ services: { csa: csaWith(1), chatsvc: bigPages, sharepoint } });
+    const fake = createFakeChrome({ namedSessions: true, services: { csa: csaWith(1), chatsvc: bigPages, sharepoint } });
     const worker = await loadWorker(fake);
     const r = await worker.handlers.searchTranscripts({ query: "budget", meeting: meetingId(1) });
     expect(chatRequestsOf(fake, 1)).toHaveLength(8);
@@ -414,7 +415,7 @@ describe("#179: one search_transcripts call makes a bounded number of Teams requ
   });
 
   it("#179: get_meeting after a search reads the whole chat again: a chat the search cut short isn't served from the cache", async () => {
-    const fake = createFakeChrome({ services: { csa: csaWith(1), chatsvc: withOlderCall(), sharepoint } });
+    const fake = createFakeChrome({ namedSessions: true, services: { csa: csaWith(1), chatsvc: withOlderCall(), sharepoint } });
     const worker = await loadWorker(fake);
     await worker.handlers.searchTranscripts({ query: "budget", meetings: 1 });
     expect(chatRequestsOf(fake, 1)).toHaveLength(5);
@@ -427,7 +428,7 @@ describe("#179: one search_transcripts call makes a bounded number of Teams requ
   });
 
   it("#179: a search of one named meeting reads its whole chat, and finds the older call's transcript", async () => {
-    const fake = createFakeChrome({ services: { csa: csaWith(1), chatsvc: withOlderCall(), sharepoint } });
+    const fake = createFakeChrome({ namedSessions: true, services: { csa: csaWith(1), chatsvc: withOlderCall(), sharepoint } });
     const worker = await loadWorker(fake);
     const r = await worker.handlers.searchTranscripts({ query: "budget", meeting: meetingId(1) });
     expect(chatRequestsOf(fake, 1)).toHaveLength(8);
@@ -436,7 +437,7 @@ describe("#179: one search_transcripts call makes a bounded number of Teams requ
   });
 
   it("#179: a second search within a minute reads only what the first didn't: cached chats and transcripts cost no requests", async () => {
-    const fake = createFakeChrome({ services: { csa: csaWith(20), chatsvc: chatsvcWith(20), sharepoint } });
+    const fake = createFakeChrome({ namedSessions: true, services: { csa: csaWith(20), chatsvc: chatsvcWith(20), sharepoint } });
     const worker = await loadWorker(fake);
     const first = await worker.handlers.searchTranscripts({ query: "budget", meetings: 20, limit: 200 });
     expect(first.stoppedBy).toBe("budget");
@@ -452,7 +453,7 @@ describe("#179: one search_transcripts call makes a bounded number of Teams requ
     const calls = Array.from({ length: 120 }, (_, i) => 101 + i);
     const chatsvc = (req: SentRequest) =>
       /\/conversations\/[^/]*meeting_contoso-001[^/]*\/messages/.test(req.path) ? { messages: calls.flatMap((n) => callMessages(n)), _metadata: {} } : undefined;
-    const fake = createFakeChrome({ services: { csa: csaWith(1), chatsvc, sharepoint } });
+    const fake = createFakeChrome({ namedSessions: true, services: { csa: csaWith(1), chatsvc, sharepoint } });
     const worker = await loadWorker(fake);
     const r = await worker.handlers.searchTranscripts({ query: "budget", meeting: meetingId(1), limit: 200 });
     expect(meetingChatRequests(fake)).toHaveLength(1);
@@ -465,18 +466,21 @@ describe("#179: one search_transcripts call makes a bounded number of Teams requ
     expect(r.note).toBeUndefined();
   });
 
-  it("#241: a search of one named meeting that Teams throttles past its deadline answers in time, with the matches it read and how many transcripts weren't", async () => {
+  it.each([
+    [10, "7 older transcripts of \"Contoso review 1\" weren't searched. To search them,"],
+    [4, "1 older transcript of \"Contoso review 1\" wasn't searched. To search it,"],
+  ])("#241: a search of one named meeting (%i calls) that Teams throttles past its deadline answers in time, with the matches it read and how many transcripts weren't", async (callCount, noteText) => {
     // The clock stands still: a gate a 429 shut stays shut until the test moves the clock on.
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-10-01T10:00:00Z"));
     // One page holding 10 calls (callIds 101-110), each with its own transcript. Read newest
     // first: the newest 3 (101, 102, 103) come back, then OneDrive throttles every read for 1 s.
-    const calls = Array.from({ length: 10 }, (_, i) => 101 + i);
+    const calls = Array.from({ length: callCount }, (_, i) => 101 + i);
     const chatsvc = (req: SentRequest) =>
       /\/conversations\/[^/]*meeting_contoso-001[^/]*\/messages/.test(req.path) ? { messages: calls.flatMap((n) => callMessages(n)), _metadata: {} } : undefined;
     let served = 0;
     const throttling = (req: SentRequest) => (++served <= 3 ? sharepoint(req) : reply(429, { message: "Too many requests" }, { headers: { "retry-after": "1" } }));
-    const fake = createFakeChrome({ services: { csa: csaWith(1), chatsvc, sharepoint: throttling } });
+    const fake = createFakeChrome({ namedSessions: true, services: { csa: csaWith(1), chatsvc, sharepoint: throttling } });
     const worker = await loadWorker(fake);
     const start = Date.now();
     const deadline = start + 12_000; // as the bridge sends it: when the server stops waiting
@@ -507,15 +511,15 @@ describe("#179: one search_transcripts call makes a bounded number of Teams requ
     expect(r.matches).toBe(6);
     // The 4th (read twice, throttled both times) and the 6 older ones weren't searched, and nothing more was sent.
     expect(fake.count("sharepoint")).toBe(5);
-    expect(r.transcriptsNotSearched).toBe(7);
+    expect(r.transcriptsNotSearched).toBe(callCount - 3);
     expect(r.stoppedBy).toBe("time");
-    expect(r.note).toMatch(/7 older transcripts of "Contoso review 1" weren't searched/);
+    expect(r.note).toContain(noteText);
     expect(r.note).toMatch(/throttled/);
     expect(r.skipped).toBeUndefined();
   }, 15_000);
 
   it("#179: a chat cut short says how many pages were read: 20 when get_meeting read it before the search, not 5", async () => {
-    const fake = createFakeChrome({ services: { csa: csaWith(1), chatsvc: chatsvcWith(25), sharepoint } });
+    const fake = createFakeChrome({ namedSessions: true, services: { csa: csaWith(1), chatsvc: chatsvcWith(25), sharepoint } });
     const worker = await loadWorker(fake);
     await worker.handlers.getMeeting({ meeting: meetingId(1) });
     expect(chatRequestsOf(fake, 1)).toHaveLength(20);
@@ -524,5 +528,66 @@ describe("#179: one search_transcripts call makes a bounded number of Teams requ
     expect(r.chatsCut).toEqual(["Contoso review 1"]);
     expect(r.note).toMatch(/newest 20 pages/);
     expect(r.note).not.toMatch(/newest 5 pages/);
+  });
+});
+
+describe("#332 review: what wasn't searched is said in the singular for one", () => {
+  it("#332: a search stopped at limit with one older meeting left says it wasn't searched", async () => {
+    const fake = createFakeChrome({ namedSessions: true, services: { csa: csaWith(2), chatsvc: chatsvcWith(1), sharepoint } });
+    const worker = await loadWorker(fake);
+    const r = await worker.handlers.searchTranscripts({ query: "budget", limit: 2, meetings: 2 });
+    expect(r.stoppedBy).toBe("limit");
+    expect(r.notSearched).toBe(1);
+    expect(r.note).toContain("Stopped at limit: 1 older meeting with a transcript wasn't searched. Raise limit to search it.");
+  });
+
+  it("#332: a search stopped at the request budget with one older meeting left says it wasn't searched", async () => {
+    // 6 requests a meeting (5 chat pages and a transcript): after 16, 4 are left, too few for the 17th.
+    const fake = createFakeChrome({ namedSessions: true, services: { csa: csaWith(17), chatsvc: chatsvcWith(20), sharepoint } });
+    const worker = await loadWorker(fake);
+    const r = await worker.handlers.searchTranscripts({ query: "budget", meetings: 17, limit: 200 });
+    expect(r.stoppedBy).toBe("budget");
+    expect(r.meetingsSearched).toBe(16);
+    expect(r.notSearched).toBe(1);
+    expect(r.note).toContain("the most one search across meetings makes: 1 older meeting with a transcript wasn't searched. To search it,");
+  });
+});
+
+describe("#332 review: a renewal to a user, when no user was known, isn't an account-unknown stop", () => {
+  it("#332: sessions naming no user at the start (no account known), and a 401 on the first meeting's chat renewed with one naming a user: the meeting is read again with it, and both are searched", async () => {
+    const OID = "00000000-0000-4000-8000-0000000000d1";
+    const NAMED = `skypetoken=${fakeJwt({ skypeid: `orgid:${OID}`, rgn: "emea" })}`;
+    let renewed = false;
+    const fake = createFakeChrome({
+      services: {
+        csa: csaWith(2),
+        sharepoint,
+        chatsvc: async (req: SentRequest) => {
+          if (!renewed && decodeURIComponent(req.path).includes(meetingId(1))) {
+            renewed = true;
+            await fake.fire("beforeSendHeaders", {
+              url: `${BASES.chatsvc}/v1/users/ME/conversations?view=msnp24Equivalent`,
+              initiator: TEAMS_ORIGIN,
+              requestHeaders: [{ name: "Authentication", value: NAMED }],
+            });
+            fake.session.set("capture:chatsvc", { ...(fake.session.get("capture:chatsvc") as object), at: Date.now() + 60_000 });
+            return reply(401);
+          }
+          return chatsvcWith(1)(req);
+        },
+      },
+    });
+    // The fake's sessions name no user ("Bearer fake"), and no account is known yet either.
+    fake.session.delete("oid");
+    const worker = await loadWorker(fake);
+    worker.registerListeners();
+    const r = await worker.handlers.searchTranscripts({ query: "budget", meetings: 2 });
+    expect(renewed).toBe(true);
+    expect(r.stoppedBy).toBeUndefined();
+    expect(r.skipped).toBeUndefined();
+    expect(r.meetingsSearched).toBe(2);
+    expect(r.results.map((x: { id: string }) => x.id)).toEqual([meetingId(1), meetingId(2)]);
+    // Meeting 1: the refused page, then a read with the renewed session.
+    expect(chatRequestsOf(fake, 1).map((q) => q.headers.authentication === NAMED)).toEqual([false, true]);
   });
 });

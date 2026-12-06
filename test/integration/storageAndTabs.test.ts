@@ -112,7 +112,7 @@ async function countsOf(fake: FakeChrome, run: () => Promise<any>) {
 
 /** A worker whose own Teams requests go through its webRequest listeners, as in Chrome. */
 async function chromeLikeWorker(options: Parameters<typeof createFakeChrome>[0] = {}) {
-  const fake = createFakeChrome({ services, seesOwnRequests: true, ...options });
+  const fake = createFakeChrome({ services, seesOwnRequests: true, namedSessions: true, ...options });
   const worker = await loadWorker(fake);
   worker.registerListeners();
   return { fake, worker };
