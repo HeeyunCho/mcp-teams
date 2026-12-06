@@ -625,8 +625,9 @@ async function userTeamsTabs(tabs) {
 }
 
 /**
- * The Teams tab to run requests in: an awake one on the origin of the service's capture, else an
- * awake one on Teams' other origin, else one on the capture's origin, else any (#35). With
+ * The Teams tab to run requests in: one on the origin of the service's capture (else any), a
+ * loaded and awake one first, then one still loading. Only when every tab on the capture's origin
+ * is asleep (discarded) does an awake one on Teams' other origin come before them (#35). With
  * only the helper open, it opens one as with none (the helper is about to close), except for a
  * call that requireTeamsTab checked: that one fails as it would have with none open (#280).
  */
@@ -636,9 +637,12 @@ async function findTeamsTab(origin, ctx = null) {
   if (!tabs.length) return knownTab(ctx, await openTeamsTab());
   const sameOrigin = tabs.filter((t) => origin && t.url?.startsWith(origin));
   const pool = sameOrigin.length ? sameOrigin : tabs;
-  const ready = (t) => !t.discarded && t.status === "complete";
-  // An awake tab on Teams' other origin before a sleeping one on the capture's (#35).
-  return pool.find(ready) ?? tabs.find(ready) ?? pool[0];
+  const awake = (t) => !t.discarded;
+  const ready = (t) => awake(t) && t.status === "complete";
+  // Teams' other origin only when every tab on the capture's is asleep (#35): one still loading
+  // there is waited for (sendTo, or it calls its services by itself).
+  const other = pool.every((t) => t.discarded) ? (tabs.find(ready) ?? tabs.find(awake)) : undefined;
+  return pool.find(ready) ?? other ?? pool.find(awake) ?? pool[0];
 }
 
 const NO_TEAMS_TAB = "There is no Teams tab open. Open Teams in your browser, sign in, then try again.";
