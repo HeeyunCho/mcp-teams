@@ -197,7 +197,8 @@ const captureFilter = {
 /**
  * Which endpoints Teams uses for meetings, recaps and files is not documented, so we log
  * the calls the Teams tab makes (method, host, path, header *names*, auth scheme) for the
- * api_traffic tool. Kept in chrome.storage.session, so a browser restart clears it.
+ * api_traffic tool. Kept in chrome.storage.session, so a browser restart clears it (unless a recording
+ * window is still open then, see below).
  * Recorded only while api_traffic turned recording on (record: true), for at most
  * TRAFFIC_RECORD_MS; when it ends is kept in chrome.storage.session too, so it survives a
  * restart of this worker. While the window is open, both are also kept in chrome.storage.local
