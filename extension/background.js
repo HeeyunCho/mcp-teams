@@ -3421,13 +3421,12 @@ export function hubTurn(id, send) {
     },
     takeAgain() {
       if (held) return Promise.resolve();
-      if (!back) {
-        let resume;
-        const promise = new Promise((resolve) => (resume = resolve));
-        back = { promise, resume };
-        send({ type: "gate-open", id });
-      }
-      return back.promise;
+      if (back) return back.promise;
+      let resume;
+      const promise = new Promise((resolve) => (resume = resolve));
+      back = { promise, resume };
+      send({ type: "gate-open", id }); // the turn may come back before send returns
+      return promise;
     },
     given() {
       if (!back) return;

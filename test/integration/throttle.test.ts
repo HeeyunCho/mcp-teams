@@ -386,6 +386,16 @@ describe("#35 Q2: one request's hub turn is handed out once (hubTurn)", () => {
     expect(goneOn).toEqual(["first", "second"]);
   });
 
+  it("#35 Q2: a turn the hub gives back before the ask has returned (a synchronous send) still lets it go on", async () => {
+    const worker = await loadWorker(createFakeChrome());
+    const turn = worker.hubTurn("r1", (m) => m.type === "gate-open" && turn.given());
+    turn.giveBack();
+    let goneOn = false;
+    void turn.takeAgain().then(() => (goneOn = true));
+    await settle();
+    expect(goneOn).toBe(true);
+  });
+
   it("#35 Q2: takeAgain while it still holds its turn asks for none and goes on at once", async () => {
     const { sent, turn } = await turnFor();
     let goneOn = false;
