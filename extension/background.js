@@ -3178,16 +3178,16 @@ async function tellProfile() {
 
 /**
  * How this worker started, as its hello says it (#349): "fresh" when chrome.storage.session held no
- * LOAD_MARKER_KEY (an extension reload, an install or update, or a browser start, which all clear it;
- * the worker can't tell them apart), "restart" when it did (Chrome stopped an idle worker and started
- * it again in the same browser session). Read, and the marker set, once per worker before its first
+ * LOAD_MARKER_KEY (an extension reload, an install or update, disabling and re-enabling it, or a
+ * browser start, which all clear it; the worker can't tell them apart), "restart" when it did (Chrome
+ * stopped an idle worker and started it again in the same browser session). Read, and the marker set, once per worker before its first
  * hello: every connect awaits it, so a reconnect later in the same worker says the same. null when
  * chrome.storage.session failed: the hello then leaves load out. Informational: the server only logs it.
  */
 const LOAD_MARKER_KEY = "workerLoaded";
-let loadRun = null;
+let loadOnce = null;
 function workerLoad() {
-  return (loadRun ??= (async () => {
+  return (loadOnce ??= (async () => {
     if ((await chrome.storage.session.get(LOAD_MARKER_KEY))[LOAD_MARKER_KEY]) return "restart";
     await chrome.storage.session.set({ [LOAD_MARKER_KEY]: true });
     return "fresh";

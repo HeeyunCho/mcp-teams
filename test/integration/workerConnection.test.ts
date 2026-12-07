@@ -344,13 +344,6 @@ describe("worker connection", () => {
   });
 });
 
-/**
- * #41, #186 item 6 (the worker's side): a request that gave its hub turn back at a throttle gate
- * (#35) asks for it again once the gate opens (gate-open) and waits for the hub's turn. When its
- * connection drops then, no turn can come: the request must end at once, not wait for ever. What
- * shows it ended: a request still running holds off the reload into a newer version on disk
- * (#111), so a request that waited for ever would hold it off for ever.
- */
 describe("#349: the hello says whether the worker started after a load of the extension or restarted", () => {
   const loads = (hub: { received: any[] }) => hub.received.filter((m) => m.type === "hello").map((m) => m.load);
   /** The worker starts as the browser starts it, and says hello to `hub`; resolves once `hub` has `n` hellos. */
@@ -398,6 +391,13 @@ describe("#349: the hello says whether the worker started after a load of the ex
   });
 });
 
+/**
+ * #41, #186 item 6 (the worker's side): a request that gave its hub turn back at a throttle gate
+ * (#35) asks for it again once the gate opens (gate-open) and waits for the hub's turn. When its
+ * connection drops then, no turn can come: the request must end at once, not wait for ever. What
+ * shows it ended: a request still running holds off the reload into a newer version on disk
+ * (#111), so a request that waited for ever would hold it off for ever.
+ */
 describe("#41: a request waiting for its turn back when its connection drops (#186)", () => {
   const [major, minor, patch] = EXTENSION_VERSION.split(".").map(Number);
 
