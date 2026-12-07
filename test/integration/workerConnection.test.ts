@@ -351,6 +351,53 @@ describe("worker connection", () => {
  * shows it ended: a request still running holds off the reload into a newer version on disk
  * (#111), so a request that waited for ever would hold it off for ever.
  */
+describe("#349: the hello says whether the worker started after a load of the extension or restarted", () => {
+  const loads = (hub: { received: any[] }) => hub.received.filter((m) => m.type === "hello").map((m) => m.load);
+  /** The worker starts as the browser starts it, and says hello to `hub`; resolves once `hub` has `n` hellos. */
+  const start = async (fake: ReturnType<typeof createFakeChrome>, hub: { received: any[] }, n: number) => {
+    const worker = await loadWorker(fake);
+    worker.registerListeners();
+    vi.stubGlobal("WebSocket", NativeWebSocket);
+    for (const l of fake.chrome.runtime.onStartup.listeners) l();
+    await until(() => loads(hub).length >= n, 3_000, `hello ${n}`);
+    return worker;
+  };
+  /** Chrome stops `worker` (its socket closes with it); `then` changes chrome.storage as a reload or a plain stop does. */
+  const stop = (worker: Worker, then: () => void) => {
+    worker.stopReconnecting();
+    for (const c of wss?.clients ?? []) c.terminate();
+    then();
+  };
+
+  it("a worker whose session storage has no marker (an extension reload, install or update, or a browser start) says load: fresh", async () => {
+    const hub = await scriptedHub([]);
+    const fake = createFakeChrome({ local: { token: TOKEN, port: hub.port } });
+    await start(fake, hub, 1);
+    expect(loads(hub)).toEqual(["fresh"]);
+  });
+
+  it("a worker Chrome stopped and started again in the same browser session says load: restart; after a reload of the extension, fresh again", async () => {
+    const hub = await scriptedHub([]);
+    const fake = createFakeChrome({ local: { token: TOKEN, port: hub.port } });
+    const first = await start(fake, hub, 1);
+    stop(first, () => fake.stopWorker());
+    const second = await start(fake, hub, 2);
+    stop(second, () => fake.reloadExtension());
+    await start(fake, hub, 3);
+    expect(loads(hub)).toEqual(["fresh", "restart", "fresh"]);
+  });
+
+  it("a reconnect later in the same worker keeps the worker's value", async () => {
+    const hub = await scriptedHub([]);
+    const fake = createFakeChrome({ local: { token: TOKEN, port: hub.port } });
+    await start(fake, hub, 1);
+    await vi.waitFor(async () => expect(await fake.pageMessage("popup.html", { type: "popup:status" })).toMatchObject({ state: "connected" }), { timeout: 3_000 });
+    void fake.pageMessage("popup.html", { type: "popup:reconnect" });
+    await until(() => loads(hub).length >= 2, 3_000, "the second hello");
+    expect(loads(hub)).toEqual(["fresh", "fresh"]);
+  });
+});
+
 describe("#41: a request waiting for its turn back when its connection drops (#186)", () => {
   const [major, minor, patch] = EXTENSION_VERSION.split(".").map(Number);
 
