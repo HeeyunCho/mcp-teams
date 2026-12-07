@@ -73,7 +73,7 @@ A protocol behaviour the extension declares in its hello (`cancelSend`, `sizeChe
 _Avoid_: capability flag, minimum version
 
 **Worker load**:
-How the extension's service worker started, as its hello says it (`load`) and server.log logs it: `fresh` when `chrome.storage.session` was empty (a reload of the extension, an install or update, or a browser start, which the worker can't tell apart), `restart` when the browser stopped an idle worker and started it again in the same session. Informational: the server never checks it.
+How the extension's service worker started, as its hello says it (`load`) and server.log logs it: `fresh` when `chrome.storage.session` was empty (a reload of the extension, an install or update, disabling and re-enabling it, or a browser start, which the worker can't tell apart), `restart` when the browser stopped an idle worker and started it again in the same session. Informational: the server never checks it, so it has no extension feature (ADR 0003).
 _Avoid_: reload (for `restart`), cold start
 
 **Sideloaded copy**:
