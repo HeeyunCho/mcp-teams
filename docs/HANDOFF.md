@@ -1,5 +1,25 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-07, Mac, evening: 0.3.120 released with #353; server.log shows load=)
+
+`main` = `4a5ee22` (`chore(release): v0.3.120 (extension 1.9.0)`). The Mac runs **0.3.120** with extension **1.9.0**. No PR is open except this handoff's. Every agent worktree and PR branch is removed.
+
+**Done this session:**
+- **#353 merged (`11df9fa`), closes #349:** the extension's hello says `load: "fresh" | "restart"`, and `server.log`'s `extension-connected` line logs it (details in the section below).
+- **Release 0.3.120 / extension 1.9.0** (`4a5ee22`), cut by `version.yml` (level=auto). npm shows 0.3.120. `npm i -g mcp-teams@latest` installed it on the Mac. The manager restarted `teams` at 18:50:14Z ("launch target changed"). `server.log` then showed 1.8.0 connecting first, and 1.9.0 connecting after it reloaded itself:
+  `extension-connected v=0.3.120 role=hub ext=1.9.0 transport=websocket load=fresh`
+  `fresh` is expected after an update's reload. A later reconnect from the same worker would say `load=restart`.
+- **#335 closed:** 0 unnamed of 11 tokens across both live runs. No option (c) for #332, and #341's stop stays as is. Reopen if a real search across meetings ever stops with `stoppedBy: "account unknown"`.
+- **The plan page** (https://claude.ai/artifact/QXUe8YVbUny9n62UdHkZ3a) shows #335, #345 and #349 closed and 0.3.120 released.
+
+**Next:**
+1. **The Windows PC update** to 0.3.120 / 1.9.0 (the checkout `C:\Orca_Project\mcp-teams`). Steps are in the 2026-12-06 section below, with 0.3.120 / 1.9.0 in place of 0.3.118 / 1.7.0. Then also check that `server.log` has an `extension-connected` line ending in `load=fresh` or `load=restart`.
+2. **Triage the new issues:** #352 (Hub health: `teamsTabs=0`, no captured session on the Hub PC, 0.3.119), #350 (`find_people` finds no one for the signed-in user's own name) and #338 (csa list calls hang 64 s with "team list session is not available").
+
+**Waiting on the maintainer:** the Windows PC update; the live look at editing in the send window (#319); #217's web store check on a clean profile.
+
+**Suggested skills:** `teams:troubleshoot` (the Windows update, #352), `diagnosing-bugs` (#338), `tdd` for any fix, `code-review` (fresh, never by the author) before a merge.
+
 ## Resume here (session of 2026-12-07, Mac: #348 and #353 merged; 0.3.119 released; #335 closed)
 
 `main` = `11df9fa` (Merge #353). The last release is **0.3.119** with extension **1.8.0**, and the Mac runs it. Unreleased on `main`: #353, which changes the extension (`feat(extension)`), so the next release is extension **1.9.0**. No PR is open except this handoff's, and every agent worktree and PR branch is removed.
