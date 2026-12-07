@@ -1438,7 +1438,9 @@ export class ExtensionBridge {
     this.sockets.set(ws, info);
     this.accepted.add(ws);
     // Every connect, also a reconnect that leaves the count as it was; the version for skew (#96, #111).
-    this.report("extension-connected", { ext: logVersion(info.version), transport });
+    // #349: how its worker started (fresh: a reload, install, update or browser start; restart: a worker restart); only these two words.
+    const load = msg.load === "fresh" || msg.load === "restart" ? msg.load : undefined;
+    this.report("extension-connected", { ext: logVersion(info.version), transport, ...(load ? { load } : {}) });
     // heartbeatMs: this hub sends {type:"ping"} that often; the extension reconnects when they stop.
     ws.send(
       JSON.stringify({ type: "welcome", serverVersion: this.serverVersion, heartbeatMs: this.opts.keepAliveMs, capabilities: this.capabilities, ...welcome }),
