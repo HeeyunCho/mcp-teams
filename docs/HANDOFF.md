@@ -1,5 +1,23 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-07, Windows: sending to self without a click checked, live)
+
+`main` = `6257331` (release **0.3.119**, extension **1.8.0**). Since the section below: #345 is closed by #348 (an api_traffic recording now survives an extension reload), and 0.3.119 shipped it. There are no open PRs from this session and no edits in the working tree.
+
+**Checked this session (no code changed):** the maintainer asked whether a message to themselves goes out without a confirmation click. It does, by two paths:
+- `send_to_self` never shows the window: `src/tools.ts` (`send_to_self`) and `extension/background.js` (`sendToSelf`), which posts only to `48:notes` and ignores any other target in the request.
+- `send_message` to yourself skips the window only when the address is in `autoSendTo` in `~/.mcp-teams/config.json`. On this Windows machine that list holds the maintainer's own address. The extension decides this itself (`sendsToMeAlone`, `isMeAlone` in `background.js`); everyone else, groups, channels, meetings and a name (not an email) still get the window.
+- `test/integration/sendToSelf.test.ts` and `autoSend.test.ts`: 48 passed on Windows.
+- Live: one `send_to_self` test note was posted, and `read_messages` on `48:notes` showed it with the same id (`1796652095021`) and time (`2026-12-07T14:01:35.021Z`). Nothing else was sent.
+
+**Seen in passing:** the maintainer's hourly hub-check note in `48:notes` (14:48 CET) reported the `naverworks` MCP server timing out twice. That isn't mcp-teams, but the maintainer may ask about it.
+
+**Next (unchanged from below unless the maintainer says otherwise):**
+1. Rerun #335's live check (open; needs the maintainer's OK), now on 1.8.0, ideally through one 401 renewal.
+2. Anything sent to Teams other than a note to self still needs the maintainer's click or request: don't use `send_message` to other people unasked.
+
+**Suggested skills:** `superpowers:verification-before-completion` before saying anything works; `diagnosing-bugs` (or `superpowers:systematic-debugging`) if a send or a recording misbehaves; `tdd` for any fix; `code-review` before a PR is merged; `oh-my-claudecode:release` only when the maintainer asks for a release.
+
 ## Resume here (session of 2026-12-06, Mac, later: #35 done with #344 and #346; #345 diagnosed)
 
 `main` = `624a3e4` (Merge #346). The last release is still **0.3.118** with extension **1.7.0**, and the Mac runs it. Unreleased on `main`: #344 and #346, both of which change the extension, so the next release bumps it.
