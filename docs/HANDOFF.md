@@ -1,5 +1,24 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-07, Mac: #348 and #353 merged; 0.3.119 released; #335 closed)
+
+`main` = `11df9fa` (Merge #353). The last release is **0.3.119** with extension **1.8.0**, and the Mac runs it. Unreleased on `main`: #353, which changes the extension (`feat(extension)`), so the next release is extension **1.9.0**. No PR is open except this handoff's, and every agent worktree and PR branch is removed.
+
+**Merged this session:**
+- **#348 (`fee42fd`), closes #345:** while an `api_traffic` recording window is open, its end time, its log and the `tokenUsers` counts (counts only, never the token digests) are kept in `chrome.storage.local`. They come back after an extension reload or a browser start, and are removed when the window ends, on `record: false`, on `clear: true` or on an account switch. `api_traffic` reports `restartedDuringWindow: { at, restored }`. The log is now saved at most once per 500 ms. On disk the log keeps raw paths, which can carry ids; README's Security note says so. Reviewed fresh twice, with no blockers.
+- **Release 0.3.119 / extension 1.8.0** (`6257331`), cut by `version.yml` (level=auto). `npm i -g mcp-teams@latest` installed it on the Mac. The manager restarted `teams` at 06:05:55Z ("launch target changed"), and 1.8.0 connected at 06:06:01Z.
+- **#353 (`11df9fa`), closes #349:** the extension's hello says `load: "fresh" | "restart"`, decided by a `workerLoaded` marker in `chrome.storage.session`. `fresh` means a reload, install or update, disable and re-enable, or a browser start; `restart` means a worker restart. `server.log`'s `extension-connected` line reads `load=fresh` or `load=restart`. Only those two words are logged, and an older extension logs nothing. There is no feature string: ADR 0003's exemption now covers additive, informational fields the server never checks. Reviewed fresh, with no blockers; its nits are fixed.
+
+**#335, closed:** the full rerun ran 2026-12-07, 16:57:46Z to 17:27:46Z, on 1.8.0, with no restart during the window. `tokenUsers`: chatsvc, csa and substrate 1 named each, mt 2 named, and 0 unnamed everywhere. No 401 was seen. Across both runs, 0 of 11 tokens were unnamed. Decision: no option (c) for #332, and #341's stop stays as is. Reopen #335 if a real search across meetings ever stops with `stoppedBy: "account unknown"`; a chatsvc renewal through a 401 hasn't been seen live yet.
+
+**Next:**
+1. A release when the maintainer wants one (ask first): 0.3.120 with extension 1.9.0, carrying #353. Then `npm i -g mcp-teams@latest` on the Mac and check `manager.log`. After that, `server.log` should show `load=` on connect.
+2. The Windows PC update to the latest release (steps in the 2026-12-06 section below).
+
+**Waiting on the maintainer:** the release OK; the Windows PC update; the live look at editing in the send window (#319); #217's web store check on a clean profile.
+
+**Suggested skills:** `tdd` for any fix, `code-review` (fresh, never by the author) before a merge, `teams:troubleshoot` if the update or a reload goes wrong.
+
 ## Resume here (session of 2026-12-07, Windows: sending to self without a click checked, live)
 
 `main` = `6257331` (release **0.3.119**, extension **1.8.0**). Since the section below: #345 is closed by #348 (an api_traffic recording now survives an extension reload), and 0.3.119 shipped it. There are no open PRs from this session and no edits in the working tree.
