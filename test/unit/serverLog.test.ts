@@ -300,6 +300,20 @@ describe("#143 review: connects, handshakes and drops", () => {
     ]);
   });
 
+  it("#349: logs load=fresh or load=restart on a connect, and no load for any other value", () => {
+    const { log, lines } = setup();
+    log.bridge("extension-connected", { ext: "1.8.0", transport: "native", load: "fresh" });
+    log.bridge("extension-connected", { ext: "1.8.0", transport: "native", load: "restart" });
+    log.bridge("extension-connected", { ext: "1.8.0", transport: "native", load: "reloaded" });
+    log.bridge("extension-connected", { ext: "1.8.0", transport: "native" });
+    expect(events(lines)).toEqual([
+      "extension-connected v=0.3.62 role=none ext=1.8.0 transport=native load=fresh",
+      "extension-connected v=0.3.62 role=none ext=1.8.0 transport=native load=restart",
+      "extension-connected v=0.3.62 role=none ext=1.8.0 transport=native",
+      "extension-connected v=0.3.62 role=none ext=1.8.0 transport=native",
+    ]);
+  });
+
   it("logs a refused handshake, and the same refusal again only after something connected", () => {
     const { log, lines } = setup();
     log.bridge("handshake-closed", { code: 4401, via: "tcp" });

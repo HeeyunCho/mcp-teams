@@ -148,7 +148,7 @@ describe("#123: the worker connects to the native host first, and falls back to 
     expect(openedSockets).toEqual([]);
     const host = f.nativePorts[0];
     const hello = host.received.find((m) => m.type === "hello");
-    expect(hello).toMatchObject({ nonce: expect.any(String), browser: "Chrome", capabilities: { maxMessageBytes: 64 * 1024 * 1024 } });
+    expect(hello).toMatchObject({ nonce: expect.any(String), browser: "Chrome", capabilities: { maxMessageBytes: 64 * 1024 * 1024 }, load: "fresh" }); // #349: the native hello says it too
     // #253: its profile too, as over TCP: the Teams account it has seen, keyed with the pairing token.
     expect(hello.profile).toBe(keyedProfile(TOKEN, ME_OID));
     // Only one hello: the host's challenge needs no answer on the native port.

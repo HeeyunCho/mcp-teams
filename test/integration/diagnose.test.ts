@@ -60,6 +60,24 @@ describe("#143: the bridge's diagnostic events", () => {
     void first;
   });
 
+  it("#349: reports how the extension's worker started (load=fresh or restart) when its hello says so, and nothing for an older extension or another value", async () => {
+    h = await bridgeHarness();
+    const { events, diagnose } = recorder();
+    await h.session("1.0.0", { diagnose });
+    for (const [i, load] of ["fresh", "restart", undefined, "a-worker-id", 7].entries()) {
+      const ext = await h.extension({ version: "1.8.0", instance: `profile-${i}`, load, reconnect: false });
+      await until(() => events.filter((e) => e.event === "extension-connected").length === i + 1, 3_000, `connect ${i + 1}`);
+      await ext.close();
+    }
+    expect(events.filter((e) => e.event === "extension-connected").map((e) => e.fields)).toEqual([
+      { ext: "1.8.0", transport: "websocket", load: "fresh" },
+      { ext: "1.8.0", transport: "websocket", load: "restart" },
+      { ext: "1.8.0", transport: "websocket" },
+      { ext: "1.8.0", transport: "websocket" },
+      { ext: "1.8.0", transport: "websocket" },
+    ]);
+  });
+
   it("reports a handshake the hub turned away, with its code, before any extension was accepted", async () => {
     h = await bridgeHarness();
     const { events, diagnose } = recorder();

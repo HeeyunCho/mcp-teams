@@ -91,9 +91,9 @@ const safe = (v: string | number) => String(v).replace(/[^\w.,:-]/g, "").slice(0
 /** A version, or "unknown": x.y.z with at most a short suffix, so no other text passes as one. */
 const strictVersion = (v: unknown) => (/^\d{1,4}\.\d{1,4}\.\d{1,6}(?:[-.][\w]{1,12})?$/.test(logVersion(v)) ? logVersion(v) : "unknown");
 
-/** Field → how its value is checked. A field not listed is never written: callers can't add free text. */
+/** Field → how its value is checked (undefined: the field is left out). A field not listed is never written: callers can't add free text. */
 const WORD = (v: string) => (/^[a-z][\w-]{0,31}$/i.test(v) ? v : "-");
-const FIELDS: Record<string, (v: string) => string> = {
+const FIELDS: Record<string, (v: string) => string | undefined> = {
   role: WORD,
   via: WORD,
   transport: (v) => (/^[a-z][a-z,]{0,47}$/.test(v) ? v : "-"), // one, or several joined by commas
@@ -121,6 +121,7 @@ const FIELDS: Record<string, (v: string) => string> = {
   count: (v) => (/^\d{1,4}$/.test(v) ? v : "-"),
   failures: (v) => (/^\d{1,9}$/.test(v) ? v : "-"), // status reads in a row that failed (#153)
   after: (v) => (/^\d{1,9}$/.test(v) ? v : "-"), // the failures before the read that recovered
+  load: (v) => (v === "fresh" || v === "restart" ? v : undefined), // how an extension's worker started (#349): only these two words
   hello: (v) => (v === "hello" || v === "peer-hello" || v === "none" ? v : "-"), // the hello a refused handshake sent (#156)
   port: (v) => (/^\d{1,5}$/.test(v) ? v : "-"), // the TCP port a refused handshake came from (#156)
   eld: (v) => (/^\d{1,9}$/.test(v) ? v : "-"), // event-loop delay, p99 ms (#182)
@@ -207,7 +208,8 @@ export function diagnosticLog(options: DiagnosticLogOptions): DiagnosticLog {
       const out: LogFields = { v: version, role: safe(options.role()) };
       for (const [k, v] of Object.entries(fields)) {
         if (v === undefined || !Object.hasOwn(FIELDS, k)) continue;
-        out[k] = event === "handshake-closed" && k === "reason" ? handshakeReason(v) : FIELDS[k](safe(v));
+        const checked = event === "handshake-closed" && k === "reason" ? handshakeReason(v) : FIELDS[k](safe(v));
+        if (checked !== undefined) out[k] = checked;
       }
       append(EVENT.test(event) ? event : "other", out);
     } catch {

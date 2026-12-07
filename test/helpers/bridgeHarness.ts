@@ -42,6 +42,8 @@ export interface FakeExtensionOptions {
   version?: string;
   /** What its hello declares (#115); left out: an extension from before #115, which declares nothing. */
   capabilities?: unknown;
+  /** What its hello says as `load` (#349); left out: an extension from before #349, which says nothing. */
+  load?: unknown;
   /** Answer WebSocket pings (default true; false: a frozen browser). */
   pong?: boolean;
   /** Connect again soon after the connection closes, like the real extension (default true). */
@@ -66,6 +68,7 @@ export async function fakeExtension(port: number, opts: FakeExtensionOptions = {
     pong = true,
     reconnect: again = true,
     capabilities,
+    load,
   } = opts;
   const received: any[] = [];
   let ws!: WebSocket;
@@ -82,7 +85,7 @@ export async function fakeExtension(port: number, opts: FakeExtensionOptions = {
         received.push(msg);
         if (msg.type === "challenge") {
           const hello = token === null ? { token: null } : { proof: proof(token, "client", msg.nonce), nonce };
-          socket.send(JSON.stringify({ type: "hello", ...hello, version, browser, instance, ...(capabilities === undefined ? {} : { capabilities }) }));
+          socket.send(JSON.stringify({ type: "hello", ...hello, version, browser, instance, ...(capabilities === undefined ? {} : { capabilities }), ...(load === undefined ? {} : { load }) }));
           return;
         }
         if (msg.type === "welcome") {
