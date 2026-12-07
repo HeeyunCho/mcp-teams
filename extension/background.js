@@ -197,16 +197,18 @@ const captureFilter = {
 /**
  * Which endpoints Teams uses for meetings, recaps and files is not documented, so we log
  * the calls the Teams tab makes (method, host, path, header *names*, auth scheme) for the
- * api_traffic tool. Kept in chrome.storage.session, so a browser restart clears it.
+ * api_traffic tool. Kept in chrome.storage.session, so a browser restart clears it (unless a recording
+ * window is still open then, see below).
  * Recorded only while api_traffic turned recording on (record: true), for at most
  * TRAFFIC_RECORD_MS; when it ends is kept in chrome.storage.session too, so it survives a
- * restart of this worker.
+ * restart of this worker. While the window is open, both are also kept in chrome.storage.local
+ * (see restoreRecording), so a reload of the extension doesn't lose them (#345).
  */
 const TRAFFIC_KEY = "traffic";
 const TRAFFIC_UNTIL_KEY = "trafficUntil";
 const TRAFFIC_RECORD_MS = 30 * 60_000;
 let traffic = null;
-let trafficSave = null; // { timer, store }: the pending save, and the storage it goes to
+let trafficSave = null; // { timer, storage }: the pending save, and the chrome.storage it goes to
 let trafficQueue = Promise.resolve();
 let trafficUntil = null; // ms since 1970 when recording ends (0: off); null until read from storage
 /**
@@ -218,8 +220,112 @@ let webRequestSeq = 0;
 const trafficSeqs = new Map();
 
 async function recordingUntil() {
+  await restoreOnce();
   trafficUntil ??= (await chrome.storage.session.get(TRAFFIC_UNTIL_KEY))[TRAFFIC_UNTIL_KEY] ?? 0;
   return trafficUntil;
+}
+
+// ------------------------------------------------------------ a recording across a reload (#345)
+
+/**
+ * Chrome reloads an unpacked extension (the Update button on chrome://extensions reloads all of them),
+ * and that clears chrome.storage.session, where the recording window, the log and tokenUsers' counts
+ * live. So while a window is open, and only then, they are also kept in chrome.storage.local: when it
+ * ends, the log (written with the session's save, at most every half second) and the counts (written
+ * when a new token counts). Only what api_traffic returns anyway: the log's entries (method, host,
+ * path, status, header and query *names*, auth scheme) and the counts; never a token, a credential
+ * header or a digest. But a path is kept as Teams sent it (up to 300 characters), so it can carry
+ * conversation, thread or user ids, or a SharePoint personal site's path with file names, and these
+ * now sit in Chrome's local storage database on disk while the window is open; if Chrome quits during
+ * the window they stay there until the next browser start drops or restores them. Removed from chrome.storage.local when the window ends: on record: false, and
+ * once its end has passed, at the next save of the log, api_traffic call or reconnect alarm (every
+ * 30 s), or the start of the next worker. In the sideloaded copy only: the web store copy never
+ * records, so it never writes them.
+ *
+ * A worker that finds no window in chrome.storage.session but one in chrome.storage.local comes after
+ * a reload of the extension or a browser start (Chrome quit during the window, or before a removal
+ * after its end ran); it can't tell which. It restores the window if it is still open, else drops it,
+ * and api_traffic says which (restartedDuringWindow) until clear: true. The token digests stay in
+ * memory only, so after either a token sent before it counts again.
+ */
+const LOCAL_UNTIL_KEY = "trafficWindow:until";
+const LOCAL_TRAFFIC_KEY = "trafficWindow:traffic";
+const LOCAL_TOKEN_USERS_KEY = "trafficWindow:tokenUsers";
+const LOCAL_RECORDING_KEYS = [LOCAL_UNTIL_KEY, LOCAL_TRAFFIC_KEY, LOCAL_TOKEN_USERS_KEY];
+/** chrome.storage.session: { at, restored } of the last worker start (after a reload or a browser start) that found a window in chrome.storage.local. */
+const TRAFFIC_RESTART_KEY = "trafficRestart";
+const WORKER_STARTED_AT = Date.now();
+let restoreRun = null;
+/** Whether chrome.storage.local may hold a window: null (not known to this worker), true or false. */
+let localWindowHeld = null;
+
+/** Recording is on, by the state already read. */
+const recordingOpen = () => trafficUntil !== null && Date.now() < trafficUntil;
+
+/** Once per worker, before the recording's state is first read: restores a window a reload cleared. */
+function restoreOnce() {
+  if (!COUNTS_TOKENS) return Promise.resolve(); // the web store copy never records
+  return (restoreRun ??= restoreRecording().catch(() => {}));
+}
+
+async function restoreRecording() {
+  // A restart of this worker: chrome.storage.session still holds the window, nothing to restore.
+  if (TRAFFIC_UNTIL_KEY in (await chrome.storage.session.get(TRAFFIC_UNTIL_KEY))) return;
+  const held = await chrome.storage.local.get(LOCAL_RECORDING_KEYS);
+  const until = held[LOCAL_UNTIL_KEY];
+  if (!until || Date.now() >= until) {
+    localWindowHeld = false;
+    if (Object.keys(held).length) await chrome.storage.local.remove(LOCAL_RECORDING_KEYS);
+    if (until) await chrome.storage.session.set({ [TRAFFIC_RESTART_KEY]: { at: WORKER_STARTED_AT, restored: false } });
+    return;
+  }
+  localWindowHeld = true;
+  await chrome.storage.session.set({
+    [TRAFFIC_UNTIL_KEY]: until,
+    [TRAFFIC_KEY]: held[LOCAL_TRAFFIC_KEY] ?? [],
+    ...(held[LOCAL_TOKEN_USERS_KEY] ? { [TOKEN_USERS_KEY]: held[LOCAL_TOKEN_USERS_KEY] } : {}),
+    [TRAFFIC_RESTART_KEY]: { at: WORKER_STARTED_AT, restored: true },
+  });
+}
+
+/** Removes the window from chrome.storage.local, unless known not to be there. */
+function dropLocalWindow(storage = chrome.storage) {
+  if (localWindowHeld === false) return Promise.resolve();
+  localWindowHeld = false;
+  return storage.local.remove(LOCAL_RECORDING_KEYS);
+}
+
+/** Once the window's end has passed, nothing of it stays in chrome.storage.local. */
+async function dropEndedWindow() {
+  if (!COUNTS_TOKENS) return;
+  if (Date.now() < (await recordingUntil())) return;
+  await dropLocalWindow();
+}
+
+/** What api_traffic says about a worker start that found a window in chrome.storage.local (`restart`: { at, restored }). */
+function restartNote({ at, restored }) {
+  const when = new Date(at).toISOString();
+  const what = `At ${when} the extension started again after an extension reload (e.g. Update on chrome://extensions) or a browser start, which clear its session storage`;
+  return restored
+    ? `${what}, during a recording window; the recording, its log and tokenUsers were restored. ` +
+        "Tokens are told apart in memory only, so a token the Teams tab sent before then is counted again if it sends it after: read tokenUsers as an upper bound. clear: true resets this."
+    : `${what}, after the recording window had ended, so what that window recorded (the log and tokenUsers) was lost. clear: true resets this.`;
+}
+
+/** record: true opened a window (`until`): keep it in chrome.storage.local with the log and counts so far. record: false: drop it. */
+async function keepWindow(until) {
+  if (!until) return dropLocalWindow();
+  traffic ??= (await chrome.storage.session.get(TRAFFIC_KEY))[TRAFFIC_KEY] ?? [];
+  localWindowHeld = true;
+  await chrome.storage.local.set({ [LOCAL_UNTIL_KEY]: until, [LOCAL_TRAFFIC_KEY]: traffic });
+  // The counts in their own queue, after those already being counted, so an older read of them
+  // can't land after a newer count's write and store a lower count.
+  await (tokenUsersQueue = tokenUsersQueue
+    .then(async () => {
+      const counts = (await chrome.storage.session.get(TOKEN_USERS_KEY))[TOKEN_USERS_KEY];
+      if (counts && recordingOpen()) await chrome.storage.local.set({ [LOCAL_TOKEN_USERS_KEY]: counts });
+    })
+    .catch(() => {}));
 }
 
 /**
@@ -232,7 +338,10 @@ async function recordingUntil() {
 function updateTraffic(fn, { ifRecording = false, ifAccount = null } = {}) {
   trafficQueue = trafficQueue
     .then(async () => {
-      if (ifRecording && Date.now() >= (await recordingUntil())) return;
+      // Read before any change, so the save knows whether the window is open, and doesn't take an
+      // end not read yet for a closed window and remove it from chrome.storage.local (#345).
+      const until = await recordingUntil();
+      if (ifRecording && Date.now() >= until) return;
       if (ifAccount) {
         const signedIn = await signedInOid();
         if (signedIn && signedIn !== ifAccount) return;
@@ -241,11 +350,10 @@ function updateTraffic(fn, { ifRecording = false, ifAccount = null } = {}) {
       const next = fn(traffic);
       if (next === traffic) return;
       traffic = next;
-      clearTimeout(trafficSave?.timer);
-      // The storage is taken now: the save goes where the request was recorded, whatever `chrome` is
-      // by then (in tests, the next test's fake or none).
-      const store = chrome.storage.session;
-      trafficSave = { store, timer: setTimeout(savePendingTraffic, 500) };
+      // At most one save every half second, however busy the log (#345). The storage is taken now: the
+      // save goes where the request was recorded, whatever `chrome` is by then (in tests, the next
+      // test's fake or none).
+      trafficSave ??= { storage: chrome.storage, timer: setTimeout(savePendingTraffic, 500) };
     })
     .catch(() => {});
   return trafficQueue;
@@ -254,10 +362,17 @@ function updateTraffic(fn, { ifRecording = false, ifAccount = null } = {}) {
 /** Saves the log now if a save is pending (also for tests, instead of waiting half a second). */
 export function savePendingTraffic() {
   if (!trafficSave) return;
-  const { store, timer } = trafficSave;
+  const { storage, timer } = trafficSave;
   clearTimeout(timer);
   trafficSave = null;
-  store.set({ [TRAFFIC_KEY]: traffic }).catch(() => {}); // kept in memory: the next change saves again
+  storage.session.set({ [TRAFFIC_KEY]: traffic }).catch(() => {}); // kept in memory: the next change saves again
+  // While the window is open, also where a reload of the extension doesn't clear it (#345); after it, not
+  // at all. updateTraffic read when it ends before this save was due, so trafficUntil is known here.
+  if (trafficUntil === null) return;
+  if (recordingOpen()) {
+    localWindowHeld = true;
+    storage.local.set({ [LOCAL_TRAFFIC_KEY]: traffic }).catch(() => {});
+  } else dropLocalWindow(storage).catch(() => {});
 }
 
 /**
@@ -306,7 +421,8 @@ const TRAFFIC_UNAVAILABLE =
  * (holdsTrafficHosts: the sideloaded copy; the web store copy never counts, decodes or stores
  * anything for it), and only while api_traffic records (record: true, at most 30 minutes). Nothing is
  * decoded or hashed while recording is off. api_traffic reports it as tokenUsers. The counts are kept
- * in chrome.storage.session (a restart of this worker keeps them) and carry across recording windows
+ * in chrome.storage.session (a restart of this worker keeps them; while a window is open, also in
+ * chrome.storage.local, so a reload of the extension keeps them too, #345) and carry across recording windows
  * until clear: true resets them, so one check can span several windows and a 401 renewal.
  *
  * What counts is a token, not a request or a change to the stored session. A token is told apart by
@@ -317,7 +433,8 @@ const TRAFFIC_UNAVAILABLE =
  * count from the capture's request headers, and when recording starts each session held then counts
  * once, so a session Teams doesn't renew within the window still counts. SharePoint's tokens aren't
  * captured (the worker reads SharePoint with its cookies): they count from the traffic listener's
- * request headers. After a restart of this worker the digests are gone: a token seen again counts again.
+ * request headers. After a restart of this worker or a reload of the extension the digests are gone:
+ * a token seen again counts again.
  */
 const TOKEN_USERS_KEY = "tokenUsers";
 const TOKEN_USER_SERVICES = [...CAPTURED_SERVICES, "sharepoint"];
@@ -341,6 +458,7 @@ function countTokenUser(service, headers) {
   const until = trafficUntil;
   tokenUsersQueue = tokenUsersQueue
     .then(async () => {
+      await restoreOnce();
       if (at >= (until ?? (await recordingUntil()))) return;
       const credentials = teams.CREDENTIAL_HEADERS.map((h) => headers[h] ?? "").join("\n");
       const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(credentials))).join(",");
@@ -353,6 +471,11 @@ function countTokenUser(service, headers) {
       const counts = withAllServices((await chrome.storage.session.get(TOKEN_USERS_KEY))[TOKEN_USERS_KEY]);
       counts[service] = { ...counts[service], [which]: counts[service][which] + 1 };
       await chrome.storage.session.set({ [TOKEN_USERS_KEY]: counts });
+      // The counts only (not the digests), and only while the window is open (#345).
+      if (recordingOpen()) {
+        localWindowHeld = true;
+        await chrome.storage.local.set({ [LOCAL_TOKEN_USERS_KEY]: counts });
+      }
     })
     .catch(() => {});
 }
@@ -378,10 +501,12 @@ async function tokenUsers({ clear = false } = {}) {
   let counts = withAllServices();
   await (tokenUsersQueue = tokenUsersQueue
     .then(async () => {
+      await restoreOnce();
       counts = withAllServices((await chrome.storage.session.get(TOKEN_USERS_KEY))[TOKEN_USERS_KEY]);
       if (clear) {
         tokenDigests.clear();
         await chrome.storage.session.remove(TOKEN_USERS_KEY);
+        if (localWindowHeld !== false) await chrome.storage.local.remove(LOCAL_TOKEN_USERS_KEY);
       }
     })
     .catch(() => {}));
@@ -1260,7 +1385,7 @@ function forgetAccount(seq) {
   myAddressCache = null;
   // What was recorded before the switching request (its webRequestSeq, `seq`) goes; that request
   // itself, recorded as the new account's, stays. Saved at once: the previous account's log mustn't
-  // outlive this worker.
+  // outlive this worker, nor stay in chrome.storage.local while recording (#345).
   void updateTraffic((list) => {
     const kept = list.filter((e) => (trafficSeqs.get(e.key) ?? 0) > seq);
     return kept.length === list.length ? list : kept;
@@ -2177,6 +2302,7 @@ export const handlers = {
 
   async apiTraffic({ filter, limit = 100, clear = false, record }) {
     if (!holdsTrafficHosts()) throw new Error(TRAFFIC_UNAVAILABLE);
+    await restoreOnce();
     if (typeof record === "boolean") {
       // In the log's queue, so events already reported are recorded (or not) under the old setting.
       await (trafficQueue = trafficQueue.then(async () => {
@@ -2187,6 +2313,10 @@ export const handlers = {
         // The storage's own error only: never a token, a claim value or an id.
         console.warn(`[mcp-teams] api_traffic: couldn't save when recording ends (${err?.message ?? err}); a restart of the service worker goes back to the saved setting`);
       }));
+      // Where a reload of the extension doesn't clear it (#345), or gone from there.
+      await (trafficQueue = trafficQueue.then(() => keepWindow(trafficUntil)).catch((err) => {
+        console.warn(`[mcp-teams] api_traffic: couldn't keep the recording in local storage (${err?.message ?? err}); a reload of the extension loses it`);
+      }));
       if (record) await countHeldTokens().catch(() => {});
     }
     let list;
@@ -2194,17 +2324,24 @@ export const handlers = {
       list = l;
       return clear && l.length ? [] : l;
     });
+    if (clear) savePendingTraffic(); // the cleared log replaces the stored one now, on disk too (#345)
     const until = await recordingUntil();
     const recording = Date.now() < until;
+    if (!recording) await dropEndedWindow().catch(() => {});
+    const restart = (await chrome.storage.session.get(TRAFFIC_RESTART_KEY))[TRAFFIC_RESTART_KEY];
+    if (clear && restart) await chrome.storage.session.remove(TRAFFIC_RESTART_KEY);
+    const notes = [
+      ...(recording ? [] : ["Recording is off. Call api_traffic with record: true, use the feature in the Teams tab, then call api_traffic again to list its requests."]),
+      ...(restart ? [restartNote(restart)] : []),
+    ];
     return {
       recording,
       ...(recording ? { recordingUntil: new Date(until).toISOString() } : {}),
       recorded: list.length,
       tokenUsers: await tokenUsers({ clear }),
       requests: teams.filterTraffic(list, { filter, limit }),
-      ...(recording
-        ? {}
-        : { note: "Recording is off. Call api_traffic with record: true, use the feature in the Teams tab, then call api_traffic again to list its requests." }),
+      ...(restart ? { restartedDuringWindow: { at: new Date(restart.at).toISOString(), restored: restart.restored } } : {}),
+      ...(notes.length ? { note: notes.join(" ") } : {}),
     };
   },
 
@@ -3527,6 +3664,7 @@ export function registerListeners() {
     connect();
     closeLeftoverHelperTab().catch(() => {});
     recaptureOnce().catch(() => {});
+    dropEndedWindow().catch(() => {}); // #345: an api_traffic window that ended leaves nothing in chrome.storage.local
   });
   chrome.storage.onChanged.addListener(onStorageChanged);
   chrome.runtime.onStartup.addListener(connect);
@@ -3545,4 +3683,5 @@ if (IN_EXTENSION) {
   chrome.alarms.create("reconnect", { periodInMinutes: 0.5 });
   connect();
   closeLeftoverHelperTab().catch(() => {});
+  dropEndedWindow().catch(() => {}); // restores an api_traffic window a reload cleared, or drops an ended one (#345)
 }
