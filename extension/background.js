@@ -3177,6 +3177,24 @@ async function tellProfile() {
 }
 
 /**
+ * How this worker started, as its hello says it (#349): "fresh" when chrome.storage.session held no
+ * LOAD_MARKER_KEY (an extension reload, an install or update, or a browser start, which all clear it;
+ * the worker can't tell them apart), "restart" when it did (Chrome stopped an idle worker and started
+ * it again in the same browser session). Read, and the marker set, once per worker before its first
+ * hello: every connect awaits it, so a reconnect later in the same worker says the same. null when
+ * chrome.storage.session failed: the hello then leaves load out. Informational: the server only logs it.
+ */
+const LOAD_MARKER_KEY = "workerLoaded";
+let loadRun = null;
+function workerLoad() {
+  return (loadRun ??= (async () => {
+    if ((await chrome.storage.session.get(LOAD_MARKER_KEY))[LOAD_MARKER_KEY]) return "restart";
+    await chrome.storage.session.set({ [LOAD_MARKER_KEY]: true });
+    return "fresh";
+  })().catch(() => null));
+}
+
+/**
  * Connects to the local MCP server. Both sides prove they know the pairing token without
  * sending it (see src/bridge.ts): the extension answers the server's challenge, and acts
  * on requests only after the server answered its own nonce. Any other program that holds
@@ -3208,8 +3226,10 @@ async function connectTo(fallback) {
   clearTimeout(retryTimer);
   retryTimer = null;
   starting = true;
-  let token, port, instance, pairing, secret, profile;
+  let token, port, instance, pairing, secret, profile, load;
   try {
+    // Before anything is sent: the first hello can't go out before the marker was checked (#349).
+    load = await workerLoad();
     ({ token, port, instance } = await chrome.storage.local.get(["token", "port", "instance"]));
     unpairedNativeFailedAt ??= (await chrome.storage.session.get(UNPAIRED_NATIVE_KEY))[UNPAIRED_NATIVE_KEY] ?? null;
     pairing = await pairingFile();
@@ -3251,7 +3271,7 @@ async function connectTo(fallback) {
   ws = socket;
   const nonce = crypto.randomUUID();
   // What both hellos (TCP and native) say besides their proof.
-  const helloFields = () => ({ nonce, version: VERSION, browser: browserName(), instance, ...(profile ? { profile } : {}), capabilities: CAPABILITIES });
+  const helloFields = () => ({ nonce, version: VERSION, browser: browserName(), instance, ...(profile ? { profile } : {}), ...(load ? { load } : {}), capabilities: CAPABILITIES });
   // Both ways a copy without pairing.json pairs (#217): the native host hands the token over, or it is pasted in by hand.
   const noPairing =
     `This copy of the extension has no pairing token. ${PAIR_BOTH_WAYS}`;
