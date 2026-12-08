@@ -271,7 +271,7 @@ export function registerTools(server: McpServer, bridge: ExtensionBridge, config
         // The port the bridge uses (with port 0 configured, the free one it got).
         port: bridge.port,
         teams,
-        // A Teams tab without a session: which case it looks like and what to do (#103).
+        // No session: with a Teams tab, which case it looks like and what to do (#103); without one, that none is open (#352).
         ...noteOf(sessionNote(teams as TeamsStatus | null, now())),
       });
     }),

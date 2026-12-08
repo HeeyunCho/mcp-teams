@@ -1,7 +1,8 @@
 /**
  * Why a browser with a Teams tab open has no chat session (#103), from the extension's status: when
  * the tab last made a call, and when it last made a signed-in one (to a service whose session is
- * captured). The three cases each need another fix from the user, and only the last is ours.
+ * captured). The three cases each need another fix from the user, and only the last is ours. With no
+ * Teams tab open at all, get_version says that instead (#352).
  */
 
 /** A call as the extension reports it: when (ISO) and to which host. */
@@ -38,9 +39,19 @@ export const STUCK_MS = 60_000;
  */
 export type NoteFor = "get_version" | "failed call";
 
+/**
+ * #352: no Teams tab and no session. The extension can't see a tab on the Microsoft sign-in page (its
+ * host isn't a Teams one), nor a Teams tab in another browser profile, so either reads as no tab.
+ */
+const NO_TEAMS_TAB =
+  "No Teams tab is open in this browser (a tab still on the Microsoft sign-in page doesn't count). Open https://teams.cloud.microsoft/ and sign in, in the same browser profile as the mcp-teams extension.";
+
 /** The note, or null when there is nothing to explain (or an older extension doesn't say). */
 export function sessionNote(status: TeamsStatus | null | undefined, now: number, noteFor: NoteFor = "get_version"): string | null {
-  if (!status || !status.teamsTabs || status.sessions?.some((s) => s.sessionCaptured)) return null;
+  if (!status || status.sessions?.some((s) => s.sessionCaptured)) return null;
+  // A failed call already says "There is no Teams tab open" (the worker's NO_TEAMS_TAB).
+  if (status.teamsTabs === 0) return noteFor === "get_version" ? NO_TEAMS_TAB : null;
+  if (!status.teamsTabs) return null;
   if (!("lastTeamsCall" in status)) return null; // an extension from before #103
   const last = status.lastTeamsCall ?? null;
   const signedIn = status.lastSignedInCall ?? null;
