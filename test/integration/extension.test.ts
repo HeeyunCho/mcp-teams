@@ -231,7 +231,7 @@ describe("several browsers at once", () => {
     return { chrome, edge };
   };
 
-  it.each(["listTeams", "listChats"])("sends %s to the browser with a Teams tab before one with only a captured session", async (method) => {
+  it.each(["listTeams", "listChats", "listMeetings"])("sends %s to the browser with a Teams tab before one with only a captured session", async (method) => {
     const { chrome, edge } = await chromeWithoutTabEdgeWithTab();
     await expect(bridge!.call(method)).resolves.toEqual({ from: "Edge" });
     expect(chrome.got).not.toContain(method);
@@ -239,7 +239,7 @@ describe("several browsers at once", () => {
     edge.ws.close();
   });
 
-  it.each(["listTeams", "listChats"])("moves %s off the browser that answered last once its Teams tab has closed", async (method) => {
+  it.each(["listTeams", "listChats", "listMeetings"])("moves %s off the browser that answered last once its Teams tab has closed", async (method) => {
     bridge = new TestBridge("secret", "0.15.0");
     await bridge.start();
     const chrome = browser("Chrome", "chrome-1", true, 1);
