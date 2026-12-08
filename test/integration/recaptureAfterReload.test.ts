@@ -571,6 +571,46 @@ describe("outside a reload or update, a missing or rejected session is recapture
       expect(helperTabs(fake)).toEqual([]);
     });
 
+    it("a call withdrawn while it waits for the cut ends at once: the tab closes, and the cut fires nothing later", async () => {
+      const { fake, worker } = await runningWorker({ captured: ["chatsvc", "mt", "substrate"], services: { csa: csaList } });
+      const { replies, done } = request(worker, "listChats", {}, 180_000);
+      await pass(5_000);
+      const helper = helperTabs(fake)[0];
+      await pass(1_000);
+      await signedInRequest(fake, helper.id);
+      await pass(5_000); // the cut is 15 s away
+      await worker.dispatch({ type: "cancel", id: "r1" }, () => {});
+      await pass(1_000);
+      await done;
+      expect(replies).toHaveLength(1);
+      expect(replies[0]).toMatchObject({ ok: false });
+      expect(replies[0].error).not.toContain("didn't fetch its team list");
+      expect(helperTabs(fake)).toEqual([]);
+      expect(fake.session.has(HELPER_KEY)).toBe(false);
+      await pass(30_000); // past where the cut would have been
+      expect(replies).toHaveLength(1);
+      expect(fake.spies.tabsCreate).toHaveBeenCalledTimes(1);
+    });
+
+    it("a call for csa that joins the background tab after Teams there signed in gets its own 20 s from when its wait joined", async () => {
+      // After an update the extension opens the background tab for the chat session by itself; Teams
+      // there signs in (mt) but the chat session isn't back yet, so the tab stays open.
+      const { fake, worker } = await reloadedWorker({ services: { csa: csaList } });
+      chromeReports(fake, "onInstalled", "update");
+      await pass(16_000);
+      const helper = helperTabs(fake)[0];
+      expect(helper).toBeDefined();
+      await signedInRequest(fake, helper.id, "mt"); // 16 s: Teams there signed in
+      await pass(10_000);
+      const { replies, done } = request(worker, "listTeams", {}, 180_000); // 26 s: needs csa
+      await pass(4_000); // 30 s: Teams' own tab had its 4 s, and the csa wait joins the background tab
+      await pass(15_000); // 45 s: 29 s after the sign-in, 15 s after the wait joined
+      expect(replies).toHaveLength(0);
+      await pass(10_000); // 55 s: 25 s after the wait joined
+      await done;
+      expect(replies[0]).toMatchObject({ ok: false, error: expect.stringContaining("didn't fetch its team list") });
+    });
+
     it("a background tab that never signs in still gets the whole minute, and a signed-in request from the user's own tab doesn't cut it short", async () => {
       const { fake, worker } = await runningWorker({ captured: ["chatsvc", "mt", "substrate"], services: { csa: csaList } });
       const { replies, done } = request(worker, "listChats", {}, 180_000);
