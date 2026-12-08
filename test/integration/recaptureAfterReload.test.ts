@@ -546,8 +546,11 @@ describe("outside a reload or update, a missing or rejected session is recapture
       await pass(19_000); // 25 s since the call started; it used to fail only at 64 s
       expect(replies).toHaveLength(1);
       await done;
-      expect(replies[0]).toMatchObject({ ok: false, error: expect.stringContaining("didn't fetch its team list") });
-      expect(replies[0].error).toMatch(/^Teams' team list session is not available/);
+      // No "try again later": a retry likely reads the same cache, and that isn't verified either way.
+      expect(replies[0]).toMatchObject({
+        ok: false,
+        error: "Teams' team list session is not available: Teams signed in, in a background tab, but didn't fetch its team list there (it likely read it from its cache).",
+      });
       expect(helperTabs(fake)).toEqual([]);
       expect(fake.session.has(HELPER_KEY)).toBe(false);
       expect(fake.spies.tabsReload).not.toHaveBeenCalled();
