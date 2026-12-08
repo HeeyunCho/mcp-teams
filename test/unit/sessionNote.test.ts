@@ -109,20 +109,49 @@ describe("#103 R1: a tab still calling more than a minute after its last signed-
 });
 
 describe("#103: sessionNote is null when there is nothing to explain", () => {
-  it("once the chat session is captured, without a Teams tab, or from an extension that doesn't report its last calls", () => {
+  it("once the chat session is captured (with or without a Teams tab), or from an extension that doesn't report its last calls", () => {
     const call = { at: "2026-10-01T10:00:08.000Z", host: "teams.cloud.microsoft" };
     const captured = {
       ...uncaptured({ lastTeamsCall: call, lastSignedInCall: call }, { ...noServices, chatsvc: "2026-10-01T10:00:08.000Z" }),
       sessions: [{ sessionCaptured: true }],
     };
     expect(sessionNote(captured, at("2026-10-01T10:00:10Z"))).toBeNull();
-    const noTab = { ...uncaptured({ lastTeamsCall: null, lastSignedInCall: null }), teamsTabs: 0 };
-    expect(sessionNote(noTab, at("2026-10-01T10:00:10Z"))).toBeNull();
+    // #352: with the session captured, tools that open a Teams tab themselves still work.
+    expect(sessionNote({ ...captured, teamsTabs: 0 }, at("2026-10-01T10:00:10Z"))).toBeNull();
     expect(sessionNote({ teamsTabs: 1, sessions: [{ sessionCaptured: false }], services: noServices }, at("2026-10-01T10:00:10Z"))).toBeNull();
   });
 
   it("no status", () => {
     expect(sessionNote(null, at("2026-10-01T10:00:10Z"))).toBeNull();
     expect(sessionNote(undefined, at("2026-10-01T10:00:10Z"))).toBeNull();
+  });
+});
+
+// #352: no Teams tab and no session: a browser that started without restoring Teams, a tab still on the
+// Microsoft sign-in page (which the extension can't see), or Teams open in another browser profile. #103
+// left get_version silent here; now it says so. A failed call already says "There is no Teams tab open".
+describe("#352: sessionNote names a missing Teams tab", () => {
+  /** The status #352 reported: no Teams tab, nothing captured, no calls seen. */
+  const noTab: TeamsStatus & Record<string, unknown> = {
+    extensionVersion: "1.8.0",
+    teamsTabs: 0,
+    sessions: [{ sessionCaptured: false }],
+    services: noServices,
+    region: null,
+    signedInAs: null,
+    lastTeamsCall: null,
+    lastSignedInCall: null,
+    droppedOldCaptures: { count: 0, lastAt: null },
+    accountUnsure: null,
+  };
+
+  it("get_version says no Teams tab is open, and where to open one", () => {
+    expect(sessionNote(noTab, at("2026-12-07T15:41:00Z"), "get_version")).toBe(
+      "No Teams tab is open in this browser (a tab still on the Microsoft sign-in page doesn't count). Open https://teams.cloud.microsoft/ and sign in, in the same browser profile as the mcp-teams extension.",
+    );
+  });
+
+  it("a failed call gets no note: its error already says there is no Teams tab open", () => {
+    expect(sessionNote(noTab, at("2026-12-07T15:41:00Z"), "failed call")).toBeNull();
   });
 });
