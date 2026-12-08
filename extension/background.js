@@ -1066,7 +1066,7 @@ const CSA_CACHED_RESULT = Symbol("csa cached");
  * either (it reads the same cache).
  */
 const CSA_CACHED =
-  "Teams' team list session is not available: Teams signed in, in a background tab, but didn't fetch its team list there (it likely read it from its cache). Try again in a few minutes.";
+  "Teams' team list session is not available: Teams signed in, in a background tab, but didn't fetch its team list there (it likely read it from its cache).";
 
 export const SERVICE_HELP = {
   chatsvc: "Teams' chat session is not available. Reload the Teams tab and try again.",
