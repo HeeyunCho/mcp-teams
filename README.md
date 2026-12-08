@@ -200,7 +200,7 @@ To check the connection at any time, click the mcp-teams icon in the browser's t
 
 <img src="docs/images/popup-connected.png" width="300" alt="Extension popup: Connected to MCP server"> <img src="docs/images/popup-waiting.png" width="300" alt="Extension popup: Waiting for mcp-teams (start your AI client)">
 
-You don't need to keep Teams open for most tools. When no Teams tab is open, the extension opens one itself (pinned, in the background) and waits up to a minute for it to sign in. The exceptions are `list_teams` and `list_chats`, which fail at once with an error saying there is no Teams tab open. With several browsers connected, these two go to a browser that has a Teams tab open, if one has.
+You don't need to keep Teams open for most tools. When no Teams tab is open, the extension opens one itself (pinned, in the background) and waits up to a minute for it to sign in. The exceptions are `list_teams`, `list_chats` and `list_meetings`, which fail at once with an error saying there is no Teams tab open. With several browsers connected, these three go to a browser that has a Teams tab open, if one has.
 
 ### Commands
 
