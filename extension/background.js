@@ -889,8 +889,8 @@ const RECAPTURE_WAIT_MS = 60_000;
 // #338: Teams v2 may read its team list from its cache on a load, so the background tab can sign in
 // and never ask csa. A wait for csa stops this long after Teams there signed in (its first
 // signed-in chatsvc or mt request), rather than at RECAPTURE_WAIT_MS. Unverified: the one success
-// seen live took about 16.5 s from the call's start.
-const CSA_AFTER_SIGNIN_MS = 15_000;
+// seen live took about 16.5 s from the call's start, so this leaves some room over it.
+const CSA_AFTER_SIGNIN_MS = 20_000;
 // A call that joins the background tab late still waits at least this long (the tab stays open for it).
 const RECAPTURE_JOIN_MIN_MS = 20_000;
 // How long a call waits for a user's Teams tab that is still loading to bring the session.
