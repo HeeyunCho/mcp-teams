@@ -1065,7 +1065,7 @@ const CSA_CACHED_RESULT = Symbol("csa cached");
  * the tab isn't stuck at sign-in, and a reload of the user's tab doesn't make Teams fetch the list
  * either (it reads the same cache).
  */
-const CSA_CACHED =
+export const CSA_CACHED =
   "Teams' team list session is not available: Teams signed in, in a background tab, but didn't fetch its team list there (it likely read it from its cache).";
 
 export const SERVICE_HELP = {
