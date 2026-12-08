@@ -543,7 +543,7 @@ describe("outside a reload or update, a missing or rejected session is recapture
       expect(helper).toBeDefined();
       await pass(1_000);
       await signedInRequest(fake, helper.id, service); // Teams there signed in, and reads its list from its cache
-      await pass(19_000); // 25 s since the call started; it used to fail only at 64 s
+      await pass(24_000); // 30 s since the call started (the cut is 20 s after the sign-in); it used to fail only at 64 s
       expect(replies).toHaveLength(1);
       await done;
       // No "try again later": a retry likely reads the same cache, and that isn't verified either way.
@@ -556,14 +556,14 @@ describe("outside a reload or update, a missing or rejected session is recapture
       expect(fake.spies.tabsReload).not.toHaveBeenCalled();
     });
 
-    it("a team list (csa) request 10 s after the background tab signed in still answers the call", async () => {
+    it("a team list (csa) request 18 s after the background tab signed in, shortly before the cut, still answers the call", async () => {
       const { fake, worker } = await runningWorker({ captured: ["chatsvc", "mt", "substrate"], services: { csa: csaList } });
       const { replies, done } = request(worker, "listChats", {}, 180_000);
       await pass(5_000);
       const helper = helperTabs(fake)[0];
       await pass(1_000);
       await signedInRequest(fake, helper.id);
-      await pass(10_000);
+      await pass(18_000);
       await teamsListRequest(fake, helper.id);
       await pass(1_000);
       await done;
