@@ -37,9 +37,19 @@ const alarm = (fake: FakeChrome) => {
 /** Teams makes a chat request with its session: Chrome shows it to the worker. */
 const teamsChatRequest = (fake: FakeChrome) =>
   fake.fire("beforeSendHeaders", { url: `${BASES.chatsvc}/v1/users/ME/conversations?view=msnp24Equivalent`, requestHeaders: [{ name: "Authorization", value: "Bearer fake-fresh" }] });
-/** Teams asks for its team and chat list (csa), as it does on every load. */
-const teamsListRequest = (fake: FakeChrome) =>
-  fake.fire("beforeSendHeaders", { url: `${BASES.csa}/api/v2/teams/users/me?isPrefetch=false`, requestHeaders: [{ name: "Authorization", value: "Bearer fake-fresh-csa" }] });
+/**
+ * Teams asks for its team and chat list (csa). Not on every load (#338): Teams v2 may read the
+ * list from its cache, so a load can bring chatsvc and mt and no csa at all.
+ */
+const teamsListRequest = (fake: FakeChrome, tabId = 1) =>
+  fake.fire("beforeSendHeaders", { url: `${BASES.csa}/api/v2/teams/users/me?isPrefetch=false`, requestHeaders: [{ name: "Authorization", value: "Bearer fake-fresh-csa" }], tabId });
+/** A signed-in request (chatsvc or mt) from a given tab, e.g. Teams in the background tab once it signed in. */
+const signedInRequest = (fake: FakeChrome, tabId: number, service: "chatsvc" | "mt" = "chatsvc") =>
+  fake.fire("beforeSendHeaders", {
+    url: service === "chatsvc" ? `${BASES.chatsvc}/v1/users/ME/conversations?view=msnp24Equivalent` : `${BASES.mt}/beta/users/fetchShortProfile`,
+    requestHeaders: [{ name: "Authorization", value: `Bearer fake-fresh-${service}` }],
+    tabId,
+  });
 
 /** Where the worker records the background tab it opened (chrome.storage.session). */
 const HELPER_KEY = "recaptureHelperTab";
@@ -517,6 +527,61 @@ describe("outside a reload or update, a missing or rejected session is recapture
     expect(replies[0]).toMatchObject({ ok: false, error: expect.stringContaining("search session is not available") });
     expect(fake.spies.tabsCreate).not.toHaveBeenCalled();
     expect(fake.spies.tabsReload).not.toHaveBeenCalled();
+  });
+
+  // #338: Teams v2 may read its team list from its cache on a load, so the background tab can sign
+  // in (chatsvc, mt) and never ask csa. The call then stops waiting soon after the sign-in, with
+  // an error that says so, instead of after the whole minute.
+  describe("#338: the background tab signs in but never asks for the team list (csa)", () => {
+    const csaList = () => ({ teams: [], chats: [] });
+
+    it.each(["chatsvc", "mt"] as const)("a call that needs csa fails soon after the background tab's signed-in %s request, saying Teams didn't fetch its team list", async (service) => {
+      const { fake, worker } = await runningWorker({ captured: ["chatsvc", "mt", "substrate"], services: { csa: csaList } });
+      const { replies, done } = request(worker, "listChats", {}, 180_000);
+      await pass(5_000); // 4 s for the user's tab, then the background tab opens
+      const helper = helperTabs(fake)[0];
+      expect(helper).toBeDefined();
+      await pass(1_000);
+      await signedInRequest(fake, helper.id, service); // Teams there signed in, and reads its list from its cache
+      await pass(19_000); // 25 s since the call started; it used to fail only at 64 s
+      expect(replies).toHaveLength(1);
+      await done;
+      expect(replies[0]).toMatchObject({ ok: false, error: expect.stringContaining("didn't fetch its team list") });
+      expect(replies[0].error).toMatch(/^Teams' team list session is not available/);
+      expect(helperTabs(fake)).toEqual([]);
+      expect(fake.session.has(HELPER_KEY)).toBe(false);
+      expect(fake.spies.tabsReload).not.toHaveBeenCalled();
+    });
+
+    it("a team list (csa) request 10 s after the background tab signed in still answers the call", async () => {
+      const { fake, worker } = await runningWorker({ captured: ["chatsvc", "mt", "substrate"], services: { csa: csaList } });
+      const { replies, done } = request(worker, "listChats", {}, 180_000);
+      await pass(5_000);
+      const helper = helperTabs(fake)[0];
+      await pass(1_000);
+      await signedInRequest(fake, helper.id);
+      await pass(10_000);
+      await teamsListRequest(fake, helper.id);
+      await pass(1_000);
+      await done;
+      expect(replies[0]).toMatchObject({ ok: true });
+      expect(helperTabs(fake)).toEqual([]);
+    });
+
+    it("a background tab that never signs in still gets the whole minute, and a signed-in request from the user's own tab doesn't cut it short", async () => {
+      const { fake, worker } = await runningWorker({ captured: ["chatsvc", "mt", "substrate"], services: { csa: csaList } });
+      const { replies, done } = request(worker, "listChats", {}, 180_000);
+      await pass(5_000);
+      expect(helperTabs(fake)).toHaveLength(1);
+      await pass(1_000);
+      await signedInRequest(fake, 1); // the user's tab, not the background one
+      await pass(55_000); // 61 s since the call started: still waiting for the background tab
+      expect(replies).toHaveLength(0);
+      await pass(10_000);
+      await done;
+      expect(replies[0]).toMatchObject({ ok: false, error: "Teams' team list session is not available. Reload the Teams tab and try again." });
+      expect(helperTabs(fake)).toEqual([]);
+    });
   });
 });
 
