@@ -780,7 +780,7 @@ const noTeamsTab = () => Object.assign(new Error(NO_TEAMS_TAB), { noTeamsTab: tr
 const NO_TAB_NOT_SENT = "Nothing was sent: there is no Teams tab open. Open Teams in your browser, sign in, then try again.";
 
 /**
- * For list_teams and list_chats: with no Teams tab open, say so now rather than open one and wait.
+ * For list_teams, list_chats and list_meetings (#338): with no Teams tab open, say so now rather than open one and wait.
  * The call (`ctx`) then never opens one, also when its tab closes later (findTeamsTab, #280).
  */
 async function requireTeamsTab(ctx) {
@@ -2022,6 +2022,7 @@ export const handlers = {
   },
 
   async listMeetings({ query, limit = 20, transcriptOnly = false, refresh = false }, ctx) {
+    await requireTeamsTab(ctx);
     const data = await teamsAndChats(refresh === true, ctx);
     let meetings = data.meetings;
     if (query) meetings = meetings.filter((m) => teams.matchesWords(m.title, query) || teams.matchesWords(m.organizerName, query));
