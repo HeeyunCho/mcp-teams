@@ -10,11 +10,14 @@ import { TOKEN } from "../helpers/bridgeHarness.js";
 import { createFakeChrome, loadWorker, type Worker } from "../helpers/fakeChrome.js";
 
 let help: Worker["SERVICE_HELP"];
+let csaCached: Worker["CSA_CACHED"];
 let client: Client | undefined;
 
 beforeAll(async () => {
   // The worker's wording, so the server's recognition of it can't drift from it unseen.
-  help = (await loadWorker(createFakeChrome())).SERVICE_HELP;
+  const worker = await loadWorker(createFakeChrome());
+  help = worker.SERVICE_HELP;
+  csaCached = worker.CSA_CACHED;
   vi.unstubAllGlobals();
 });
 
@@ -130,6 +133,13 @@ describe("#103: a call that fails for a missing session says why", () => {
 });
 
 describe("#103: a failed call keeps its error when there is nothing to explain", () => {
+  it("#338: Teams signed in, in the background tab, but didn't fetch its team list: the error stays, and status isn't asked", async () => {
+    // Not stuck at sign-in: the tab did sign in, so the note's advice would be wrong here.
+    expect(csaCached).toMatch(/^Teams' team list session is not available: /);
+    const r = await failing("list_teams", csaCached, neverSignedIn, "2026-10-01T11:30:00Z");
+    expect(r).toEqual({ isError: true, text: csaCached, calls: ["listTeams"] });
+  });
+
   it("search's session missing: its own remedy stays, and status isn't asked", async () => {
     const r = await failing("search_messages", help.substrate, neverSignedIn, "2026-10-01T11:30:00Z");
     expect(r).toEqual({

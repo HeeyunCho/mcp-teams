@@ -589,6 +589,8 @@ export interface Worker {
   savePendingCalls: () => void;
   /** The error a call fails with when a service's session is missing, per service. */
   SERVICE_HELP: Record<"chatsvc" | "csa" | "mt" | "substrate", string>;
+  /** The error a csa wait fails with when Teams in the background tab signed in but didn't fetch its team list (#338). */
+  CSA_CACHED: string;
   /**
    * Saves the api_traffic log now if a save is pending, instead of waiting the half second. Not
    * needed for teardown either: a pending save goes to the fake chrome the request was recorded in.
