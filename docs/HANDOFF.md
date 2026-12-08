@@ -1,5 +1,55 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-08, Mac, morning: #338 diagnosed; #350's check blocked on sign-in; #355's CI stuck)
+
+`main` = `4a5ee22` (release **0.3.120**, extension **1.9.0**). The Mac runs it. This section is on #355's branch (`docs/handoff-2026-12-07-release`), together with the 2026-12-07 evening section below. No code changed this session.
+
+**Done:**
+- **#338, diagnosed (read-only):** [comment](https://github.com/HeeyunCho/mcp-teams/issues/338#issuecomment-7507702894).
+  - It still happens on 0.3.120 / 1.9.0. A throwaway fake-chrome test fails list_chats, list_teams and list_meetings at exactly 64,000 ms.
+  - Cause: the csa recapture waits for a csa request that Teams v2 doesn't make after a reload (it most likely uses its cache). The wait is 4 s, then `RECAPTURE_WAIT_MS` = 60 s in `extension/background.js`.
+  - Also, `listMeetings` lacks `requireTeamsTab`.
+  - The comment holds the fix (fail fast about 15 s after the helper tab signs in, plus `requireTeamsTab` in `listMeetings`) and the red-first tests. #338 is ready for a `/tdd` fix in a worktree.
+- **A stray background watcher was stopped.** It was an `until grep …; sleep 5` loop from 2026-12-06 that waited on a test output which never printed its pattern. Watchers should also stop on `exited with code`.
+
+**Blocked:**
+- **#350's live check:** approved once, and not yet used. `get_version` on the Mac showed the Teams tab stuck at sign-in: no signed-in call since 03:34Z, and only `mt` captured, with no substrate session. To run it:
+  1. The maintainer finishes signing in to Teams.
+  2. Ask them which display name and partial name to use (don't guess or print it) and a colleague's name.
+  3. Call `find_people` once per query.
+  4. Record only the hit counts on #350, with the fix already proposed in the issue (a `note` when the query matches the signed-in user).
+- **#355 (this docs PR):** GitHub Actions never started CI. The run was queued from 2026-12-07 19:14Z, and Secret scan failed twice with `startup_failure`. A rerun was refused, and close/reopen did nothing. Check the repo's Actions settings or the account's Actions usage and limits (`gh auth refresh -h github.com -s user` lets `gh` read billing). Merge only on green CI, with `--match-head-commit` on the current head.
+
+**Next:**
+1. Get #355's CI running and merge it.
+2. #350's check, once Teams is signed in.
+3. `/tdd` for #338's fix: in a worktree subagent, then a fresh `/code-review`, then a PR that closes #338.
+4. The Windows PC update to 0.3.120 / 1.9.0. Triage #352.
+
+**Waiting on the maintainer:** Teams sign-in on the Mac and the names for #350; #355's Actions problem; the Windows PC update; #319; #217.
+
+**Suggested skills:** `tdd` (#338, #350's fix), `code-review` (fresh, never by the author) before a merge, `diagnosing-bugs` (#352), `teams:troubleshoot` (Mac sign-in, the Windows update).
+
+## Resume here (session of 2026-12-07, Mac, evening: 0.3.120 released with #353; server.log shows load=)
+
+`main` = `4a5ee22` (`chore(release): v0.3.120 (extension 1.9.0)`). The Mac runs **0.3.120** with extension **1.9.0**. No PR is open except this handoff's. Every agent worktree and PR branch is removed.
+
+**Done this session:**
+- **#353 merged (`11df9fa`), closes #349:** the extension's hello says `load: "fresh" | "restart"`, and `server.log`'s `extension-connected` line logs it (details in the section below).
+- **Release 0.3.120 / extension 1.9.0** (`4a5ee22`), cut by `version.yml` (level=auto). npm shows 0.3.120. `npm i -g mcp-teams@latest` installed it on the Mac. The manager restarted `teams` at 18:50:14Z ("launch target changed"). `server.log` then showed 1.8.0 connecting first, and 1.9.0 connecting after it reloaded itself:
+  `extension-connected v=0.3.120 role=hub ext=1.9.0 transport=websocket load=fresh`
+  `fresh` is expected after an update's reload. A later reconnect from the same worker would say `load=restart`.
+- **#335 closed:** 0 unnamed of 11 tokens across both live runs. No option (c) for #332, and #341's stop stays as is. Reopen if a real search across meetings ever stops with `stoppedBy: "account unknown"`.
+- **The plan page** (https://claude.ai/artifact/QXUe8YVbUny9n62UdHkZ3a) shows #335, #345 and #349 closed and 0.3.120 released.
+
+**Next:**
+1. **The Windows PC update** to 0.3.120 / 1.9.0 (the checkout `C:\Orca_Project\mcp-teams`). Steps are in the 2026-12-06 section below, with 0.3.120 / 1.9.0 in place of 0.3.118 / 1.7.0. Then also check that `server.log` has an `extension-connected` line ending in `load=fresh` or `load=restart`.
+2. **Triage the new issues:** #352 (Hub health: `teamsTabs=0`, no captured session on the Hub PC, 0.3.119), #350 (`find_people` finds no one for the signed-in user's own name) and #338 (csa list calls hang 64 s with "team list session is not available").
+
+**Waiting on the maintainer:** the Windows PC update; the live look at editing in the send window (#319); #217's web store check on a clean profile.
+
+**Suggested skills:** `teams:troubleshoot` (the Windows update, #352), `diagnosing-bugs` (#338), `tdd` for any fix, `code-review` (fresh, never by the author) before a merge.
+
 ## Resume here (session of 2026-12-07, Mac: #348 and #353 merged; 0.3.119 released; #335 closed)
 
 `main` = `11df9fa` (Merge #353). The last release is **0.3.119** with extension **1.8.0**, and the Mac runs it. Unreleased on `main`: #353, which changes the extension (`feat(extension)`), so the next release is extension **1.9.0**. No PR is open except this handoff's, and every agent worktree and PR branch is removed.
