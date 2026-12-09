@@ -640,6 +640,10 @@ async function droppedOldCaptures() {
 
 function recordCompleted(details) {
   if (!teams.isTeamsOrigin(details.initiator)) return;
+  if (recordingKnownOff()) { // nothing was recorded for it: no key to rebuild, no storage read
+    trafficKeys.delete(details.requestId);
+    return;
+  }
   // The entry it was recorded under, if this worker heard it sent; else (#366: the worker restarted while
   // it was in flight) the entry its URL, method and tab name now.
   const key = trafficKeys.get(details.requestId) ?? helperTabOf(details.tabId).then((helper) => teams.summarizeRequest(details, helper).key);
