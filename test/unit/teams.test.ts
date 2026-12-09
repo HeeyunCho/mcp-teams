@@ -270,7 +270,26 @@ describe("#350: queryMeansMe, a people search for the signed-in user", () => {
   it("a name in another script with its romanization in parentheses: either part, or a word of it", () => {
     const kim = { name: "김민준(KIM MIN JUN)", addresses: [], mri: null };
     for (const q of ["김민준", "KIM MIN JUN", "Kim", "김민준(KIM MIN JUN)"]) expect(teams.queryMeansMe(q, kim), q).toBe(true);
-    for (const q of ["kim minjun", "김민"]) expect(teams.queryMeansMe(q, kim), q).toBe(false);
+    for (const q of ["kim minjun", "김"]) expect(teams.queryMeansMe(q, kim), q).toBe(false);
+  });
+
+  it("review: a Hangul query of 2 or more syllables that is part of a Hangul word of my name; not 1 syllable", () => {
+    const cho = { name: "조희윤 (BHEVS EU)", addresses: [], mri: null };
+    for (const q of ["희윤", "조희", "조희윤"]) expect(teams.queryMeansMe(q, cho), q).toBe(true);
+    for (const q of ["조", "윤", "희윤조", "김희윤"]) expect(teams.queryMeansMe(q, cho), q).toBe(false);
+  });
+
+  it("review: Unicode forms don't matter: NFD Hangul and full-width Latin, in the query or the name", () => {
+    const cho = { name: "조희윤 (BHEVS EU)", addresses: [], mri: null };
+    expect(teams.queryMeansMe("조희윤".normalize("NFD"), cho)).toBe(true);
+    expect(teams.queryMeansMe("희윤", { ...cho, name: cho.name.normalize("NFD") })).toBe(true);
+    expect(teams.queryMeansMe("Ｐａｔ Ｌｅｅ", me)).toBe(true);
+    expect(teams.queryMeansMe("pat", { ...me, name: "Ｐａｔ Ｌｅｅ （ＣＯＮＴＯＳＯ ＥＵ）" })).toBe(true);
+    expect(teams.queryMeansMe("contoso", { ...me, name: "Ｐａｔ Ｌｅｅ （ＣＯＮＴＯＳＯ ＥＵ）" })).toBe(false);
+  });
+
+  it("review: a name that isn't in the display name (a Korean name when it is romanized) can't be matched", () => {
+    expect(teams.queryMeansMe("이팻", me)).toBe(false);
   });
 
   it("nothing known about me, or an empty query: no match", () => {
