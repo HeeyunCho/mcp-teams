@@ -979,13 +979,29 @@ export function authScheme(headers) {
   return "none";
 }
 
-/** Describes one outgoing request for the traffic log: names only, never header or query values, which can carry tokens. */
-export function summarizeRequest(details) {
+/**
+ * Which tab a request came from (#338), as a marker rather than Chrome's tab id: "worker" for tabId -1
+ * (Chrome's id for a request no tab made: from a Teams origin, its service or shared worker), "helper"
+ * for the background tab the extension opened to recapture a session (`helperTabId`), "user" for any
+ * other tab.
+ */
+export function requestTab(tabId, helperTabId = null) {
+  if (tabId === -1) return "worker";
+  return helperTabId != null && tabId === helperTabId ? "helper" : "user";
+}
+
+/**
+ * Describes one outgoing request for the traffic log: names only, never header or query values, which can carry tokens.
+ * `helperTabId`: the background tab's id while it is open, so `tab` can name it (requestTab). The same request
+ * from two kinds of tab is two entries (the key holds the tab), each with its own count and status.
+ */
+export function summarizeRequest(details, helperTabId = null) {
   const url = new URL(details.url);
   const headers = details.requestHeaders ?? [];
   const path = url.pathname.slice(0, 300);
+  const tab = requestTab(details.tabId, helperTabId);
   return {
-    key: `${details.method} ${url.host}${path}`,
+    key: `${details.method} ${url.host}${path} ${tab}`,
     method: details.method,
     host: url.host,
     path,
@@ -993,12 +1009,13 @@ export function summarizeRequest(details) {
     headerNames: [...new Set(headers.map((h) => h.name.toLowerCase()))].sort(),
     auth: authScheme(headers),
     type: details.type,
+    tab,
   };
 }
 
 export const MAX_TRAFFIC = 400;
 
-/** Adds a request to the log (deduplicated by method + URL path), newest last. */
+/** Adds a request to the log (deduplicated by its key: method, URL path and tab marker), newest last. */
 export function recordTraffic(list, entry, at = Date.now()) {
   const old = list.find((e) => e.key === entry.key);
   const rest = list.filter((e) => e.key !== entry.key);
