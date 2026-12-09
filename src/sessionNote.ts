@@ -43,15 +43,18 @@ export type NoteFor = "get_version" | "failed call";
  * #352: no Teams tab and no session. The extension can't see a tab on the Microsoft sign-in page (its
  * host isn't a Teams one), nor a Teams tab in another browser profile, so either reads as no tab.
  */
-const NO_TEAMS_TAB =
+const NO_TAB_NOTE =
   "No Teams tab is open in this browser (a tab still on the Microsoft sign-in page doesn't count). Open https://teams.cloud.microsoft/ and sign in, in the same browser profile as the mcp-teams extension.";
 
 /** The note, or null when there is nothing to explain (or an older extension doesn't say). */
 export function sessionNote(status: TeamsStatus | null | undefined, now: number, noteFor: NoteFor = "get_version"): string | null {
   if (!status || status.sessions?.some((s) => s.sessionCaptured)) return null;
-  // A failed call already says "There is no Teams tab open" (the worker's NO_TEAMS_TAB).
-  if (status.teamsTabs === 0) return noteFor === "get_version" ? NO_TEAMS_TAB : null;
-  if (!status.teamsTabs) return null;
+  // Not for a failed call: with no Teams tab, list_teams, list_chats and list_meetings fail with "There
+  // is no Teams tab open" and send_to_self with "Nothing was sent: there is no Teams tab open"
+  // (requireTeamsTab); other tools open a background Teams tab themselves and, if it doesn't sign in,
+  // fail with "Teams was opened in a background tab but isn't signed in yet" (openTeamsTab).
+  if (status.teamsTabs === 0) return noteFor === "get_version" ? NO_TAB_NOTE : null;
+  if (!status.teamsTabs) return null; // no teamsTabs field: an extension that doesn't report it
   if (!("lastTeamsCall" in status)) return null; // an extension from before #103
   const last = status.lastTeamsCall ?? null;
   const signedIn = status.lastSignedInCall ?? null;

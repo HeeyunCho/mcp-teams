@@ -129,7 +129,7 @@ describe("#103: sessionNote is null when there is nothing to explain", () => {
 
 // #352: no Teams tab and no session: a browser that started without restoring Teams, a tab still on the
 // Microsoft sign-in page (which the extension can't see), or Teams open in another browser profile. #103
-// left get_version silent here; now it says so. A failed call already says "There is no Teams tab open".
+// left get_version silent here; now it says so. A failed call says so in its own error, or opens a tab itself.
 describe("#352: sessionNote names a missing Teams tab", () => {
   /** The status #352 reported: no Teams tab, nothing captured, no calls seen. */
   const noTab: TeamsStatus & Record<string, unknown> = {
@@ -151,7 +151,7 @@ describe("#352: sessionNote names a missing Teams tab", () => {
     );
   });
 
-  it("a failed call gets no note: its error already says there is no Teams tab open", () => {
+  it("a failed call gets no note: its own error says there is no Teams tab, or a tab opened for it isn't signed in", () => {
     expect(sessionNote(noTab, at("2026-12-07T15:41:00Z"), "failed call")).toBeNull();
   });
 });
