@@ -1657,7 +1657,7 @@ async function notListedNote(query, people, ctx) {
   const addresses = String(query).includes("@") ? await myAddressesForNote(me, ctx) : [];
   if (!teams.queryMeansMe(query, { name, addresses, mri: me })) return null;
   const who = name ? `the signed-in account, ${name}` : "the signed-in account";
-  return `Teams' people search doesn't list you (${who}), so a search for your own name or email never finds you; anyone listed is someone else.`;
+  return `Teams' people search doesn't list you (${who}), so a search for your own name or email never finds you; anyone listed is someone else. To message yourself, use send_to_self.`;
 }
 
 /** How long find_people waits for the signed-in user's addresses for its note, and how long it skips the lookup after one failed (#350). */
