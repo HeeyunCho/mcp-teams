@@ -219,6 +219,14 @@ let trafficUntil = null; // ms since 1970 when recording ends (0: off); null unt
  */
 let webRequestSeq = 0;
 const trafficSeqs = new Map();
+/**
+ * Per request in flight (Chrome's requestId), the key of its log entry, taken when it was sent (#338):
+ * its tab marker names the background tab as it was then, so its status still lands on that entry if
+ * the tab's run ended meanwhile. Dropped when Chrome reports it completed or failed; memory only, at
+ * most MAX_TRAFFIC_IN_FLIGHT (the oldest go first).
+ */
+const trafficKeys = new Map();
+const MAX_TRAFFIC_IN_FLIGHT = 1000;
 
 async function recordingUntil() {
   await restoreOnce();
@@ -519,6 +527,9 @@ function recordRequest(details) {
   countSharepointToken(details);
   if (recordingKnownOff()) return; // nothing of it is read while recording is off
   const entry = teams.summarizeRequest(details, helperRun?.tabId ?? null); // #338: tab says whether the background tab sent it
+  trafficKeys.delete(details.requestId); // a redirect sends it again: newest last
+  trafficKeys.set(details.requestId, entry.key);
+  if (trafficKeys.size > MAX_TRAFFIC_IN_FLIGHT) trafficKeys.delete(trafficKeys.keys().next().value);
   // The user its token names, if one does: compared in memory only, never logged or stored.
   const oid = teams.tokenOid(teams.pickHeaders(details.requestHeaders) ?? {});
   const seq = ++webRequestSeq;
@@ -625,8 +636,9 @@ async function droppedOldCaptures() {
 }
 
 function recordCompleted(details) {
-  if (!teams.isTeamsOrigin(details.initiator)) return;
-  const { key } = teams.summarizeRequest(details, helperRun?.tabId ?? null); // the request's entry: the same method, URL path and tab
+  const key = trafficKeys.get(details.requestId); // the entry it was recorded under, if it was
+  trafficKeys.delete(details.requestId);
+  if (key === undefined || !teams.isTeamsOrigin(details.initiator)) return;
   updateTraffic((list) => teams.recordStatus(list, key, details.statusCode), { ifRecording: true });
 }
 
@@ -3723,6 +3735,7 @@ export function registerListeners() {
   if (holdsTrafficHosts()) {
     chrome.webRequest.onBeforeSendHeaders.addListener(recordRequest, trafficFilter, ["requestHeaders", "extraHeaders"]);
     chrome.webRequest.onCompleted.addListener(recordCompleted, trafficFilter);
+    chrome.webRequest.onErrorOccurred.addListener((details) => void trafficKeys.delete(details.requestId), trafficFilter);
   }
   chrome.windows.onRemoved.addListener(onWindowRemoved);
   chrome.runtime.onMessage.addListener(onConfirmMessage);

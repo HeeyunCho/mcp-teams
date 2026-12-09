@@ -328,6 +328,10 @@ export function createFakeChrome({
   type WebRequestListener = { fn: Fn; urls: string[]; patterns: RegExp[]; types?: string[] };
   const webRequestBefore: WebRequestListener[] = [];
   const webRequestCompleted: WebRequestListener[] = [];
+  const webRequestError: WebRequestListener[] = [];
+  // Chrome's requestId: the last one given per method and URL, for a completed or errorOccurred fired without one.
+  const lastRequestIds = new Map<string, string>();
+  let requestSeq = 0;
   const webRequestListener = (fn: Fn, filter: { urls: string[]; types?: string[] }): WebRequestListener => ({ fn, urls: filter.urls, patterns: filter.urls.map(patternToRegExp), types: filter.types });
   type WebRequestDetails = {
     url: string;
@@ -336,6 +340,11 @@ export function createFakeChrome({
     initiator?: string;
     /** The tab that made the request (default 1, the user's Teams tab). */
     tabId?: number;
+    /**
+     * Chrome's id for the request, the same in each of its events. Left out, beforeSendHeaders gives a
+     * new one and a later completed or errorOccurred for the same method and URL takes it.
+     */
+    requestId?: string;
     requestHeaders?: { name: string; value: string }[];
     statusCode?: number;
   };
@@ -348,9 +357,13 @@ export function createFakeChrome({
    * `{ asChrome: true }` calls them all at once, without waiting for one before the next, as Chrome
    * does, so what one listener queues can land after the next has run (#35); it resolves once all are done.
    */
-  async function fireWebRequest(kind: "beforeSendHeaders" | "completed", details: WebRequestDetails, { asChrome = false }: { asChrome?: boolean } = {}) {
-    const list = kind === "completed" ? webRequestCompleted : webRequestBefore;
-    const full = { method: "GET", requestHeaders: [], type: "xmlhttprequest", initiator: TEAMS_ORIGIN, tabId: 1, ...details };
+  async function fireWebRequest(kind: "beforeSendHeaders" | "completed" | "errorOccurred", details: WebRequestDetails, { asChrome = false }: { asChrome?: boolean } = {}) {
+    const list = kind === "completed" ? webRequestCompleted : kind === "errorOccurred" ? webRequestError : webRequestBefore;
+    const sameRequest = `${details.method ?? "GET"} ${details.url}`;
+    let requestId = details.requestId;
+    if (requestId == null && kind === "beforeSendHeaders") lastRequestIds.set(sameRequest, (requestId = `fake-${++requestSeq}`));
+    requestId ??= lastRequestIds.get(sameRequest) ?? `fake-${++requestSeq}`;
+    const full = { method: "GET", requestHeaders: [], type: "xmlhttprequest", initiator: TEAMS_ORIGIN, tabId: 1, ...details, requestId };
     if (!holds(full.url)) return;
     const hearing = list.filter((l) => l.patterns.some((p) => p.test(full.url)) && (!l.types || l.types.includes(full.type)));
     if (asChrome) return void (await Promise.all(hearing.map((l) => l.fn(full))));
@@ -466,6 +479,7 @@ export function createFakeChrome({
     webRequest: {
       onBeforeSendHeaders: { addListener: (fn: Fn, filter: { urls: string[]; types?: string[] }) => void webRequestBefore.push(webRequestListener(fn, filter)) },
       onCompleted: { addListener: (fn: Fn, filter: { urls: string[]; types?: string[] }) => void webRequestCompleted.push(webRequestListener(fn, filter)) },
+      onErrorOccurred: { addListener: (fn: Fn, filter: { urls: string[]; types?: string[] }) => void webRequestError.push(webRequestListener(fn, filter)) },
     },
     storage: { session: storageArea("session", session), local: storageArea("local", local), onChanged: storageChanged },
     tabs: { query: spies.tabsQuery, get: spies.tabsGet, create: spies.tabsCreate, reload: spies.tabsReload, remove: spies.tabsRemove, onUpdated: tabUpdated, onRemoved: tabRemoved },
@@ -533,11 +547,11 @@ export function createFakeChrome({
       onMessage: runtimeMessage.listeners.length,
       windowsOnRemoved: windowRemoved.listeners.length,
       storageOnChanged: storageChanged.listeners.length,
-      webRequest: webRequestBefore.length + webRequestCompleted.length,
+      webRequest: webRequestBefore.length + webRequestCompleted.length + webRequestError.length,
       onAlarm: chrome.alarms.onAlarm.listeners.length,
     }),
-    /** The URL patterns of every webRequest listener the worker registered (onBeforeSendHeaders and onCompleted). */
-    webRequestUrls: () => [...new Set([...webRequestBefore, ...webRequestCompleted].flatMap((l) => l.urls))],
+    /** The URL patterns of every webRequest listener the worker registered (onBeforeSendHeaders, onCompleted and onErrorOccurred). */
+    webRequestUrls: () => [...new Set([...webRequestBefore, ...webRequestCompleted, ...webRequestError].flatMap((l) => l.urls))],
     /**
      * The worker stops (Chrome suspends it): its listeners go with it, chrome.storage stays. Load
      * the next one with loadWorker(fake) and call its registerListeners().
@@ -545,6 +559,7 @@ export function createFakeChrome({
     stopWorker() {
       webRequestBefore.length = 0;
       webRequestCompleted.length = 0;
+      webRequestError.length = 0;
       for (const e of [runtimeMessage, windowRemoved, storageChanged, tabUpdated, tabRemoved, chrome.runtime.onStartup, chrome.runtime.onInstalled, chrome.alarms.onAlarm]) e.listeners.length = 0;
     },
     /**

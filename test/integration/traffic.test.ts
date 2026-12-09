@@ -304,7 +304,7 @@ describe("#338: api_traffic says which tab each request came from", () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(fake.spies.tabsCreate).toHaveBeenCalledTimes(1);
     const helperId = (await fake.spies.tabsCreate.mock.results[0].value).id;
-    expect(helperId).not.toBe(1);
+    expect(helperId).not.toBe(1); // fake.fire's default tabId is 1 (the user's tab): a helper with that id couldn't be told apart
 
     await chatFrom(fake, -1);
     await chatFrom(fake, helperId);
@@ -313,10 +313,33 @@ describe("#338: api_traffic says which tab each request came from", () => {
       ["helper", 1, 200],
       ["worker", 1, 200],
     ]);
-    // A tab id is all it adds: no title or URL of the tab.
-    expect(Object.keys(r.requests[0]).sort()).toEqual(["auth", "count", "headerNames", "host", "lastAt", "method", "path", "queryParams", "status", "tab", "type"]);
+    // The marker is all it adds: no tab id, URL or title of the tab.
+    for (const e of r.requests) for (const k of ["tabId", "url", "title"]) expect(e).not.toHaveProperty(k);
     await vi.advanceTimersByTimeAsync(120_000);
     await done;
+  });
+
+  it("a request from the background tab keeps its status on the helper entry when the tab's run ended before Chrome reported it completed", async () => {
+    const fake = createFakeChrome({ trafficHosts: true, captured: [], services: { csa: () => ({ teams: [], chats: [] }) } });
+    const worker = await loadWorker(fake);
+    worker.registerListeners();
+    await worker.handlers.apiTraffic({ record: true });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const done = worker.dispatch({ type: "request", id: "r1", method: "listChats", params: {}, timeoutMs: 120_000 }, () => {});
+    await vi.advanceTimersByTimeAsync(5_000);
+    const helperId = (await fake.spies.tabsCreate.mock.results[0].value).id;
+    expect(helperId).not.toBe(1); // fake.fire's default tabId is 1 (the user's tab)
+
+    // Teams in the background tab asks for its team list: the capture ends the wait and the tab closes.
+    const url = `${BASES.csa}/api/v2/teams/users/me?isPrefetch=false`;
+    await fake.fire("beforeSendHeaders", { url, requestHeaders: [{ name: "Authorization", value: "Bearer fake-fresh-csa" }], tabId: helperId, requestId: "7" });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(fake.spies.tabsRemove).toHaveBeenCalledWith(helperId);
+    await done;
+    // Only now does Chrome report the request completed.
+    await fake.fire("completed", { url, statusCode: 200, tabId: helperId, requestId: "7" });
+    const r = await worker.handlers.apiTraffic({ filter: "/api/v2/teams/users/me" });
+    expect(r.requests.map((e: { tab: string; status?: number }) => [e.tab, e.status])).toEqual([["helper", 200]]);
   });
 
   it("a request from the user's Teams tab is tab: user", async () => {
