@@ -4,7 +4,11 @@
 // service, and answers status as the test says.
 import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
 import { Client } from "@modelcontextprotocol/client";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { diagnosticLog } from "../../src/serverLog.js";
 import { registerTools } from "../../src/tools.js";
 import { TOKEN } from "../helpers/bridgeHarness.js";
 import { createFakeChrome, loadWorker, type Worker } from "../helpers/fakeChrome.js";
@@ -138,6 +142,19 @@ describe("#103: a failed call keeps its error when there is nothing to explain",
     expect(csaCached).toMatch(/^Teams' team list session is not available: /);
     const r = await failing("list_teams", csaCached, neverSignedIn, "2026-10-01T11:30:00Z");
     expect(r).toEqual({ isError: true, text: csaCached, calls: ["listTeams"] });
+  });
+
+  it("#338: server.log names the worker's own 'didn't fetch its team list' error csa-cached", () => {
+    // serverLog.ts recognises the worker's wording by its prefix: reworded in background.js, it would
+    // fall back to kind=other while the unit test's copy of the old wording still passed.
+    const dir = mkdtempSync(join(tmpdir(), "mt-slog-"));
+    try {
+      const file = join(dir, "server.log");
+      diagnosticLog({ file, version: "0.3.62", role: () => "none" }).toolCall("list_teams", 26_000, new Error(csaCached));
+      expect(readFileSync(file, "utf8")).toMatch(/ name=list_teams ok=no .* kind=csa-cached(?: |$)/m);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("search's session missing: its own remedy stays, and status isn't asked", async () => {
