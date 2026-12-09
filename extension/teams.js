@@ -1015,16 +1015,29 @@ export function summarizeRequest(details, helperTabId = null) {
 
 export const MAX_TRAFFIC = 400;
 
+/**
+ * An entry saved by an extension from before #338 has no tab, and its key is the method and URL path only. A
+ * recording window kept across the update's reload (#345) restores such entries (#366); the endpoint's next
+ * request takes the old entry in (its count too, whichever tabs sent those), and a status for an endpoint only
+ * the old entry holds lands on it.
+ */
+const untabbedKey = (key) => key.slice(0, key.lastIndexOf(" "));
+
 /** Adds a request to the log (deduplicated by its key: method, URL path and tab marker), newest last. */
 export function recordTraffic(list, entry, at = Date.now()) {
   const old = list.find((e) => e.key === entry.key);
-  const rest = list.filter((e) => e.key !== entry.key);
-  return [...rest, { ...old, ...entry, count: (old?.count ?? 0) + 1, lastAt: at }].slice(-MAX_TRAFFIC);
+  const untabbed = list.find((e) => !e.tab && e.key === untabbedKey(entry.key));
+  const rest = list.filter((e) => e.key !== entry.key && e !== untabbed);
+  const count = (untabbed?.count ?? 0) + (old?.count ?? 0) + 1;
+  return [...rest, { ...untabbed, ...old, ...entry, count, lastAt: at }].slice(-MAX_TRAFFIC);
 }
 
-/** Records the response status for the request with this key. */
+/** Records the response status for the request with this key (or on its endpoint's entry with no tab, #366); the same list if neither is there. */
 export function recordStatus(list, key, status) {
-  return list.map((e) => (e.key === key ? { ...e, status } : e));
+  let at = list.findIndex((e) => e.key === key);
+  if (at < 0) at = list.findIndex((e) => !e.tab && e.key === untabbedKey(key));
+  if (at < 0) return list;
+  return list.map((e, i) => (i === at ? { ...e, status } : e));
 }
 
 /** Newest first, optionally only entries whose host or path contains `filter`. */
