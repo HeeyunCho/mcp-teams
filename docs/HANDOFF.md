@@ -1,8 +1,8 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
-## Resume here (session of 2026-12-09, Mac: #338 and #352 fixed; 0.3.121 released; #350 and #363 merged; #361 triaged)
+## Resume here (session of 2026-12-09, Mac: #338 and #352 fixed; 0.3.121 released; #350 and #363 merged; #361 triaged and built)
 
-`main` = `9e63ded` (Merge #360). The last release is **0.3.121** with extension **1.9.1** (`14f237e`), and the Mac runs it. Merged since that release, and not yet released: #357 (server only), #358 (a test only), #359 (extension and server) and #363 (extension and server).
+`main` = `5449eaf` (Merge #365). The last release is **0.3.121** with extension **1.9.1** (`14f237e`), and the Mac runs it. Merged since that release, and not yet released: #357 (server only), #358 (a test only), #359 (extension and server) and #363 (extension and server).
 
 **Merged this session:**
 - **#356 (`31cca54`), closes #338:**
@@ -35,6 +35,13 @@
   - **Names:** an untitled 1:1 chat is named from the last message's `imdisplayname` (`lastFrom` in `parseConversations`, then `chatTitle`). Untitled group chats stay untitled (`title: null`) with a note.
   - **`list_teams` and `list_meetings`:** they say "… is unavailable: <csa reason>" instead of returning an empty list.
   - Not yet checked: the real shape of chatsvc's conversation list. The brief says to parse it defensively; the live check comes after a release.
+- **#361's fix, built test-first** on `fix/361-chatsvc-fallback` (a worktree subagent, 4 commits on `5449eaf`). Full suite: 106 files, 1488 passed, 9 skipped.
+  - `list_chats` falls back to `chatsFromChatsvc` only on an error marked `csaUnavailable` (`SERVICE_HELP.csa` after the wait, `CSA_CACHED`). Next-page links are checked by `teams.conversationListPage`, at most `MAX_PAGES`. The result is never cached.
+  - `parseConversations` adds `lastFrom`, and `chatTitle` names untitled 1:1 chats from it. `list_teams`/`list_meetings` go through `csaList` and fail with "… is unavailable: <csa error>". `src/sessionNote.ts` and `src/serverLog.ts` accept that prefix.
+  - The #338 timing tests (`csaRecaptureTimings`, `recaptureAfterReload`) now use `list_teams`, since `list_chats` falls back instead of failing.
+  - **Review (fresh `/code-review`): merge after fixes.** No blockers, no Standards violations. **S1 (should-fix):** `mriOf` (`extension/teams.js:308`) calls `decodeURIComponent` unguarded, so one malformed `lastMessage.from` throws `URIError` and fails the whole fallback. Being fixed test-first on the same branch, then PR, CI and merge.
+  - Review nits, not fixed: next-page links from another host are re-pointed at chatsvc rather than rejected (S2); the `list_chats` note says more than the spec asked (S3); a few behaviours are implied by the tests rather than asserted (S4); GLOSSARY style and term use (T1, T2); the tool names are repeated in two server-side regexes (T3); some duplicated code (T4).
+  - **The live check of chatsvc's list shape still needs a release** (and an extension reload).
 
 **Open:**
 - **Another session commits on the local `main`.** Its work had to be moved off twice this session, by saving it on a branch and resetting `main` to `origin/main`. Agents should work on a branch or in a worktree, never on `main`.
@@ -45,7 +52,7 @@
 
 **Next:**
 1. **The real-name cleanup:** fictional names (김민준 / CONTOSO) in #359's fixtures and comments, plus a repo-wide check for other real data. PR, CI, merge. Do this before any release.
-2. **#361's fix** (`ready-for-agent`): build it from the brief on #361, test-first, with a fresh `/code-review` before the merge.
+2. **#361's fix:** S1 test-first, then PR, CI and merge (in progress). After the release, the live check of chatsvc's list shape, recorded on #361.
 3. **A release** for #357, #359 (with the name fix) and #363, when the maintainer wants one (ask first). Then reload the extension.
 4. **#338's and #361's live check** (counts only), on the released build: read each signed-in chatsvc/mt entry's `tab`. Record it on #338 and #361.
 5. **The Windows PC update** to that release (steps as in the 2026-12-06 section, with the `load=` check).
