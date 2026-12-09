@@ -1644,6 +1644,43 @@ async function searchPeople(query, limit, ctx = null) {
   return teams.parseSuggestions(await api("substrate", "/search/api/v1/suggestions?scenario=peoplepicker.newChat", { method: "POST", body, ctx, repeatable: true }));
 }
 
+/**
+ * #350: Teams' people search (peoplepicker.newChat) never lists the signed-in user, so a search
+ * for your own name or email finds nobody, or only others. When `query` means the signed-in user
+ * (teams.queryMeansMe: their name from a captured session's token, their addresses from their
+ * profile, only looked up for an email) and they aren't among `people`, a note says so; else null.
+ */
+async function notListedNote(query, people, ctx) {
+  const me = await myMri();
+  if (!me || people.some((p) => p.mri === me)) return null;
+  const name = await myNameFromSessions(me);
+  const addresses = String(query).includes("@") ? await myAddressesForNote(me, ctx) : [];
+  if (!teams.queryMeansMe(query, { name, addresses, mri: me })) return null;
+  const who = name ? `the signed-in account, ${name}` : "the signed-in account";
+  return `Teams' people search doesn't list you (${who}), so a search for your own name or email never finds you; anyone listed is someone else. To message yourself, use send_to_self.`;
+}
+
+/** How long find_people waits for the signed-in user's addresses for its note, and how long it skips the lookup after one failed (#350). */
+const SELF_LOOKUP_MS = 3_000;
+const SELF_LOOKUP_RETRY_MS = 60_000;
+let selfLookupFailed = null; // { me, at }: the last lookup of these addresses that failed, timed out or found none
+
+/**
+ * myAddresses for notListedNote, or none: a slow people service mustn't turn a search that has
+ * answered into a timeout, so it waits at most SELF_LOOKUP_MS (the lookup goes on and fills the
+ * cache if it answers later), and after a failure it doesn't ask again for SELF_LOOKUP_RETRY_MS.
+ */
+async function myAddressesForNote(me, ctx) {
+  if (selfLookupFailed?.me === me && Date.now() - selfLookupFailed.at < SELF_LOOKUP_RETRY_MS) return [];
+  let timer;
+  const timedOut = new Promise((r) => (timer = setTimeout(() => r(null), SELF_LOOKUP_MS)));
+  const addresses = await Promise.race([myAddresses(me, ctx).catch(() => null), timedOut]).finally(() => clearTimeout(timer));
+  ctx?.check(); // a withdrawn request ends here
+  if (addresses?.length) return addresses;
+  selfLookupFailed = { me, at: Date.now() };
+  return [];
+}
+
 /** Each name or address as the one person it means (see teams.pickPerson). */
 async function resolvePeople(queries, me, ctx = null) {
   const people = [];
@@ -2067,7 +2104,8 @@ export const handlers = {
 
   async findPeople({ query, limit = 10 }, ctx) {
     const people = await searchPeople(query, limit, ctx);
-    return { count: people.length, people };
+    const note = await notListedNote(query, people, ctx);
+    return { count: people.length, people, ...(note ? { note } : {}) };
   },
 
   async listMeetings({ query, limit = 20, transcriptOnly = false, refresh = false }, ctx) {

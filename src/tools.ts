@@ -475,7 +475,7 @@ export function registerTools(server: McpServer, bridge: ExtensionBridge, config
     {
       title: "Find people",
       description:
-        "Looks people up by name or email in your organization (and people you work with), as in Teams' people picker: name, email, job title, department, office.",
+        "Looks people up by name or email in your organization (and people you work with), as in Teams' people picker: name, email, job title, department, office. Teams' people search doesn't list you (the signed-in account): a search for your own name or email doesn't find you, and the result may have a `note` saying so. To message yourself, use send_to_self.",
       inputSchema: z.object({
         query: z.string().trim().min(1),
         limit: z.number().int().min(1).max(50).default(10),

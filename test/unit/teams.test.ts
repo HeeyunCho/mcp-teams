@@ -231,6 +231,74 @@ describe("people and search", () => {
   });
 });
 
+describe("#350: queryMeansMe, a people search for the signed-in user", () => {
+  const me = { name: "Pat Lee (CONTOSO EU)", addresses: ["pat.lee@contoso.example"], mri: `8:orgid:${OID}` };
+
+  it("my full name, with or without the org suffix, in any order and case", () => {
+    for (const q of ["Pat Lee (CONTOSO EU)", "Pat Lee", "pat lee", "Lee, Pat", "  PAT  LEE "]) expect(teams.queryMeansMe(q, me), q).toBe(true);
+  });
+
+  it("one whole word of my name: the first name or the surname", () => {
+    expect(teams.queryMeansMe("Pat", me)).toBe(true);
+    expect(teams.queryMeansMe("lee", me)).toBe(true);
+    expect(teams.queryMeansMe("Pat Lee CONTOSO", me)).toBe(true);
+  });
+
+  it("not a word of my name only in part, nor another person's full name that shares a word", () => {
+    for (const q of ["Pa", "Patrick", "Pat Kim", "Lee Ann", "Alex Doe"]) expect(teams.queryMeansMe(q, me), q).toBe(false);
+  });
+
+  it("not the org suffix alone: everyone in the org has it", () => {
+    for (const q of ["CONTOSO EU", "contoso", "EU", "(CONTOSO EU)"]) expect(teams.queryMeansMe(q, me), q).toBe(false);
+  });
+
+  it("an email: only one of my own addresses, in any case", () => {
+    expect(teams.queryMeansMe("Pat.Lee@Contoso.example", me)).toBe(true);
+    expect(teams.queryMeansMe("alex.doe@contoso.example", me)).toBe(false);
+    expect(teams.queryMeansMe("pat.lee@contoso.example", { ...me, addresses: [] })).toBe(false);
+  });
+
+  it("the part of my address before the @, as words of my name", () => {
+    expect(teams.queryMeansMe("pat.lee", me)).toBe(true);
+  });
+
+  it("my MRI", () => {
+    expect(teams.queryMeansMe(`8:orgid:${OID.toUpperCase()}`, me)).toBe(true);
+    expect(teams.queryMeansMe("8:orgid:11111111-2222-4333-8444-555555555555", me)).toBe(false);
+  });
+
+  it("a name in another script with its romanization in parentheses: either part, or a word of it", () => {
+    const kim = { name: "김민준(KIM MIN JUN)", addresses: [], mri: null };
+    for (const q of ["김민준", "KIM MIN JUN", "Kim", "김민준(KIM MIN JUN)"]) expect(teams.queryMeansMe(q, kim), q).toBe(true);
+    for (const q of ["kim minjun", "김"]) expect(teams.queryMeansMe(q, kim), q).toBe(false);
+  });
+
+  it("review: a Hangul query of 2 or more syllables that is part of a Hangul word of my name; not 1 syllable", () => {
+    const cho = { name: "조희윤 (BHEVS EU)", addresses: [], mri: null };
+    for (const q of ["희윤", "조희", "조희윤"]) expect(teams.queryMeansMe(q, cho), q).toBe(true);
+    for (const q of ["조", "윤", "희윤조", "김희윤"]) expect(teams.queryMeansMe(q, cho), q).toBe(false);
+  });
+
+  it("review: Unicode forms don't matter: NFD Hangul and full-width Latin, in the query or the name", () => {
+    const cho = { name: "조희윤 (BHEVS EU)", addresses: [], mri: null };
+    expect(teams.queryMeansMe("조희윤".normalize("NFD"), cho)).toBe(true);
+    expect(teams.queryMeansMe("희윤", { ...cho, name: cho.name.normalize("NFD") })).toBe(true);
+    expect(teams.queryMeansMe("Ｐａｔ Ｌｅｅ", me)).toBe(true);
+    expect(teams.queryMeansMe("pat", { ...me, name: "Ｐａｔ Ｌｅｅ （ＣＯＮＴＯＳＯ ＥＵ）" })).toBe(true);
+    expect(teams.queryMeansMe("contoso", { ...me, name: "Ｐａｔ Ｌｅｅ （ＣＯＮＴＯＳＯ ＥＵ）" })).toBe(false);
+  });
+
+  it("review: a name that isn't in the display name (a Korean name when it is romanized) can't be matched", () => {
+    expect(teams.queryMeansMe("이팻", me)).toBe(false);
+  });
+
+  it("nothing known about me, or an empty query: no match", () => {
+    expect(teams.queryMeansMe("Pat Lee", { name: null, addresses: [], mri: null })).toBe(false);
+    expect(teams.queryMeansMe("", me)).toBe(false);
+    expect(teams.queryMeansMe("  ()  ", me)).toBe(false);
+  });
+});
+
 describe("shapes seen live", () => {
   it("reads csa's chat list: isOneOnOne, camelCase last message, bots named after their last message", () => {
     const me = `8:orgid:${OID}`;
