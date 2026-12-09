@@ -305,12 +305,16 @@ export async function pairingProof(token, role, nonce) {
 
 // ------------------------------------------------------------ people
 
-/** "8:orgid:<guid>" (or a contact URL ending in it) -> the MRI. */
+/** "8:orgid:<guid>" (or a contact URL ending in it) -> the MRI; null when it has a malformed escape. */
 export function mriOf(value) {
   if (!value) return null;
   const s = String(value);
   const i = s.lastIndexOf("/contacts/");
-  return decodeURIComponent(i === -1 ? s : s.slice(i + "/contacts/".length));
+  try {
+    return decodeURIComponent(i === -1 ? s : s.slice(i + "/contacts/".length));
+  } catch {
+    return null;
+  }
 }
 
 export const oidOf = (mri) => /^8:orgid:([0-9a-f-]{36})$/i.exec(mri ?? "")?.[1]?.toLowerCase() ?? null;

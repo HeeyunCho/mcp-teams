@@ -369,6 +369,15 @@ describe("#361: chatsvc's conversation list (list_chats' fallback when csa can't
     expect(teams.parseConversations({ conversations: "x" })).toEqual([]);
     expect(teams.parseConversations({ conversations: [null, 5, { id: 7 }, {}] })).toEqual([]);
   });
+
+  it("keeps a chat whose last sender has a malformed escape, with no sender (#361 review S1)", () => {
+    const [chat] = teams.parseConversations({
+      conversations: [
+        { id: "19:a_b@unq.gbl.spaces", lastMessage: { id: "5", imdisplayname: "김민준", from: "https://x/v1/users/ME/contacts/8:orgid:%E0%A4%A" } },
+      ],
+    });
+    expect(chat).toMatchObject({ id: "19:a_b@unq.gbl.spaces", lastFrom: null });
+  });
 });
 
 describe("shapes seen live", () => {
