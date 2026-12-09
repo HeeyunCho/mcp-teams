@@ -10,7 +10,7 @@ const ME = `8:orgid:${ME_OID}`;
 const MY_NAME = "Pat Lee (CONTOSO EU)";
 const MY_EMAIL = "pat.lee@contoso.example";
 const ALEX = { DisplayName: "Alex Doe", EmailAddresses: ["alex.doe@contoso.example"], ExternalDirectoryObjectId: "00000000-0000-4000-8000-00000000000a" };
-const NOTE = /^Teams' people search doesn't list you \(the signed-in account, Pat Lee \(CONTOSO EU\)\)/;
+const NOTE = /^Teams' people search doesn't list you \(the signed-in account, Pat Lee \(CONTOSO EU\)\).*To message yourself, use send_to_self\.$/;
 
 afterEach(() => {
   stopWorkers();
