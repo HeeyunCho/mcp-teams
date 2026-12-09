@@ -23,6 +23,8 @@ let ext: WebSocket;
 // Whether the fake extension's account is in no teams (its list_teams then has a note).
 let inNoTeams = false;
 const NO_TEAMS_NOTE = "Teams is signed in as Alex Doe (alex@contoso.example) and this account is in no teams.";
+/** #350: the extension's note when find_people's query means the signed-in user (Pat Lee here). */
+const SELF_NOTE = "Teams' people search doesn't list you (the signed-in account, Pat Lee), so a search for your own name or email never finds you; anyone listed is someone else.";
 
 const fakeExtension: Record<string, (p: any) => unknown> = {
   status: () => ({ extensionVersion: VERSION, teamsTabs: 1, services: { chatsvc: "2026-10-10T08:00:00Z" } }),
@@ -40,7 +42,10 @@ const fakeExtension: Record<string, (p: any) => unknown> = {
     };
   },
   searchMessages: (p) => ({ query: p.query, total: 1, results: [{ conversationId: "19:a@unq.gbl.spaces", text: "budget" }] }),
-  findPeople: () => ({ count: 1, people: [{ name: "Bo Kim", email: "bo@x.com" }] }),
+  findPeople: (p) =>
+    p.query === "Pat Lee"
+      ? { count: 0, people: [], note: SELF_NOTE }
+      : { count: 1, people: [{ name: "Bo Kim", email: "bo@x.com" }] },
   listMeetings: (p) => ({ total: 1, meetings: [{ id: "19:meeting_x@thread.v2", title: "Sync", transcriptOnly: p.transcriptOnly }] }),
   readTranscript: (p) => ({ meeting: "Sync", transcript: "[00:00:01] Bo Kim: hi", params: p }),
   searchTranscripts: (p) => ({ query: p.query, meetingsSearched: 0, matches: 0, results: [], params: p }),
@@ -172,6 +177,18 @@ describe("MCP server end to end", () => {
   it("searches messages and finds people", async () => {
     expect((await call("search_messages", { query: "budget" })).data.total).toBe(1);
     expect((await call("find_people", { query: "bo" })).data.people[0].email).toBe("bo@x.com");
+  });
+
+  it("#350: find_people for yourself passes the extension's note on; for a colleague, no note", async () => {
+    expect(await call("find_people", { query: "Pat Lee" })).toEqual({ isError: false, data: { count: 0, people: [], note: SELF_NOTE } });
+    const colleague = await call("find_people", { query: "bo" });
+    expect(colleague.isError).toBe(false);
+    expect(colleague.data).not.toHaveProperty("note");
+  });
+
+  it("#350: find_people's description says Teams' people search doesn't list you", async () => {
+    const { tools } = await client.listTools();
+    expect(tools.find((t) => t.name === "find_people")?.description).toMatch(/doesn't list you \(the signed-in account\)/);
   });
 
   it("starts a chat with people, and needs exactly one of conversation or to", async () => {
