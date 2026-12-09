@@ -636,9 +636,11 @@ async function droppedOldCaptures() {
 }
 
 function recordCompleted(details) {
-  const key = trafficKeys.get(details.requestId); // the entry it was recorded under, if it was
+  if (!teams.isTeamsOrigin(details.initiator)) return;
+  // The entry it was recorded under, if this worker heard it sent; else (#366: the worker restarted while
+  // it was in flight) the entry its URL, method and tab name now.
+  const key = trafficKeys.get(details.requestId) ?? teams.summarizeRequest(details, helperRun?.tabId ?? null).key;
   trafficKeys.delete(details.requestId);
-  if (key === undefined || !teams.isTeamsOrigin(details.initiator)) return;
   updateTraffic((list) => teams.recordStatus(list, key, details.statusCode), { ifRecording: true });
 }
 
