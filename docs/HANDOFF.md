@@ -1,8 +1,15 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
-## Resume here (session of 2026-12-09, Mac: #338 and #352 fixed; 0.3.121 and 0.3.122 released; #350, #363 and #361 merged)
+## Resume here (session of 2026-12-09, Mac: #338 and #352 fixed; 0.3.121, 0.3.122 and 0.3.123 released; #350, #363 and #361 merged)
 
-`main` = `727c59d` (Merge #368). The last release is **0.3.122** with extension **1.10.0** (`e60fe23`, cut by another session at 18:21Z), and the Mac has it installed (`npm ls -g`). It carries #357, #358, #359, #363 and #364 (the fictional-names fix). Merged since, and not yet released: **#368** (extension and server, closes #361). A `version.yml` run (level=auto, run 48383274941) was started for it from `727c59d`; its result goes in the next pass.
+`main` = `0a8ebff` (Merge #369, after the release commit `8ef26b3`). The last release is **0.3.123** with extension **1.10.1** (`8ef26b3`, `version.yml` level=auto, run 48383274941), carrying **#368** (closes #361). Before it, **0.3.122** / 1.10.0 (`e60fe23`, cut by another session at 18:21Z) carried #357, #358, #359, #363 and #364 (the fictional-names fix). Nothing is merged and unreleased.
+
+**0.3.123 on the Mac:** `npm i -g mcp-teams@latest` installed it once npm's `latest` showed 0.3.123 (a few minutes after the run). `reload_extension` reported 1.10.1 before and after (the extension had already picked up the update). `get_version`: server 0.3.123 (build `c34c826f093e`), extension 1.10.1, `restartNeeded: false`, `extensionSupported: true`, `bridge: connected`, role hub, `transport: websocket`. But **no session was captured**: `teamsTabs` 1, `sessionCaptured: false`, all services null, with the note that the Teams tab had made no calls and may be asleep.
+
+**After the maintainer clicked into the Teams tab, the live check ran** (counts only; [#361](https://github.com/HeeyunCho/mcp-teams/issues/361#issuecomment-7563198727), [#338](https://github.com/HeeyunCho/mcp-teams/issues/338#issuecomment-7563199258)):
+- **The list calls:** csa came. `list_chats` (81 chats) went through csa, so the chatsvc fallback did not run. `list_teams` returned 0 teams with the usual note, and `list_meetings` returned 61.
+- **chatsvc's list shape is still unchecked:** no chatsvc request was recorded. Checking it needs a run where the csa wait fails, with `api_traffic` recording.
+- **Tabs of the signed-in calls:** mt had 11 entries from `helper`, 1 from `user` and 0 from `worker`; csa had 1 `helper` and 1 `user`; chatsvc had none. No worker sign-in. The `user` rows may be #366's mislabel after the extension reload.
 
 **Merged this session:**
 - **#356 (`31cca54`), closes #338:**
@@ -52,11 +59,9 @@
   - success means csa came.
 
 **Next:**
-1. **The release with #368** (run 48383274941): install it on the Mac (`npm i -g mcp-teams@latest`), reload the extension, and check `get_version` (`restartNeeded: false`).
-2. **The live check of chatsvc's list shape** on that build, recorded on #361.
-3. **#366** (needs-triage): follow-ups to #363's `tab` field. Another session is building it on `fix/366-api-traffic-tab` (not pushed, no PR).
-4. **#338's and #361's live check** (counts only), on the released build: read each signed-in chatsvc/mt entry's `tab`. Record it on #338 and #361.
-5. **The Windows PC update** to that release (steps as in the 2026-12-06 section, with the `load=` check).
+1. **#366** (needs-triage): follow-ups to #363's `tab` field. **Another session is building it** on `fix/366-api-traffic-tab`, in the locked worktree `.claude/worktrees/agent-a12555f6d6e9bf0d7`. It has 8 test-first commits on `e60fe23`; not pushed, no PR. A read-only `/code-review` of it was started from this session.
+2. **The live check of chatsvc's list shape**, the next time the csa wait fails (`CSA_CACHED` or the 64 s wait), with `api_traffic` recording. Record it on #361.
+3. **The Windows PC update** to 0.3.123 (steps as in the 2026-12-06 section, with the `load=` check).
 6. **Docs follow-up from #357's second review:** "browser profile", not a bare "profile" (GLOSSARY's Profile is the extension's hash), in `skills/troubleshoot/SKILL.md` and `README.md`.
 
 **Waiting on the maintainer:** the Windows PC update; a look at the Hub PC's `server.log` around 2026-12-07 15:41Z (#352's cause: no tab, a sign-in page, or another profile); changing the Hub PC task so `teamsTabs` 0 isn't filed as a bug; the live look at editing in the send window (#319); #217's web store check on a clean profile.
