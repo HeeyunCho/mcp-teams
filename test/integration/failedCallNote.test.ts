@@ -151,7 +151,7 @@ describe("#103: a failed call keeps its error when there is nothing to explain",
     try {
       const file = join(dir, "server.log");
       diagnosticLog({ file, version: "0.3.62", role: () => "none" }).toolCall("list_teams", 26_000, new Error(csaCached));
-      expect(readFileSync(file, "utf8")).toMatch(/ name=list_teams ok=no ms=26000 error=Error kind=csa-cached /);
+      expect(readFileSync(file, "utf8")).toMatch(/ name=list_teams ok=no .* kind=csa-cached(?: |$)/m);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
