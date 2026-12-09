@@ -836,7 +836,7 @@ export const sameName = (name, query) => nameForms(name).includes(nameWords(quer
 
 const HANGUL = /^\p{Script=Hangul}+$/u;
 
-/** A query word means a name word: the same word, or 2+ Hangul syllables within a Hangul word ("희윤" in "조희윤"; not "조"). */
+/** A query word means a name word: the same word, or 2+ Hangul syllables within a Hangul word ("민준" in "김민준"; not "김"). */
 const wordMatches = (asked, word) => asked === word || (asked.length >= 2 && HANGUL.test(asked) && HANGUL.test(word) && word.includes(asked));
 
 /**
@@ -850,7 +850,7 @@ const wordMatches = (asked, word) => asked === word || (asked.length >= 2 && HAN
  *   Latin) ignored: every word of the query is a whole word of my display name ("Pat", "lee",
  *   "Lee, Pat", "pat.lee", "Pat Lee (CONTOSO EU)" for "Pat Lee (CONTOSO EU)"; not "Pa",
  *   "Patrick" or "Pat Kim"), or, in Hangul, 2 or more syllables within one of its Hangul words
- *   ("희윤" or "조희" for "조희윤", which Koreans search by; not a lone "조", which many share);
+ *   ("민준" or "김민" for "김민준", which Koreans search by; not a lone "김", which many share);
  *   and at least one of them is a word of the name itself, not of an org suffix in parentheses,
  *   which everyone in the org shares ("CONTOSO EU" alone isn't me). A "(…)" part counts as the
  *   name itself when the rest has no Latin letters: then it is the romanization ("김민준(KIM MIN

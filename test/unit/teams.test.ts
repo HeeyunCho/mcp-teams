@@ -274,15 +274,15 @@ describe("#350: queryMeansMe, a people search for the signed-in user", () => {
   });
 
   it("review: a Hangul query of 2 or more syllables that is part of a Hangul word of my name; not 1 syllable", () => {
-    const cho = { name: "조희윤 (BHEVS EU)", addresses: [], mri: null };
-    for (const q of ["희윤", "조희", "조희윤"]) expect(teams.queryMeansMe(q, cho), q).toBe(true);
-    for (const q of ["조", "윤", "희윤조", "김희윤"]) expect(teams.queryMeansMe(q, cho), q).toBe(false);
+    const minjun = { name: "김민준 (CONTOSO EU)", addresses: [], mri: null };
+    for (const q of ["민준", "김민", "김민준"]) expect(teams.queryMeansMe(q, minjun), q).toBe(true);
+    for (const q of ["김", "준", "민준김", "박민준"]) expect(teams.queryMeansMe(q, minjun), q).toBe(false);
   });
 
   it("review: Unicode forms don't matter: NFD Hangul and full-width Latin, in the query or the name", () => {
-    const cho = { name: "조희윤 (BHEVS EU)", addresses: [], mri: null };
-    expect(teams.queryMeansMe("조희윤".normalize("NFD"), cho)).toBe(true);
-    expect(teams.queryMeansMe("희윤", { ...cho, name: cho.name.normalize("NFD") })).toBe(true);
+    const minjun = { name: "김민준 (CONTOSO EU)", addresses: [], mri: null };
+    expect(teams.queryMeansMe("김민준".normalize("NFD"), minjun)).toBe(true);
+    expect(teams.queryMeansMe("민준", { ...minjun, name: minjun.name.normalize("NFD") })).toBe(true);
     expect(teams.queryMeansMe("Ｐａｔ Ｌｅｅ", me)).toBe(true);
     expect(teams.queryMeansMe("pat", { ...me, name: "Ｐａｔ Ｌｅｅ （ＣＯＮＴＯＳＯ ＥＵ）" })).toBe(true);
     expect(teams.queryMeansMe("contoso", { ...me, name: "Ｐａｔ Ｌｅｅ （ＣＯＮＴＯＳＯ ＥＵ）" })).toBe(false);
@@ -455,7 +455,7 @@ describe("meetings", () => {
     originalarrivaltime: "2026-10-06T08:06:54.0570000Z",
     properties: { skypeguid: "call-1" },
     content:
-      `<ended/><partlist alt="" count="2"><part identity="${me}"><name>${me}</name><displayName>Heeyun Cho</displayName><duration>4335</duration></part><part identity="8:orgid:b"><name>8:orgid:b</name><displayName>Bo &amp; Co</displayName><duration>4335</duration></part></partlist><callEventType>callEnded</callEventType><callId>call-1</callId>`,
+      `<ended/><partlist alt="" count="2"><part identity="${me}"><name>${me}</name><displayName>Pat Lee</displayName><duration>4335</duration></part><part identity="8:orgid:b"><name>8:orgid:b</name><displayName>Bo &amp; Co</displayName><duration>4335</duration></part></partlist><callEventType>callEnded</callEventType><callId>call-1</callId>`,
   };
   const recording = {
     messagetype: "RichText/Media_CallRecording",
@@ -478,7 +478,7 @@ describe("meetings", () => {
         end: "2026-10-06T08:06:54Z",
         minutes: 72,
         scheduled: { start: "2026-10-06T07:00:00Z", end: "2026-10-06T08:00:00Z" },
-        attendees: ["Heeyun Cho", "Bo & Co"],
+        attendees: ["Pat Lee", "Bo & Co"],
         recording: "https://x-my.sharepoint.com/:v:/p/bo/abc",
         transcript: true,
         transcriptUrl: "https://x-my.sharepoint.com/personal/bo/_api/v2.1/drives/d/items/i/versions/current/media/transcripts/t/content?a=1&b=2",
