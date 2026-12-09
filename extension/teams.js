@@ -809,30 +809,35 @@ export function clientMessageId() {
 
 // ------------------------------------------------------------ new chats
 
-/** Letters and digits of a name as a sorted set of words: "Novak, Jana" ~ "Jana Novak". */
-const nameWords = (s) =>
+/** Lowercase letter-and-digit words of a text, unsorted; NFKC first, so NFD Hangul and full-width Latin read as usual. */
+const words = (s) =>
   String(s ?? "")
+    .normalize("NFKC")
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
-    .filter(Boolean)
-    .sort()
-    .join(" ");
+    .filter(Boolean);
+
+/** Letters and digits of a name as a sorted set of words: "Novak, Jana" ~ "Jana Novak". */
+const nameWords = (s) => words(s).sort().join(" ");
+
+/** A display name (NFKC) split at its "(…)" parts: the text outside them, and each part's text. */
+const nameParts = (name) => {
+  const s = String(name ?? "").normalize("NFKC");
+  return { outside: s.replace(/\([^)]*\)/g, " "), inner: [...s.matchAll(/\(([^)]*)\)/g)].map((m) => m[1]) };
+};
 
 /** A display name's forms: whole, without "(…)", and each "(…)" part ("김민준(KIM MIN JUN)", "Novak, Jana (QA)"). */
 const nameForms = (name) => {
-  const s = String(name ?? "");
-  const inner = [...s.matchAll(/\(([^)]*)\)/g)].map((m) => m[1]);
-  return [s, s.replace(/\([^)]*\)/g, " "), ...inner].map(nameWords).filter(Boolean);
+  const { outside, inner } = nameParts(name);
+  return [name, outside, ...inner].map(nameWords).filter(Boolean);
 };
 
 export const sameName = (name, query) => nameForms(name).includes(nameWords(query));
 
-/** Lowercase letter-and-digit words of a text, unsorted. */
-const words = (s) =>
-  String(s ?? "")
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter(Boolean);
+const HANGUL = /^\p{Script=Hangul}+$/u;
+
+/** A query word means a name word: the same word, or 2+ Hangul syllables within a Hangul word ("희윤" in "조희윤"; not "조"). */
+const wordMatches = (asked, word) => asked === word || (asked.length >= 2 && HANGUL.test(asked) && HANGUL.test(word) && word.includes(asked));
 
 /**
  * Whether a people search query means the signed-in user (#350): Teams' people search
@@ -841,26 +846,30 @@ const words = (s) =>
  * strict so a search for someone else rarely matches:
  * - an MRI: mine, case ignored;
  * - an email (has an @): one of my addresses, case ignored; never by name;
- * - otherwise by name, case, order and punctuation ignored: every word of the query is a whole
- *   word of my display name ("Pat", "lee", "Lee, Pat", "pat.lee", "Pat Lee (CONTOSO EU)" for
- *   "Pat Lee (CONTOSO EU)"; not "Pa", "Patrick" or "Pat Kim"), and at least one of them is a
- *   word of the name itself, not of an org suffix in parentheses, which everyone in the org
- *   shares ("CONTOSO EU" alone isn't me). A "(…)" part counts as the name itself when the rest
- *   has no Latin letters: then it is the romanization ("김민준(KIM MIN JUN)": "Kim" is me).
- * A name that isn't in the display name (say a Korean name when it shows only a Latin one) can't
- * be matched.
+ * - otherwise by name, case, order, punctuation and Unicode form (NFKC: NFD Hangul, full-width
+ *   Latin) ignored: every word of the query is a whole word of my display name ("Pat", "lee",
+ *   "Lee, Pat", "pat.lee", "Pat Lee (CONTOSO EU)" for "Pat Lee (CONTOSO EU)"; not "Pa",
+ *   "Patrick" or "Pat Kim"), or, in Hangul, 2 or more syllables within one of its Hangul words
+ *   ("희윤" or "조희" for "조희윤", which Koreans search by; not a lone "조", which many share);
+ *   and at least one of them is a word of the name itself, not of an org suffix in parentheses,
+ *   which everyone in the org shares ("CONTOSO EU" alone isn't me). A "(…)" part counts as the
+ *   name itself when the rest has no Latin letters: then it is the romanization ("김민준(KIM MIN
+ *   JUN)": "Kim" is me).
+ * Only the display name is known: a name in another script that isn't in it (a Korean name when
+ * the display name is romanized) can't be matched, and gets no note.
  */
 export function queryMeansMe(query, { name = null, addresses = [], mri = null } = {}) {
-  const q = String(query ?? "").trim().toLowerCase();
+  const q = String(query ?? "").normalize("NFKC").trim().toLowerCase();
   if (!q) return false;
   if (/^8:orgid:/.test(q)) return !!mri && q === String(mri).toLowerCase();
   if (q.includes("@")) return normalizeAddresses(addresses).includes(q);
   const asked = words(q);
   if (!asked.length || !name) return false;
-  const outside = String(name).replace(/\([^)]*\)/g, " ");
-  const own = new Set(/[a-z]/i.test(outside) ? words(outside) : words(name));
-  const all = new Set(words(name));
-  return asked.every((w) => all.has(w)) && asked.some((w) => own.has(w));
+  const { outside } = nameParts(name);
+  const all = words(name);
+  const own = /[a-z]/i.test(outside) ? words(outside) : all;
+  const inName = (list) => (w) => list.some((x) => wordMatches(w, x));
+  return asked.every(inName(all)) && asked.some(inName(own));
 }
 
 /**
