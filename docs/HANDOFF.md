@@ -1585,7 +1585,7 @@ Run `gh issue list` for the full backlog. #21 and #96 are the umbrella issues th
     3. `unzip -q node-v20.20.2-win-x64.zip`, then, in the checkout or worktree: `export PATH="<folder>/node-v20.20.2-win-x64:$PATH"`.
     4. Verify: `node --version` and `npm exec -c 'node --version'` must both print `v20.20.2`. The second checks what npm's child processes get. If either prints v26, the `PATH` is wrong; don't run the tests. Use `-c` here: `npm exec -- node --version` fetches the npm package `node` and printed `v27.0.0-alpha.0.1.1` on 2026-11-23.
     5. `npm test` in the same shell. For one file: `node node_modules/vitest/vitest.mjs run --fileParallelism=false <file>`.
-  - An unpacked v20.20.2 from the official zip is at `C:\Users\조희연\AppData\Local\Temp\claude\4b73b95594a054db\17972b37-7e83-4ce8-8b9d-3b36d890ee62\scratchpad\node20\node-v20.20.2-win-x64\` (on 2026-11-23 it was there, its zip matched `SHASUMS256.txt`, and both checks in step 4 printed `v20.20.2`). It's in a session scratchpad and may disappear; if so, repeat steps 1–3. Still do step 4 each time.
+  - An unpacked v20.20.2 from the official zip is at `%USERPROFILE%\AppData\Local\Temp\claude\4b73b95594a054db\17972b37-7e83-4ce8-8b9d-3b36d890ee62\scratchpad\node20\node-v20.20.2-win-x64\` (on 2026-11-23 it was there, its zip matched `SHASUMS256.txt`, and both checks in step 4 printed `v20.20.2`). It's in a session scratchpad and may disappear; if so, repeat steps 1–3. Still do step 4 each time.
 - System tests run the built `dist/hub.js`, so **run `npm run build` first**; a stale `dist/` fails the welcome test with the old `serverVersion`.
 
 ## Earlier
