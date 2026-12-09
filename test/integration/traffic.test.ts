@@ -362,6 +362,27 @@ describe("#338: api_traffic says which tab each request came from", () => {
     expect(r.requests.map((e: { tab: string; count: number; status?: number }) => [e.tab, e.count, e.status])).toEqual([["user", 1, 200]]);
   });
 
+  // #366: a restarted worker has no run of its own, but the background tab a previous one opened is
+  // still open (until the next alarm closes it) and still sends Teams' requests.
+  it("after a restart of the service worker, the background tab the previous one opened is still tab: helper, with its status", async () => {
+    const fake = createFakeChrome({ trafficHosts: true, captured: [] });
+    const first = await loadWorker(fake);
+    first.registerListeners();
+    await first.handlers.apiTraffic({ record: true });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    void first.dispatch({ type: "request", id: "r1", method: "listChats", params: {}, timeoutMs: 120_000 }, () => {});
+    await vi.advanceTimersByTimeAsync(5_000);
+    const helperId = (await fake.spies.tabsCreate.mock.results[0].value).id;
+    expect(helperId).not.toBe(1); // fake.fire's default tabId is 1 (the user's tab)
+    // Chrome stops the worker while the tab is open, and starts it again; chrome.storage.session is kept.
+    fake.stopWorker();
+    const worker = await loadWorker(fake);
+    worker.registerListeners();
+    await chatFrom(fake, helperId);
+    const r = await worker.handlers.apiTraffic({ filter: "/v1/users/ME/conversations" });
+    expect(r.requests.map((e: { tab: string; count: number; status?: number }) => [e.tab, e.count, e.status])).toEqual([["helper", 1, 200]]);
+  });
+
   it("a request from the user's Teams tab is tab: user", async () => {
     const fake = createFakeChrome({ trafficHosts: true });
     const worker = await loadWorker(fake);
