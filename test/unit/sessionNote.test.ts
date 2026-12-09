@@ -145,9 +145,10 @@ describe("#352: sessionNote names a missing Teams tab", () => {
     accountUnsure: null,
   };
 
-  it("get_version says no Teams tab is open, and where to open one", () => {
+  it("get_version says no Teams tab is open, that an open one is in another profile or browser, and where to open one", () => {
     expect(sessionNote(noTab, at("2026-12-07T15:41:00Z"), "get_version")).toBe(
-      "No Teams tab is open in this browser (a tab still on the Microsoft sign-in page doesn't count). Open https://teams.cloud.microsoft/ and sign in, in the same browser profile as the mcp-teams extension.",
+      "No Teams tab is open in this browser (a tab still on the Microsoft sign-in page doesn't count); if Teams is open, it is in another browser profile or browser. " +
+        "Open https://teams.cloud.microsoft/ and sign in, in the same browser profile as the mcp-teams extension.",
     );
   });
 

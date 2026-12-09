@@ -85,5 +85,6 @@ describe("#352: get_version names a missing Teams tab", () => {
     expect(v.teams).toMatchObject({ teamsTabs: 0, lastTeamsCall: null, lastSignedInCall: null });
     expect(v).toHaveProperty("note");
     expect(v.note).toMatch(/^No Teams tab is open/);
+    expect(v.note).toContain("if Teams is open, it is in another browser profile or browser");
   });
 });
