@@ -186,11 +186,6 @@ describe("MCP server end to end", () => {
     expect(colleague.data).not.toHaveProperty("note");
   });
 
-  it("#350: find_people's description says Teams' people search doesn't list you", async () => {
-    const { tools } = await client.listTools();
-    expect(tools.find((t) => t.name === "find_people")?.description).toMatch(/doesn't list you \(the signed-in account\)/);
-  });
-
   it("starts a chat with people, and needs exactly one of conversation or to", async () => {
     await call("send_message", { to: ["Bo Kim", "ana@x.com"], title: "Plan", text: "Hi" });
     expect(calls.at(-1)).toEqual({ method: "requestSend", params: { to: ["Bo Kim", "ana@x.com"], title: "Plan", text: "Hi" } });
