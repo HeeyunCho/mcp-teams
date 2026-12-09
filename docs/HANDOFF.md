@@ -314,7 +314,7 @@ The other mcp-servers session asked for these steps. It is adding `send_to_self`
 - Remaining plan decisions: #35.
 
 **Rules learned on the Windows PC** (from the 2026-11-30 Windows session, not recorded before):
-- **`$env:TEMP`:** it's an 8.3 short path (`C:\Users\5E80~1\…`) that some PowerShell cmdlets can't resolve. Use the long path.
+- **`$env:TEMP`:** it's an 8.3 short path (`C:\Users\XXXX~1\…`) that some PowerShell cmdlets can't resolve. Use the long path.
 - **Text edits:** a Python heredoc that writes `\b` into a regex leaves a backspace character. Make such edits in Node, or with Edit.
 - **HyperFrames:** the plugin's `faceless-explainer` workflow is retired; its knowledge lives in the `hyperframes` skill. Run its CLI as `node <skills>/hyperframes/scripts/plugin-cli.mjs <cmd>`.
 
