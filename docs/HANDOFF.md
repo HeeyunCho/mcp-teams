@@ -1,5 +1,55 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-09, Mac: #338 and #352 fixed; 0.3.121 released; #350 merged)
+
+`main` = `b0c2098` (Merge #359). The last release is **0.3.121** with extension **1.9.1** (`14f237e`), and the Mac runs it. Merged since that release, and not yet released: #357 (server only), #358 (a test only) and #359 (extension and server).
+
+**Merged this session:**
+- **#356 (`31cca54`), closes #338:**
+  - **csa fail-fast:** a csa wait in the background tab now stops 20 s (`CSA_AFTER_SIGNIN_MS`) after Teams' first signed-in chatsvc or mt request from that tab. It fails with `CSA_CACHED` ("…didn't fetch its team list there (it likely read it from its cache)"), instead of waiting out `RECAPTURE_WAIT_MS` (60 s). In the tests the call ends under 30 s, where it used to take about 64 s.
+  - **Logging:** `server.log` records this error as `kind=csa-cached`.
+  - **`list_meetings`:** it now calls `requireTeamsTab`, and the bridge routes it to a browser with a Teams tab (`NEEDS_TEAMS_TAB`).
+  - **README:** names every tool that hits the fast fail.
+  - **Review:** two fresh `/code-review` rounds, with no blockers.
+- **#358 (`5f86061`), Part of #338:** `test/integration/failedCallNote.test.ts` runs the worker's exported `CSA_CACHED` through `diagnosticLog().toolCall` and checks `kind=csa-cached`. Rewording the message in `extension/background.js` now fails CI instead of quietly turning the log back to `kind=other`.
+- **#357 (`2cbbf69`), closes #352, reverses #103's choice (approved):** when `teamsTabs` is 0 and no session is captured, `get_version` has a `note`:
+  > "No Teams tab is open in this browser (a tab still on the Microsoft sign-in page doesn't count); if Teams is open, it is in another browser profile or browser. Open https://teams.cloud.microsoft/ and sign in, in the same browser profile as the mcp-teams extension."
+  - Failed calls still get no note, and neither does a captured session.
+  - The server constant is `NO_TAB_NOTE`; the extension keeps its own `NO_TEAMS_TAB`.
+  - The cause of #352 itself: the Hub PC had no Teams tab open. The Hub PC's hourly check is a Claude Desktop scheduled task there, not in this repo.
+- **Release 0.3.121 / extension 1.9.1** (`14f237e`), cut by `version.yml` (level=auto). `npm i -g mcp-teams@latest` installed it at 04:43Z.
+  - **No restart from the manager:** it had closed at 04:35Z, and the two `teams` servers left running were Claude Desktop's fallback children on 0.3.120 (#96/#111). The manager doesn't watch those.
+  - **What fixed it:** a Claude Desktop restart around 05:49Z.
+  - **Logs:** `server.log`: `extension-connected v=0.3.121 role=hub ext=1.9.1 transport=websocket load=fresh`. `get_version`: 0.3.121, 1.9.1, `restartNeeded: false`.
+  - `reload_extension` reported a timeout at 30 s, but the extension reconnected after 32 s.
+- **#23 closed:** Q1 is done in #331, Q2 was checked live (106 of 106), and Q3 is recorded as fakes-only.
+
+- **#359 (`b0c2098`), closes #350:** another session built it, and it was merged before this session's fresh review finished. `find_people` now adds a `note` when the query means the signed-in user, whom Teams' people search never lists.
+  - **Blocker found after the merge:** a real name and org suffix in `test/unit/teams.test.ts` and in comments in `extension/teams.js`. This breaks `docs/testing.md`'s fictional-names rule, in a public repo. The fix is in progress (see Next).
+  - One commit message in #359's history also carries it. That can't be removed without rewriting `main` (a force-push), so it stays unless the maintainer decides otherwise.
+  - The review's other points, all non-blocking: no `test:load` summary for `findPeopleSelf.test.ts`; common surnames get the note; no note for a minute after a late lookup; a full-width "＠"; an untested timeout path.
+  - The same commits were also saved as the local branch `save/350-local-main-b9dca7a`; delete it.
+
+**Open:**
+- **Another session commits on the local `main`.** Its work had to be moved off twice this session, by saving it on a branch and resetting `main` to `origin/main`. Agents should work on a branch or in a worktree, never on `main`.
+- **The api_traffic tab-id work (`feat/338-api-traffic-tabid`, Part of #338):** another session built it on the local `main` (`7eedc2e`, saved as `save/338-local-main-7eedc2e`). Each `api_traffic` entry says which tab its request came from. That answers #338's live check directly: whether Teams' signed-in chatsvc/mt calls come from the tab or from a worker (tabId -1). It is being rebased, tested and reviewed for a PR.
+- **#338's live check:** until that ships, `api_traffic` doesn't record a request's tab id (`summarizeRequest` in `extension/teams.js`). The check is how `list_teams` ends after a reload of the Teams tab:
+  - a `CSA_CACHED` error about 24–30 s in means the cut fired;
+  - about 64 s means the sign-in came from a worker;
+  - success means csa came.
+
+**Next:**
+1. **The real-name cleanup:** fictional names (김민준 / CONTOSO) in #359's fixtures and comments, plus a repo-wide check for other real data. PR, CI, merge. Do this before any release.
+2. **The api_traffic tab-id PR (Part of #338):** a fresh `/code-review`, then merge.
+3. **#338's live check** (counts only), recorded on #338. With the tab-id work released, read each signed-in chatsvc/mt entry's tab.
+4. **A release** for #357, #359 (with the name fix) and the tab-id work, when the maintainer wants one (ask first).
+5. **The Windows PC update** to that release (steps as in the 2026-12-06 section, with the `load=` check).
+6. **Docs follow-up from #357's second review:** "browser profile", not a bare "profile" (GLOSSARY's Profile is the extension's hash), in `skills/troubleshoot/SKILL.md` and `README.md`.
+
+**Waiting on the maintainer:** the Windows PC update; a look at the Hub PC's `server.log` around 2026-12-07 15:41Z (#352's cause: no tab, a sign-in page, or another profile); changing the Hub PC task so `teamsTabs` 0 isn't filed as a bug; the live look at editing in the send window (#319); #217's web store check on a clean profile.
+
+**Suggested skills:** `tdd` for any fix, `code-review` (fresh, never by the author) before a merge, `teams:troubleshoot` for the Windows update.
+
 ## Resume here (session of 2026-12-08, Mac, morning: #338 diagnosed; #350's check blocked on sign-in; #355's CI stuck)
 
 `main` = `4a5ee22` (release **0.3.120**, extension **1.9.0**). The Mac runs it. This section is on #355's branch (`docs/handoff-2026-12-07-release`), together with the 2026-12-07 evening section below. No code changed this session.
