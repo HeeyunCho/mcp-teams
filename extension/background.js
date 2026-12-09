@@ -1644,6 +1644,22 @@ async function searchPeople(query, limit, ctx = null) {
   return teams.parseSuggestions(await api("substrate", "/search/api/v1/suggestions?scenario=peoplepicker.newChat", { method: "POST", body, ctx, repeatable: true }));
 }
 
+/**
+ * #350: Teams' people search (peoplepicker.newChat) never lists the signed-in user, so a search
+ * for your own name or email finds nobody, or only others. When `query` means the signed-in user
+ * (teams.queryMeansMe: their name from a captured session's token, their addresses from their
+ * profile, only looked up for an email) and they aren't among `people`, a note says so; else null.
+ */
+async function notListedNote(query, people, ctx) {
+  const me = await myMri();
+  if (!me || people.some((p) => p.mri === me)) return null;
+  const name = await myNameFromSessions(me);
+  const addresses = String(query).includes("@") ? await myAddressesOrNone(me, ctx) : [];
+  if (!teams.queryMeansMe(query, { name, addresses, mri: me })) return null;
+  const who = name ? `the signed-in account, ${name}` : "the signed-in account";
+  return `Teams' people search doesn't list you (${who}), so a search for your own name or email never finds you; anyone listed is someone else.`;
+}
+
 /** Each name or address as the one person it means (see teams.pickPerson). */
 async function resolvePeople(queries, me, ctx = null) {
   const people = [];
@@ -2067,7 +2083,8 @@ export const handlers = {
 
   async findPeople({ query, limit = 10 }, ctx) {
     const people = await searchPeople(query, limit, ctx);
-    return { count: people.length, people };
+    const note = await notListedNote(query, people, ctx);
+    return { count: people.length, people, ...(note ? { note } : {}) };
   },
 
   async listMeetings({ query, limit = 20, transcriptOnly = false, refresh = false }, ctx) {
