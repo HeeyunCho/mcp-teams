@@ -282,3 +282,49 @@ describe("#218: api_traffic without the traffic hosts (the web store copy)", () 
     expect(await worker.handlers.apiTraffic({ record: true })).toMatchObject({ recording: true });
   });
 });
+
+// #338: #356's CSA_AFTER_SIGNIN_MS cut starts only when the background tab's signed-in chatsvc or mt
+// request carries that tab's id. If Teams sends them from a service or shared worker, Chrome reports
+// tabId -1 and the cut never fires. api_traffic now says, per request, which tab it came from.
+describe("#338: api_traffic says which tab each request came from", () => {
+  const chat = `${BASES.chatsvc}/v1/users/ME/conversations`;
+  const chatFrom = async (fake: FakeChrome, tabId: number) => {
+    await fake.fire("beforeSendHeaders", { url: `${chat}?view=msnp24Equivalent`, requestHeaders: [{ name: "Authorization", value: "Bearer fake-fresh" }], tabId });
+    await fake.fire("completed", { url: `${chat}?view=msnp24Equivalent`, statusCode: 200, tabId });
+  };
+
+  it("a chatsvc request from the background tab is tab: helper, the same from tabId -1 is tab: worker, each with its status", async () => {
+    // Nothing is captured, so list_chats opens the background tab to get Teams to sign in there.
+    const fake = createFakeChrome({ trafficHosts: true, captured: [] });
+    const worker = await loadWorker(fake);
+    worker.registerListeners();
+    await worker.handlers.apiTraffic({ record: true });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const done = worker.dispatch({ type: "request", id: "r1", method: "listChats", params: {}, timeoutMs: 120_000 }, () => {});
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fake.spies.tabsCreate).toHaveBeenCalledTimes(1);
+    const helperId = (await fake.spies.tabsCreate.mock.results[0].value).id;
+    expect(helperId).not.toBe(1);
+
+    await chatFrom(fake, -1);
+    await chatFrom(fake, helperId);
+    const r = await worker.handlers.apiTraffic({ filter: "/v1/users/ME/conversations" });
+    expect(r.requests.map((e: { tab: string; count: number; status: number }) => [e.tab, e.count, e.status])).toEqual([
+      ["helper", 1, 200],
+      ["worker", 1, 200],
+    ]);
+    // A tab id is all it adds: no title or URL of the tab.
+    expect(Object.keys(r.requests[0]).sort()).toEqual(["auth", "count", "headerNames", "host", "lastAt", "method", "path", "queryParams", "status", "tab", "type"]);
+    await vi.advanceTimersByTimeAsync(120_000);
+    await done;
+  });
+
+  it("a request from the user's Teams tab is tab: user", async () => {
+    const fake = createFakeChrome({ trafficHosts: true });
+    const worker = await loadWorker(fake);
+    worker.registerListeners();
+    await worker.handlers.apiTraffic({ record: true });
+    await teamsCalls(fake, "users/ME/fictionalSettings"); // from tab 1, the user's
+    expect((await worker.handlers.apiTraffic({})).requests[0]).toMatchObject({ tab: "user", status: 200 });
+  });
+});

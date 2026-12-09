@@ -522,6 +522,36 @@ describe("traffic log", () => {
     expect(teams.isTeamsOrigin("https://teams.cloud.microsoft")).toBe(true);
     expect(teams.isTeamsOrigin("https://evil.com")).toBe(false);
   });
+
+  // #338: which tab a request came from, so api_traffic can show whether the background tab's
+  // signed-in calls carry its tab id (Chrome reports a service or shared worker's as tabId -1).
+  describe("#338: the tab a request came from", () => {
+    const chat = (tabId: number) => ({
+      url: "https://emea.ng.msg.teams.microsoft.com/v1/users/ME/conversations?view=msnp24Equivalent",
+      method: "GET",
+      type: "xmlhttprequest",
+      requestHeaders: [{ name: "Authorization", value: "Bearer SECRET" }],
+      tabId,
+    });
+
+    it("tab is helper for the background tab, user for any other tab, worker for tabId -1", () => {
+      expect(teams.summarizeRequest(chat(42), 42).tab).toBe("helper");
+      expect(teams.summarizeRequest(chat(1), 42).tab).toBe("user");
+      expect(teams.summarizeRequest(chat(1), null).tab).toBe("user");
+      expect(teams.summarizeRequest(chat(-1), 42).tab).toBe("worker");
+      expect(teams.summarizeRequest(chat(-1), null).tab).toBe("worker");
+    });
+
+    it("the same request from two tabs is logged once per tab, with its own count", () => {
+      let list = teams.recordTraffic([], teams.summarizeRequest(chat(42), 42), 1000);
+      list = teams.recordTraffic(list, teams.summarizeRequest(chat(-1), 42), 2000);
+      list = teams.recordTraffic(list, teams.summarizeRequest(chat(-1), 42), 3000);
+      expect(teams.filterTraffic(list).map((e: { tab: string; count: number }) => [e.tab, e.count])).toEqual([
+        ["worker", 2],
+        ["helper", 1],
+      ]);
+    });
+  });
 });
 
 // #218 #239: the repo's manifest is the sideloaded copy's. It requests the five Teams and SharePoint hosts

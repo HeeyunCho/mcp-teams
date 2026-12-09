@@ -518,7 +518,7 @@ function recordRequest(details) {
   if (!teams.isTeamsOrigin(details.initiator)) return;
   countSharepointToken(details);
   if (recordingKnownOff()) return; // nothing of it is read while recording is off
-  const entry = teams.summarizeRequest(details);
+  const entry = teams.summarizeRequest(details, helperRun?.tabId ?? null); // #338: tab says whether the background tab sent it
   // The user its token names, if one does: compared in memory only, never logged or stored.
   const oid = teams.tokenOid(teams.pickHeaders(details.requestHeaders) ?? {});
   const seq = ++webRequestSeq;
@@ -626,8 +626,7 @@ async function droppedOldCaptures() {
 
 function recordCompleted(details) {
   if (!teams.isTeamsOrigin(details.initiator)) return;
-  const url = new URL(details.url);
-  const key = `${details.method} ${url.host}${url.pathname.slice(0, 300)}`;
+  const { key } = teams.summarizeRequest(details, helperRun?.tabId ?? null); // the request's entry: the same method, URL path and tab
   updateTraffic((list) => teams.recordStatus(list, key, details.statusCode), { ifRecording: true });
 }
 
