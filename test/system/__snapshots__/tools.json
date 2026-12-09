@@ -28,7 +28,7 @@
     }
   },
   "find_people": {
-    "description": "Looks people up by name or email in your organization (and people you work with), as in Teams' people picker: name, email, job title, department, office.",
+    "description": "Looks people up by name or email in your organization (and people you work with), as in Teams' people picker: name, email, job title, department, office. Teams' people search doesn't list you (the signed-in account): a search for your own name or email doesn't find you, and the result has a note saying so.",
     "inputSchema": {
       "type": "object",
       "properties": {
