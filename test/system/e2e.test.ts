@@ -24,7 +24,7 @@ let ext: WebSocket;
 let inNoTeams = false;
 const NO_TEAMS_NOTE = "Teams is signed in as Alex Doe (alex@contoso.example) and this account is in no teams.";
 /** #350: the extension's note when find_people's query means the signed-in user (Pat Lee here). */
-const SELF_NOTE = "Teams' people search doesn't list you (the signed-in account, Pat Lee), so a search for your own name or email never finds you; anyone listed is someone else.";
+const SELF_NOTE = "Teams' people search doesn't list you (the signed-in account, Pat Lee), so a search for your own name or email never finds you; anyone listed is someone else. To message yourself, use send_to_self.";
 
 const fakeExtension: Record<string, (p: any) => unknown> = {
   status: () => ({ extensionVersion: VERSION, teamsTabs: 1, services: { chatsvc: "2026-10-10T08:00:00Z" } }),
