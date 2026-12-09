@@ -3,7 +3,7 @@
 // means the signed-in user (teams.queryMeansMe) and they aren't among the results, the answer has
 // a note saying so. The real worker (extension/background.js) under a fake chrome.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BASES, createFakeChrome, loadWorker, ME_OID, openedSockets, reply, stopWorkers, type SentRequest, type Worker } from "../helpers/fakeChrome.js";
+import { BASES, createFakeChrome, loadWorker, ME_OID, never, openedSockets, reply, stopWorkers, type SentRequest, type Worker } from "../helpers/fakeChrome.js";
 import { fakeJwt } from "../helpers/jwt.js";
 
 const ME = `8:orgid:${ME_OID}`;
@@ -82,6 +82,23 @@ describe("find_people for the signed-in user (#350)", () => {
     const { worker } = await setup({ name: null });
     const r = await findPeople(worker, "Pat Lee");
     expect(r).toEqual({ count: 0, people: [] });
+  });
+
+  it("review: when my profile doesn't answer, an email query answers within a few seconds, without the note", async () => {
+    const { worker } = await setup({ services: { substrate, mt: () => never() } });
+    const start = Date.now();
+    const r = await findPeople(worker, MY_EMAIL);
+    expect(r).toEqual({ count: 0, people: [] });
+    expect(Date.now() - start).toBeLessThan(5_000);
+  }, 15_000);
+
+  it("review: after my profile failed, another email query within the minute doesn't ask for it again", async () => {
+    const { fake, worker } = await setup({ services: { substrate, mt: () => reply(404) } });
+    await findPeople(worker, MY_EMAIL);
+    const asked = fake.sent.filter((s) => s.service === "mt").length;
+    expect(asked).toBeGreaterThan(0);
+    expect(await findPeople(worker, MY_EMAIL)).toEqual({ count: 0, people: [] });
+    expect(fake.sent.filter((s) => s.service === "mt")).toHaveLength(asked);
   });
 
   it("when my profile can't be read, an email query still answers, without the note", async () => {
