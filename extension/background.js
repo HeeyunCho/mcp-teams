@@ -47,6 +47,7 @@ function captureSession(details) {
   // Whose session it is: the user its token was issued to (an object id is one tenant's).
   const oid = teams.tokenOid(headers) ?? svc.oid ?? null;
   const capture = { base: svc.base, region: svc.region ?? null, headers, at: Date.now(), oid };
+  noteHelperSignIn(svc.service, details.tabId); // #338: a wait for csa in the background tab may end sooner
   const seq = ++webRequestSeq; // before recordRequest's for the same request: this listener is registered first
   const stored = (captureQueue = captureQueue.then(() => storeCapture(svc.service, capture, seq)).catch(() => {}));
   countTokenUser(svc.service, headers); // #335: after the capture is queued; sideloaded copy, while api_traffic records
@@ -780,7 +781,7 @@ const noTeamsTab = () => Object.assign(new Error(NO_TEAMS_TAB), { noTeamsTab: tr
 const NO_TAB_NOT_SENT = "Nothing was sent: there is no Teams tab open. Open Teams in your browser, sign in, then try again.";
 
 /**
- * For list_teams and list_chats: with no Teams tab open, say so now rather than open one and wait.
+ * For list_teams, list_chats and list_meetings (#338): with no Teams tab open, say so now rather than open one and wait.
  * The call (`ctx`) then never opens one, also when its tab closes later (findTeamsTab, #280).
  */
 async function requireTeamsTab(ctx) {
@@ -831,7 +832,8 @@ const refreshing = new Map();
  * Teams' next own request to the service brings a fresh one; if none comes within
  * `quickWaitMs`, Teams is opened in a background tab (recaptureInHelperTab), whose requests
  * bring the session. The user's own Teams tab is never reloaded (a call or meeting there would
- * drop): null when the session didn't come back (the caller fails with SERVICE_HELP).
+ * drop): null when the session didn't come back (the caller fails with SERVICE_HELP), or, for
+ * csa, it fails with CSA_CACHED when Teams signed in there but didn't fetch its team list (#338).
  * Search (substrate) gets no background tab: Teams signs in to it only once its search box was
  * used, so a tab that just loaded wouldn't bring it. Nor does a user's tab that is still loading:
  * it calls its services by itself, so the call waits for that (at most LOADING_TAB_WAIT_MS).
@@ -884,6 +886,11 @@ const teamsOrigin = (tab) => {
 // missing or rejected session, how long Teams in the background tab gets to sign in.
 const RECAPTURE_GRACE_MS = 15_000;
 const RECAPTURE_WAIT_MS = 60_000;
+// #338: Teams v2 may read its team list from its cache on a load, so the background tab can sign in
+// and never ask csa. A wait for csa stops this long after Teams there signed in (its first
+// signed-in chatsvc or mt request), rather than at RECAPTURE_WAIT_MS. Unverified: the one success
+// seen live took about 16.5 s from the call's start, so this leaves some room over it.
+const CSA_AFTER_SIGNIN_MS = 20_000;
 // A call that joins the background tab late still waits at least this long (the tab stays open for it).
 const RECAPTURE_JOIN_MIN_MS = 20_000;
 // How long a call waits for a user's Teams tab that is still loading to bring the session.
@@ -891,14 +898,17 @@ const LOADING_TAB_WAIT_MS = 30_000;
 let recapturing = null; // Promise of recaptureMissingChatSession while it runs, so a second trigger starts none
 // The background tab (one at a time), kept in chrome.storage.session so a later worker can close it.
 const HELPER_TAB_KEY = "recaptureHelperTab";
-// The background tab's run while it is open: { since, waits (Promise<capture|null>[]), tabGone, done, closing }.
+// The background tab's run while it is open: { since, waits (Promise<capture|null>[]), tabGone, done,
+// closing, tabId (once opened), signedIn (resolves at Teams' first signed-in request there), markSignedIn }.
 let helperRun = null;
 
 /**
  * Opens Teams (`origin`) in a background tab, where it signs in and calls its services as on any
  * load, and waits until `service` is captured there (other credentials than `rejected`), at most
  * RECAPTURE_WAIT_MS from when the tab was opened, or RECAPTURE_JOIN_MIN_MS for a call that joins
- * late: the capture, or null. One tab at a time: a call for another service while it is open
+ * late: the capture, or null. A wait for csa ends sooner, failing with CSA_CACHED, once Teams there
+ * signed in and CSA_AFTER_SIGNIN_MS passed without a csa request (#338: it read its team list from
+ * its cache). One tab at a time: a call for another service while it is open
  * waits on the same tab, which closes once every wait asked of it ended (unless the user switched
  * to it), or as soon as the user closes it. It never reloads or scripts the user's own Teams tab.
  * `signal`: aborting it ends this wait (null) when nobody waits for it anymore, so the tab closes
@@ -906,7 +916,8 @@ let helperRun = null;
  */
 function recaptureInHelperTab(service, origin, since = Date.now(), rejected = null, signal = null) {
   if (!helperRun || helperRun.closing) {
-    const run = { since: Date.now(), waits: [], closing: false };
+    const run = { since: Date.now(), waits: [], closing: false, tabId: null };
+    run.signedIn = new Promise((r) => (run.markSignedIn = r));
     let tabClosed;
     run.tabGone = new Promise((r) => (tabClosed = r));
     let tabId = null;
@@ -917,7 +928,7 @@ function recaptureInHelperTab(service, origin, since = Date.now(), rejected = nu
       await previous; // a run still closing its tab finishes first: one background tab at a time
       chrome.tabs.onRemoved.addListener(onRemoved);
       const tab = await chrome.tabs.create({ url: `${origin}/`, active: false });
-      tabId = tab.id;
+      tabId = run.tabId = tab.id;
       await chrome.storage.session.set({ [HELPER_TAB_KEY]: tab.id });
       // Until every wait settled, including those that joined meanwhile, or the user closed the tab.
       for (let n = -1; n !== run.waits.length; ) {
@@ -941,9 +952,36 @@ function recaptureInHelperTab(service, origin, since = Date.now(), rejected = nu
   }
   const run = helperRun;
   const left = Math.max(run.since + RECAPTURE_WAIT_MS - Date.now(), RECAPTURE_JOIN_MIN_MS);
-  const wait = Promise.race([waitForCapture(service, since, left, rejected, signal), run.tabGone.then(() => null)]);
-  run.waits.push(wait);
+  if (service !== "csa") {
+    const wait = Promise.race([waitForCapture(service, since, left, rejected, signal), run.tabGone.then(() => null)]);
+    run.waits.push(wait);
+    return wait;
+  }
+  // csa: also ends CSA_AFTER_SIGNIN_MS after Teams there signed in (from when this wait saw it).
+  const stop = new AbortController();
+  const onAbort = () => stop.abort();
+  if (signal?.aborted) stop.abort();
+  else signal?.addEventListener("abort", onAbort);
+  let cutTimer = null;
+  const cached = new Promise((resolve) => {
+    run.signedIn.then(() => {
+      if (!stop.signal.aborted) cutTimer = setTimeout(() => resolve(CSA_CACHED_RESULT), CSA_AFTER_SIGNIN_MS);
+    });
+  });
+  const wait = Promise.race([waitForCapture(service, since, left, rejected, stop.signal), run.tabGone.then(() => null), cached]).then((cap) => {
+    clearTimeout(cutTimer);
+    signal?.removeEventListener("abort", onAbort);
+    stop.abort(); // ends whichever wait didn't win
+    if (cap === CSA_CACHED_RESULT) throw new Error(CSA_CACHED);
+    return cap;
+  });
+  run.waits.push(wait.catch(() => null)); // the tab closes once this wait ended, failed or not
   return wait;
+}
+
+/** Notes that Teams in the background tab signed in: a signed-in chatsvc or mt request from that tab (#338). */
+function noteHelperSignIn(service, tabId) {
+  if ((service === "chatsvc" || service === "mt") && helperRun?.tabId != null && tabId === helperRun.tabId) helperRun.markSignedIn();
 }
 
 /** The id of that background tab while it is recorded, else null. */
@@ -1018,6 +1056,17 @@ async function closeLeftoverHelperTab() {
 // Exported for the tests: the server recognises the missing-session errors by this wording (src/sessionNote.ts).
 /** A session Teams refused (401) on a call that never waits for a new one (ctx.noRefresh): it was not sent. */
 const SESSION_EXPIRED = "Nothing was sent: the Teams session expired; open Teams on the PC and try again.";
+
+/** recaptureInHelperTab's result for a csa wait that ended CSA_AFTER_SIGNIN_MS after the sign-in. */
+const CSA_CACHED_RESULT = Symbol("csa cached");
+/**
+ * #338: Teams signed in, in the background tab, but (likely) read its team list from its cache, so csa was
+ * never sent. Starts like SERVICE_HELP.csa, but the server's sessionNote doesn't replace its remedy:
+ * the tab isn't stuck at sign-in, and a reload of the user's tab doesn't make Teams fetch the list
+ * either (it reads the same cache).
+ */
+export const CSA_CACHED =
+  "Teams' team list session is not available: Teams signed in, in a background tab, but didn't fetch its team list there (it likely read it from its cache).";
 
 export const SERVICE_HELP = {
   chatsvc: "Teams' chat session is not available. Reload the Teams tab and try again.",
@@ -2022,6 +2071,7 @@ export const handlers = {
   },
 
   async listMeetings({ query, limit = 20, transcriptOnly = false, refresh = false }, ctx) {
+    await requireTeamsTab(ctx);
     const data = await teamsAndChats(refresh === true, ctx);
     let meetings = data.meetings;
     if (query) meetings = meetings.filter((m) => teams.matchesWords(m.title, query) || teams.matchesWords(m.organizerName, query));

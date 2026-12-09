@@ -349,7 +349,7 @@ const UNQUEUED = new Set(["status", "reload", "reloadAll", "requestSend"]);
 /** The calls an extension below MIN_EXTENSION still gets (#219): enough to see it and update it. */
 const BELOW_FLOOR_ALLOWED = new Set(["status", "reload", "reloadAll"]);
 /** Calls the extension fails without a Teams tab open (requireTeamsTab in extension/background.js). */
-const NEEDS_TEAMS_TAB = new Set(["listTeams", "listChats", "sendToSelf"]);
+const NEEDS_TEAMS_TAB = new Set(["listTeams", "listChats", "listMeetings", "sendToSelf"]);
 /** Calls that post: a late answer still counts for cancelGraceMs (see withdraw), so a post that went out is reported. */
 const POSTS = new Set(["requestSend", "sendToSelf"]);
 
@@ -1462,7 +1462,7 @@ export class ExtensionBridge {
    * The extension a call goes to: the only one, the one that answered last, or else the
    * one whose browser has Teams signed in (then: has a Teams tab, then: newest).
    *
-   * list_teams and list_chats fail in a browser without a Teams tab, so with several browsers
+   * list_teams, list_chats and list_meetings fail in a browser without a Teams tab, so with several browsers
    * they go to one with a tab first: the one that answered last if it still has one, else the
    * best of those that do. The tab count is asked for each such call, never remembered: a tab
    * closed since the last call counts at once. A browser that doesn't answer counts as none.

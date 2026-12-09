@@ -167,11 +167,22 @@ function staleOf(st: any): "yes" | "no" | undefined {
   return !Number.isFinite(signedIn) || last - signedIn > STUCK_MS ? "yes" : "no";
 }
 
-/** What a failed tool call's error was, from a fixed set: its message is never logged. */
+/**
+ * The worker's error when Teams signed in, in its background tab, but didn't fetch its team list
+ * (CSA_CACHED in extension/background.js, #338). Not a missing session for sessionNote: the tab did
+ * sign in.
+ */
+const CSA_CACHED = /^Teams' team list session is not available: Teams signed in, in a background tab, but didn't fetch its team list/;
+
+/**
+ * What a failed tool call's error was, from a fixed set: its message is never logged. csa-cached:
+ * Teams signed in, in the background tab, but didn't fetch its team list (#338).
+ */
 function errorKind(err: unknown): string {
   const message = err instanceof Error ? err.message : typeof err === "string" ? err : "";
   if (isLostCall(message)) return "lost-call";
   if (isMissingSession(message)) return "no-session";
+  if (CSA_CACHED.test(message)) return "csa-cached";
   if (/extension is not connected/i.test(message)) return "not-connected";
   if (/timed out|timeout/i.test(message)) return "timeout";
   return "other";

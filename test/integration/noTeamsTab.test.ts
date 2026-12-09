@@ -1,4 +1,4 @@
-// With no Teams tab open, list_teams and list_chats say so at once instead of opening a tab and
+// With no Teams tab open, list_teams, list_chats and list_meetings say so at once instead of opening a tab and
 // waiting. The real worker (extension/background.js) runs under a fake chrome, each request
 // through dispatch, as the bridge sends it.
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -36,6 +36,16 @@ describe("no Teams tab open", () => {
     const fake = createFakeChrome({ services: { csa }, teamsTab: false });
     const worker = await loadWorker(fake);
     const { reply, ms } = await request(worker, "listChats");
+    expect(reply).toMatchObject({ id: "r1", ok: false, error: expect.stringContaining("no Teams tab open") });
+    expect(ms).toBeLessThan(1_000);
+    expect(fake.spies.tabsCreate).not.toHaveBeenCalled();
+    expect(fake.sent).toHaveLength(0);
+  });
+
+  it("#338: list_meetings fails at once, opens no tab and sends nothing", async () => {
+    const fake = createFakeChrome({ services: { csa }, teamsTab: false });
+    const worker = await loadWorker(fake);
+    const { reply, ms } = await request(worker, "listMeetings");
     expect(reply).toMatchObject({ id: "r1", ok: false, error: expect.stringContaining("no Teams tab open") });
     expect(ms).toBeLessThan(1_000);
     expect(fake.spies.tabsCreate).not.toHaveBeenCalled();
