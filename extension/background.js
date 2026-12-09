@@ -1654,10 +1654,31 @@ async function notListedNote(query, people, ctx) {
   const me = await myMri();
   if (!me || people.some((p) => p.mri === me)) return null;
   const name = await myNameFromSessions(me);
-  const addresses = String(query).includes("@") ? await myAddressesOrNone(me, ctx) : [];
+  const addresses = String(query).includes("@") ? await myAddressesForNote(me, ctx) : [];
   if (!teams.queryMeansMe(query, { name, addresses, mri: me })) return null;
   const who = name ? `the signed-in account, ${name}` : "the signed-in account";
   return `Teams' people search doesn't list you (${who}), so a search for your own name or email never finds you; anyone listed is someone else.`;
+}
+
+/** How long find_people waits for the signed-in user's addresses for its note, and how long it skips the lookup after one failed (#350). */
+const SELF_LOOKUP_MS = 3_000;
+const SELF_LOOKUP_RETRY_MS = 60_000;
+let selfLookupFailed = null; // { me, at }: the last lookup of these addresses that failed, timed out or found none
+
+/**
+ * myAddresses for notListedNote, or none: a slow people service mustn't turn a search that has
+ * answered into a timeout, so it waits at most SELF_LOOKUP_MS (the lookup goes on and fills the
+ * cache if it answers later), and after a failure it doesn't ask again for SELF_LOOKUP_RETRY_MS.
+ */
+async function myAddressesForNote(me, ctx) {
+  if (selfLookupFailed?.me === me && Date.now() - selfLookupFailed.at < SELF_LOOKUP_RETRY_MS) return [];
+  let timer;
+  const timedOut = new Promise((r) => (timer = setTimeout(() => r(null), SELF_LOOKUP_MS)));
+  const addresses = await Promise.race([myAddresses(me, ctx).catch(() => null), timedOut]).finally(() => clearTimeout(timer));
+  ctx?.check(); // a withdrawn request ends here
+  if (addresses?.length) return addresses;
+  selfLookupFailed = { me, at: Date.now() };
+  return [];
 }
 
 /** Each name or address as the one person it means (see teams.pickPerson). */
