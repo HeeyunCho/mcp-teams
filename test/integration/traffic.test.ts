@@ -342,6 +342,26 @@ describe("#338: api_traffic says which tab each request came from", () => {
     expect(r.requests.map((e: { tab: string; status?: number }) => [e.tab, e.status])).toEqual([["helper", 200]]);
   });
 
+  // #366: the request's entry was known only to the worker that heard it sent; Chrome stops an idle
+  // worker, and a long poll's answer may come to the next one.
+  it("a request in flight when the service worker restarts keeps its status", async () => {
+    const fake = createFakeChrome({ trafficHosts: true });
+    const first = await loadWorker(fake);
+    first.registerListeners();
+    await first.handlers.apiTraffic({ record: true });
+    const url = "https://teams.cloud.microsoft/api/mt/emea/beta/users/ME/fictionalPoll";
+    await fake.fire("beforeSendHeaders", { url, requestHeaders: [{ name: "Authorization", value: "Bearer fictional" }], requestId: "41" });
+    await first.handlers.apiTraffic({}); // its queued update has run
+    first.savePendingTraffic();
+    // Chrome stops the worker and starts it again; chrome.storage.session is kept.
+    fake.stopWorker();
+    const worker = await loadWorker(fake);
+    worker.registerListeners();
+    await fake.fire("completed", { url, statusCode: 200, requestId: "41" });
+    const r = await worker.handlers.apiTraffic({});
+    expect(r.requests.map((e: { tab: string; count: number; status?: number }) => [e.tab, e.count, e.status])).toEqual([["user", 1, 200]]);
+  });
+
   it("a request from the user's Teams tab is tab: user", async () => {
     const fake = createFakeChrome({ trafficHosts: true });
     const worker = await loadWorker(fake);
