@@ -129,6 +129,13 @@ describe("#103: a call that fails for a missing session says why", () => {
     expect(r.text).toMatch(new RegExp(`^Teams' team list session is not available\\. ${note}`));
   });
 
+  it.each(["list_teams", "list_meetings"])("#361: %s's 'unavailable' error keeps its prefix and gets the note, from status", async (tool) => {
+    const r = await failing(tool, `${tool} is unavailable: ${help.csa}`, asleep, "2026-10-01T10:30:00Z");
+    expect(r.isError).toBe(true);
+    expect(r.calls).toContain("status");
+    expect(r.text).toMatch(new RegExp(`^${tool} is unavailable: Teams' team list session is not available\\. ${note}`));
+  });
+
   it("the people session missing: find_people's error has the note, from status", async () => {
     const r = await failing("find_people", help.mt, asleep, "2026-10-01T10:30:00Z");
     expect(r).toMatchObject({ isError: true, calls: ["findPeople", "status"] });
@@ -142,6 +149,11 @@ describe("#103: a failed call keeps its error when there is nothing to explain",
     expect(csaCached).toMatch(/^Teams' team list session is not available: /);
     const r = await failing("list_teams", csaCached, neverSignedIn, "2026-10-01T11:30:00Z");
     expect(r).toEqual({ isError: true, text: csaCached, calls: ["listTeams"] });
+  });
+
+  it("#361: list_teams' 'unavailable' error around CSA_CACHED stays as it is too", async () => {
+    const r = await failing("list_teams", `list_teams is unavailable: ${csaCached}`, neverSignedIn, "2026-10-01T11:30:00Z");
+    expect(r).toEqual({ isError: true, text: `list_teams is unavailable: ${csaCached}`, calls: ["listTeams"] });
   });
 
   it("#338: server.log names the worker's own 'didn't fetch its team list' error csa-cached", () => {
