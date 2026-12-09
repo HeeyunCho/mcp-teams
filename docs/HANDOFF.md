@@ -1,8 +1,8 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
-## Resume here (session of 2026-12-09, Mac: #338 and #352 fixed; 0.3.121 released; #350 in PR #359)
+## Resume here (session of 2026-12-09, Mac: #338 and #352 fixed; 0.3.121 released; #350 merged)
 
-`main` = `5f86061` (Merge #358). The last release is **0.3.121** with extension **1.9.1** (`14f237e`), and the Mac runs it. Merged since that release, and not yet released: #357 (server only) and #358 (a test only).
+`main` = `b0c2098` (Merge #359). The last release is **0.3.121** with extension **1.9.1** (`14f237e`), and the Mac runs it. Merged since that release, and not yet released: #357 (server only), #358 (a test only) and #359 (extension and server).
 
 **Merged this session:**
 - **#356 (`31cca54`), closes #338:**
@@ -24,19 +24,27 @@
   - `reload_extension` reported a timeout at 30 s, but the extension reconnected after 32 s.
 - **#23 closed:** Q1 is done in #331, Q2 was checked live (106 of 106), and Q3 is recorded as fakes-only.
 
+- **#359 (`b0c2098`), closes #350:** another session built it, and it was merged before this session's fresh review finished. `find_people` now adds a `note` when the query means the signed-in user, whom Teams' people search never lists.
+  - **Blocker found after the merge:** a real name and org suffix in `test/unit/teams.test.ts` and in comments in `extension/teams.js`. This breaks `docs/testing.md`'s fictional-names rule, in a public repo. The fix is in progress (see Next).
+  - One commit message in #359's history also carries it. That can't be removed without rewriting `main` (a force-push), so it stays unless the maintainer decides otherwise.
+  - The review's other points, all non-blocking: no `test:load` summary for `findPeopleSelf.test.ts`; common surnames get the note; no note for a minute after a late lookup; a full-width "＠"; an untested timeout path.
+  - The same commits were also saved as the local branch `save/350-local-main-b9dca7a`; delete it.
+
 **Open:**
-- **PR #359 (`fix/350-find-people-self-note`), closes #350.** Another session built it and first merged it into the local `main` (`b9dca7a`, never pushed). That local `main` was reset to `origin/main`, and the same commits are saved as `save/350-local-main-b9dca7a`; delete that branch once #359 merges. A fresh `/code-review` of #359 was started this session.
-- **#338's live check:** `api_traffic` doesn't record a request's tab id (`summarizeRequest` in `extension/teams.js`), so it can't show whether Teams signs in from the tab. The check is how `list_teams` ends after a reload of the Teams tab:
+- **Another session commits on the local `main`.** Its work had to be moved off twice this session, by saving it on a branch and resetting `main` to `origin/main`. Agents should work on a branch or in a worktree, never on `main`.
+- **The api_traffic tab-id work (`feat/338-api-traffic-tabid`, Part of #338):** another session built it on the local `main` (`7eedc2e`, saved as `save/338-local-main-7eedc2e`). Each `api_traffic` entry says which tab its request came from. That answers #338's live check directly: whether Teams' signed-in chatsvc/mt calls come from the tab or from a worker (tabId -1). It is being rebased, tested and reviewed for a PR.
+- **#338's live check:** until that ships, `api_traffic` doesn't record a request's tab id (`summarizeRequest` in `extension/teams.js`). The check is how `list_teams` ends after a reload of the Teams tab:
   - a `CSA_CACHED` error about 24–30 s in means the cut fired;
-  - about 64 s means Teams' signed-in calls came from a worker (tabId -1);
+  - about 64 s means the sign-in came from a worker;
   - success means csa came.
 
 **Next:**
-1. Review and merge #359.
-2. #338's live check (counts only), recorded on #338.
-3. A release for #357 (and #359), when the maintainer wants one (ask first).
-4. The Windows PC update to 0.3.121 / 1.9.1 (steps as in the 2026-12-06 section, with the `load=` check).
-5. Small docs follow-up from #357's second review: "browser profile", not a bare "profile" (GLOSSARY's Profile is the extension's hash), in `skills/troubleshoot/SKILL.md` and `README.md`.
+1. **The real-name cleanup:** fictional names (김민준 / CONTOSO) in #359's fixtures and comments, plus a repo-wide check for other real data. PR, CI, merge. Do this before any release.
+2. **The api_traffic tab-id PR (Part of #338):** a fresh `/code-review`, then merge.
+3. **#338's live check** (counts only), recorded on #338. With the tab-id work released, read each signed-in chatsvc/mt entry's tab.
+4. **A release** for #357, #359 (with the name fix) and the tab-id work, when the maintainer wants one (ask first).
+5. **The Windows PC update** to that release (steps as in the 2026-12-06 section, with the `load=` check).
+6. **Docs follow-up from #357's second review:** "browser profile", not a bare "profile" (GLOSSARY's Profile is the extension's hash), in `skills/troubleshoot/SKILL.md` and `README.md`.
 
 **Waiting on the maintainer:** the Windows PC update; a look at the Hub PC's `server.log` around 2026-12-07 15:41Z (#352's cause: no tab, a sign-in page, or another profile); changing the Hub PC task so `teamsTabs` 0 isn't filed as a bug; the live look at editing in the send window (#319); #217's web store check on a clean profile.
 
