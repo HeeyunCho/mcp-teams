@@ -689,22 +689,58 @@ export function parseCsaChats(json) {
     }));
 }
 
-/** Conversations from chatsvc's conversation list (chats and channels together). */
+/**
+ * Conversations from chatsvc's conversation list (chats, channels and meeting chats together), as
+ * list_chats' fallback reads it (#361). Its shape hasn't been checked live, so whatever is missing
+ * or odd reads as null, never a throw; an entry without an id is left out. It has no members:
+ * `lastFrom` (the last message's sender) is what names an untitled 1:1 (chatTitle).
+ */
 export function parseConversations(json) {
-  return (json?.conversations ?? []).map((c) => {
-    const t = c.threadProperties ?? {};
-    const lm = c.lastMessage ?? {};
-    const horizon = String(c.properties?.consumptionhorizon ?? "").split(";")[0];
-    const last = Number(lm.id ?? 0);
-    return {
-      id: c.id,
-      title: t.topic || t.spaceThreadTopic || null,
-      kind: kindOf(c.id, t),
-      members: [],
-      lastMessage: lastMessageOf(lm),
-      unread: last && horizon && Number(horizon) < last && mriOf(lm.from) !== null ? true : undefined,
-    };
-  });
+  const list = Array.isArray(json?.conversations) ? json.conversations : [];
+  const obj = (x) => (x && typeof x === "object" ? x : {});
+  return list
+    .filter((c) => typeof c?.id === "string" && c.id)
+    .map((c) => {
+      const t = obj(c.threadProperties);
+      const lm = obj(c.lastMessage);
+      const horizon = String(obj(c.properties).consumptionhorizon ?? "").split(";")[0];
+      const last = Number(lm.id ?? 0);
+      const from = typeof lm.from === "string" ? mriOf(lm.from) : null;
+      const topic = [t.topic, t.spaceThreadTopic].find((x) => typeof x === "string" && x);
+      return {
+        id: c.id,
+        title: topic ?? null,
+        kind: kindOf(c.id, t),
+        members: [],
+        lastMessage: lastMessageOf(typeof lm.content === "string" || lm.content == null ? lm : { ...lm, content: "" }),
+        lastFrom: from,
+        unread: last && horizon && Number(horizon) < last && from !== null ? true : undefined,
+      };
+    });
+}
+
+const CONVERSATION_LIST = "/v1/users/ME/conversations";
+
+/**
+ * The path of the conversation list's next page, from its `_metadata.backwardLink` (a full URL on
+ * Teams' own chatsvc host, or a path), or null for anything else: a link that isn't the list itself
+ * (a conversation's messages, another path, a ".." or a fragment) is never followed with the
+ * session's tokens (#361). The caller puts it on its chatsvc base (serviceUrl).
+ */
+export function conversationListPage(link) {
+  if (typeof link !== "string" || /[\\\s#]/.test(link)) return null;
+  const i = link.indexOf("/v1/");
+  if (i === -1 || (i > 0 && !/^https:\/\//i.test(link))) return null;
+  const p = link.slice(i);
+  let url;
+  try {
+    url = new URL(p, "https://list.invalid");
+  } catch {
+    return null;
+  }
+  // The path as given, unchanged by URL normalization (no "..", "%2e%2e").
+  if (url.origin !== "https://list.invalid" || url.pathname !== CONVERSATION_LIST || p.split("?")[0] !== CONVERSATION_LIST) return null;
+  return p;
 }
 
 /** A chat's title: its topic, else the other members' names. */
