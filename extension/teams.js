@@ -970,7 +970,7 @@ export function summarizeRequest(details, helperTabId = null) {
 
 export const MAX_TRAFFIC = 400;
 
-/** Adds a request to the log (deduplicated by method + URL path), newest last. */
+/** Adds a request to the log (deduplicated by its key: method, URL path and tab marker), newest last. */
 export function recordTraffic(list, entry, at = Date.now()) {
   const old = list.find((e) => e.key === entry.key);
   const rest = list.filter((e) => e.key !== entry.key);
