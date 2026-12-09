@@ -827,6 +827,42 @@ const nameForms = (name) => {
 
 export const sameName = (name, query) => nameForms(name).includes(nameWords(query));
 
+/** Lowercase letter-and-digit words of a text, unsorted. */
+const words = (s) =>
+  String(s ?? "")
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+
+/**
+ * Whether a people search query means the signed-in user (#350): Teams' people search
+ * (substrate's peoplepicker.newChat) never lists them, so find_people says so. `me`: their
+ * display name, their addresses (email, UPN) and their MRI, each may be missing. The rule, kept
+ * strict so a search for someone else rarely matches:
+ * - an MRI: mine, case ignored;
+ * - an email (has an @): one of my addresses, case ignored; never by name;
+ * - otherwise by name, case, order and punctuation ignored: every word of the query is a whole
+ *   word of my display name ("Pat", "lee", "Lee, Pat", "pat.lee", "Pat Lee (CONTOSO EU)" for
+ *   "Pat Lee (CONTOSO EU)"; not "Pa", "Patrick" or "Pat Kim"), and at least one of them is a
+ *   word of the name itself, not of an org suffix in parentheses, which everyone in the org
+ *   shares ("CONTOSO EU" alone isn't me). A "(…)" part counts as the name itself when the rest
+ *   has no Latin letters: then it is the romanization ("김민준(KIM MIN JUN)": "Kim" is me).
+ * A name that isn't in the display name (say a Korean name when it shows only a Latin one) can't
+ * be matched.
+ */
+export function queryMeansMe(query, { name = null, addresses = [], mri = null } = {}) {
+  const q = String(query ?? "").trim().toLowerCase();
+  if (!q) return false;
+  if (/^8:orgid:/.test(q)) return !!mri && q === String(mri).toLowerCase();
+  if (q.includes("@")) return normalizeAddresses(addresses).includes(q);
+  const asked = words(q);
+  if (!asked.length || !name) return false;
+  const outside = String(name).replace(/\([^)]*\)/g, " ");
+  const own = new Set(/[a-z]/i.test(outside) ? words(outside) : words(name));
+  const all = new Set(words(name));
+  return asked.every((w) => all.has(w)) && asked.some((w) => own.has(w));
+}
+
 /**
  * The one person a name or address means, from people search results. An email matches
  * exactly; a name wins when it is the only result or the only exact full-name match.
