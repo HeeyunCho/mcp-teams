@@ -51,17 +51,40 @@ describe("#103: get_version names why there is no session", () => {
     );
   });
 
-  it("no note once the chat session is captured, without a Teams tab, or from an extension that doesn't report its last calls", async () => {
+  it("no note once the chat session is captured (with or without a Teams tab), or from an extension that doesn't report its last calls", async () => {
     const call = { at: "2026-10-01T10:00:08.000Z", host: "teams.cloud.microsoft" };
     const captured = {
       ...uncaptured({ lastTeamsCall: call, lastSignedInCall: call }, { chatsvc: "2026-10-01T10:00:08.000Z", csa: null, mt: null, substrate: null }),
       sessions: [{ sessionCaptured: true }],
     };
     expect(await getVersion(captured, "2026-10-01T10:00:10Z")).not.toHaveProperty("note");
-    const noTab = { ...uncaptured({ lastTeamsCall: null, lastSignedInCall: null }), teamsTabs: 0 };
-    expect(await getVersion(noTab, "2026-10-01T10:00:10Z")).not.toHaveProperty("note");
+    expect(await getVersion({ ...captured, teamsTabs: 0 }, "2026-10-01T10:00:10Z")).not.toHaveProperty("note");
     expect(await getVersion({ extensionVersion: "0.3.43", teamsTabs: 1, sessions: [{ sessionCaptured: false }], services: noServices }, "2026-10-01T10:00:10Z")).not.toHaveProperty(
       "note",
     );
+  });
+});
+
+// #352: with no Teams tab and no session, get_version says so (the wording is in test/unit/sessionNote.test.ts).
+describe("#352: get_version names a missing Teams tab", () => {
+  it("the status #352 reported (no Teams tab, nothing captured, no calls seen) gets a note", async () => {
+    const reported = {
+      extensionVersion: "1.8.0",
+      teamsTabs: 0,
+      sessions: [{ sessionCaptured: false }],
+      services: noServices,
+      region: null,
+      signedInAs: null,
+      lastTeamsCall: null,
+      lastSignedInCall: null,
+      droppedOldCaptures: { count: 0, lastAt: null },
+      accountUnsure: null,
+    };
+    const v = await getVersion(reported, "2026-12-07T15:41:00Z");
+    expect(v.bridge).toBe("connected");
+    expect(v.teams).toMatchObject({ teamsTabs: 0, lastTeamsCall: null, lastSignedInCall: null });
+    expect(v).toHaveProperty("note");
+    expect(v.note).toMatch(/^No Teams tab is open/);
+    expect(v.note).toContain("if Teams is open, it is in another browser profile or browser");
   });
 });
