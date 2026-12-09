@@ -44,7 +44,8 @@ export type NoteFor = "get_version" | "failed call";
  * host isn't a Teams one), nor a Teams tab in another browser profile, so either reads as no tab.
  */
 const NO_TAB_NOTE =
-  "No Teams tab is open in this browser (a tab still on the Microsoft sign-in page doesn't count). Open https://teams.cloud.microsoft/ and sign in, in the same browser profile as the mcp-teams extension.";
+  "No Teams tab is open in this browser (a tab still on the Microsoft sign-in page doesn't count); if Teams is open, it is in another browser profile or browser. " +
+  "Open https://teams.cloud.microsoft/ and sign in, in the same browser profile as the mcp-teams extension.";
 
 /** The note, or null when there is nothing to explain (or an older extension doesn't say). */
 export function sessionNote(status: TeamsStatus | null | undefined, now: number, noteFor: NoteFor = "get_version"): string | null {
