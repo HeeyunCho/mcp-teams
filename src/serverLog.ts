@@ -169,10 +169,10 @@ function staleOf(st: any): "yes" | "no" | undefined {
 
 /**
  * The worker's error when Teams signed in, in its background tab, but didn't fetch its team list
- * (CSA_CACHED in extension/background.js, #338). Not a missing session for sessionNote: the tab did
- * sign in.
+ * (CSA_CACHED in extension/background.js, #338), also after list_teams' or list_meetings' "<tool> is
+ * unavailable: " (#361). Not a missing session for sessionNote: the tab did sign in.
  */
-const CSA_CACHED = /^Teams' team list session is not available: Teams signed in, in a background tab, but didn't fetch its team list/;
+const CSA_CACHED = /^(?:list_(?:teams|meetings) is unavailable: )?Teams' team list session is not available: Teams signed in, in a background tab, but didn't fetch its team list/;
 
 /**
  * What a failed tool call's error was, from a fixed set: its message is never logged. csa-cached:

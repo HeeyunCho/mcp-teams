@@ -100,6 +100,10 @@ _Avoid_: account hash, cursor signature
 The signed-in user's own chat with nobody else in it, which Teams names `48:notes`. The only place `send_to_self` posts, and one target `autoSendTo` lets `send_message` post to without the window.
 _Avoid_: self chat, personal chat
 
+**Chat-service list**:
+The chat list `list_chats` reads from Teams' chat service (chatsvc) when the team list session (csa) can't be had, and only after the wait for it has failed (#361). Marked `source: "chatsvc"`, never cached, chats only (no channels or meeting chats), and without members, so an untitled group chat has no name. `list_teams` and `list_meetings` have no such list: they are unavailable then.
+_Avoid_: chatsvc cache, fallback cache, conversation list (for the result; that is chatsvc's own answer)
+
 ### Teams accounts
 
 **Unsure account**:

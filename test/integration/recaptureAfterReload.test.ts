@@ -223,7 +223,7 @@ describe("after a reload, the extension never reloads the user's Teams tab for a
   it("chatsvc comes back first and the background tab closes: a call that needs csa says so, without a reload", async () => {
     const { fake, worker } = await reloadedWorker({ services: { csa: () => ({ teams: [], chats: [] }) } });
     chromeReports(fake, "onInstalled", "update");
-    const { replies, done } = request(worker, "listChats");
+    const { replies, done } = request(worker, "listTeams");
     await pass(30_000);
     await teamsChatRequest(fake); // Teams in the background tab: chats first, its list not yet
     await pass(90_000);
@@ -357,7 +357,7 @@ describe("outside a reload or update, a missing or rejected session is recapture
 
   it("when Teams doesn't bring the session there in time, the call fails with the help message and the background tab closes", async () => {
     const { fake, worker } = await runningWorker({ captured: ["chatsvc", "mt", "substrate"], services: { csa: () => ({ teams: [], chats: [] }) } });
-    const { replies, done } = request(worker, "listChats", {}, 180_000);
+    const { replies, done } = request(worker, "listTeams", {}, 180_000);
     await pass(5_000);
     expect(fake.spies.tabsCreate).toHaveBeenCalledTimes(1);
     await pass(70_000);
@@ -371,7 +371,7 @@ describe("outside a reload or update, a missing or rejected session is recapture
 
   it("the user closing the background tab ends the call's wait for it at once", async () => {
     const { fake, worker } = await runningWorker({ captured: ["chatsvc", "mt", "substrate"], services: { csa: () => ({ teams: [], chats: [] }) } });
-    const { replies, done } = request(worker, "listChats", {}, 180_000);
+    const { replies, done } = request(worker, "listTeams", {}, 180_000);
     await pass(5_000);
     const helper = helperTabs(fake)[0];
     fake.closeTab(helper.id);
@@ -476,7 +476,7 @@ describe("outside a reload or update, a missing or rejected session is recapture
       if (HELPER_KEY in items) throw new Error("storage quota");
       return set(items);
     });
-    const { replies, done } = request(worker, "listChats");
+    const { replies, done } = request(worker, "listTeams");
     await pass(5_000);
     await done;
     expect(fake.spies.tabsCreate).toHaveBeenCalledTimes(1);
@@ -501,7 +501,7 @@ describe("outside a reload or update, a missing or rejected session is recapture
   it("a Teams tab that keeps loading without bringing the session: the call fails with the help message, still without a background tab", async () => {
     const { fake, worker } = await runningWorker({ captured: ["chatsvc", "mt", "substrate"], services: { csa: () => ({ teams: [], chats: [] }) } });
     fake.tabs[0].status = "loading";
-    const { replies, done } = request(worker, "listChats");
+    const { replies, done } = request(worker, "listTeams");
     await pass(40_000);
     await done;
     expect(replies[0]).toMatchObject({ ok: false, error: expect.stringContaining("team list session is not available") });
@@ -531,13 +531,14 @@ describe("outside a reload or update, a missing or rejected session is recapture
 
   // #338: Teams v2 may read its team list from its cache on a load, so the background tab can sign
   // in (chatsvc, mt) and never ask csa. The call then stops waiting soon after the sign-in, with
-  // an error that says so, instead of after the whole minute.
+  // an error that says so, instead of after the whole minute. The calls that fail are list_teams':
+  // list_chats falls back to chatsvc's list then (#361, test/integration/chatsvcFallback.test.ts).
   describe("#338: the background tab signs in but never asks for the team list (csa)", () => {
     const csaList = () => ({ teams: [], chats: [] });
 
     it.each(["chatsvc", "mt"] as const)("a call that needs csa fails soon after the background tab's signed-in %s request, saying Teams didn't fetch its team list", async (service) => {
       const { fake, worker } = await runningWorker({ captured: ["chatsvc", "mt", "substrate"], services: { csa: csaList } });
-      const { replies, done } = request(worker, "listChats", {}, 180_000);
+      const { replies, done } = request(worker, "listTeams", {}, 180_000);
       await pass(5_000); // 4 s for the user's tab, then the background tab opens
       const helper = helperTabs(fake)[0];
       expect(helper).toBeDefined();
@@ -549,7 +550,7 @@ describe("outside a reload or update, a missing or rejected session is recapture
       // No "try again later": a retry likely reads the same cache, and that isn't verified either way.
       expect(replies[0]).toMatchObject({
         ok: false,
-        error: "Teams' team list session is not available: Teams signed in, in a background tab, but didn't fetch its team list there (it likely read it from its cache).",
+        error: "list_teams is unavailable: Teams' team list session is not available: Teams signed in, in a background tab, but didn't fetch its team list there (it likely read it from its cache).",
       });
       expect(helperTabs(fake)).toEqual([]);
       expect(fake.session.has(HELPER_KEY)).toBe(false);
@@ -613,7 +614,7 @@ describe("outside a reload or update, a missing or rejected session is recapture
 
     it("a background tab that never signs in still gets the whole minute, and a signed-in request from the user's own tab doesn't cut it short", async () => {
       const { fake, worker } = await runningWorker({ captured: ["chatsvc", "mt", "substrate"], services: { csa: csaList } });
-      const { replies, done } = request(worker, "listChats", {}, 180_000);
+      const { replies, done } = request(worker, "listTeams", {}, 180_000);
       await pass(5_000);
       expect(helperTabs(fake)).toHaveLength(1);
       await pass(1_000);
@@ -622,7 +623,7 @@ describe("outside a reload or update, a missing or rejected session is recapture
       expect(replies).toHaveLength(0);
       await pass(10_000);
       await done;
-      expect(replies[0]).toMatchObject({ ok: false, error: "Teams' team list session is not available. Reload the Teams tab and try again." });
+      expect(replies[0]).toMatchObject({ ok: false, error: "list_teams is unavailable: Teams' team list session is not available. Reload the Teams tab and try again." });
       expect(helperTabs(fake)).toEqual([]);
     });
   });

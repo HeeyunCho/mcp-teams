@@ -320,7 +320,7 @@ export function registerTools(server: McpServer, bridge: ExtensionBridge, config
     {
       title: "List teams and channels",
       description:
-        "Lists the teams you are a member of, each with its channels. Group chats and meeting chats are not teams, even when they are named like one: list_chats lists those. Use 'Team/Channel' or a channel id as the conversation parameter of other tools, such as read_messages. The list may be up to a minute old (see refresh). Needs a Teams tab open in the browser: without one it fails at once.",
+        "Lists the teams you are a member of, each with its channels. Group chats and meeting chats are not teams, even when they are named like one: list_chats lists those. Use 'Team/Channel' or a channel id as the conversation parameter of other tools, such as read_messages. The list may be up to a minute old (see refresh). Needs a Teams tab open in the browser: without one it fails at once. When Teams' team list session can't be had (Teams may read its team list from its cache and never ask for it), it fails with \"list_teams is unavailable\" and the reason; it never returns an empty list then.",
       inputSchema: z.object({
         include_ids: z.boolean().default(false).describe("Also return team and channel ids (long; 'Team/Channel' names are enough to address channels)"),
         refresh,
@@ -343,7 +343,7 @@ export function registerTools(server: McpServer, bridge: ExtensionBridge, config
     {
       title: "List chats",
       description:
-        "Lists your chats (1:1, group and meeting chats), most recent first, with their title (or the other members' names), the last message and whether it is unread. Returns ids for the conversation parameter of other tools, such as read_messages. The list may be up to a minute old, so the last message and unread state can lag; pass refresh: true for the current ones. Needs a Teams tab open in the browser: without one it fails at once.",
+        "Lists your chats (1:1, group and meeting chats), most recent first, with their title (or the other members' names), the last message and whether it is unread. Returns ids for the conversation parameter of other tools, such as read_messages. The list may be up to a minute old, so the last message and unread state can lag; pass refresh: true for the current ones. Needs a Teams tab open in the browser: without one it fails at once. When Teams' team list session can't be had (Teams may read its team list from its cache), the list is read from Teams' chat service instead, after the wait for that session: the result then has source: \"chatsvc\" and a note, leaves meeting chats out (list_meetings lists them), has no member counts, and an untitled group chat has title null (an untitled 1:1 is named after the sender of its last message).",
       inputSchema: z.object({
         query: z.string().optional().describe("Only chats whose title or a member's name contains these words"),
         unread_only: z.boolean().default(false),
@@ -394,7 +394,7 @@ export function registerTools(server: McpServer, bridge: ExtensionBridge, config
     {
       title: "List Teams meetings",
       description:
-        "Lists your Teams meetings (each scheduled meeting or recurring series has a meeting chat), most recent activity first: subject, scheduled time (for a series, its first occurrence), organizer, whether a transcript exists, and whether another organization hosted it (`external`: its chat and recordings are usually no longer readable afterwards). The list may be up to a minute old (see refresh). Use get_meeting for the calls held and who attended, read_transcript for what was said, read_messages for the meeting chat.",
+        "Lists your Teams meetings (each scheduled meeting or recurring series has a meeting chat), most recent activity first: subject, scheduled time (for a series, its first occurrence), organizer, whether a transcript exists, and whether another organization hosted it (`external`: its chat and recordings are usually no longer readable afterwards). The list may be up to a minute old (see refresh). Use get_meeting for the calls held and who attended, read_transcript for what was said, read_messages for the meeting chat. When Teams' team list session can't be had (Teams may read its team list from its cache), it fails with \"list_meetings is unavailable\" and the reason; it never returns an empty list then.",
       inputSchema: z.object({
         query: z.string().optional().describe("Only meetings whose subject or organizer contains these words"),
         transcript_only: z.boolean().default(false).describe("Only meetings with a transcript"),
