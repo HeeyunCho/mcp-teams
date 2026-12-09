@@ -1,8 +1,8 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
-## Resume here (session of 2026-12-09, Mac: #338 and #352 fixed; 0.3.121 released; #350 merged)
+## Resume here (session of 2026-12-09, Mac: #338 and #352 fixed; 0.3.121 released; #350 and #363 merged; #361 triaged)
 
-`main` = `b0c2098` (Merge #359). The last release is **0.3.121** with extension **1.9.1** (`14f237e`), and the Mac runs it. Merged since that release, and not yet released: #357 (server only), #358 (a test only) and #359 (extension and server).
+`main` = `9e63ded` (Merge #360). The last release is **0.3.121** with extension **1.9.1** (`14f237e`), and the Mac runs it. Merged since that release, and not yet released: #357 (server only), #358 (a test only), #359 (extension and server) and #363 (extension and server).
 
 **Merged this session:**
 - **#356 (`31cca54`), closes #338:**
@@ -29,20 +29,25 @@
   - One commit message in #359's history also carries it. That can't be removed without rewriting `main` (a force-push), so it stays unless the maintainer decides otherwise.
   - The review's other points, all non-blocking: no `test:load` summary for `findPeopleSelf.test.ts`; common surnames get the note; no note for a minute after a late lookup; a full-width "＠"; an untested timeout path.
   - The same commits were also saved as the local branch `save/350-local-main-b9dca7a`; delete it.
+- **#363 (`d284da2`), Part of #338, refs #361:** each `api_traffic` request entry now has a `tab` field: `"helper"`, `"worker"` or `"user"`. "helper" uses the same check as #356's cut. A status is attached to the entry its request was recorded under, keyed by `requestId` (`trafficKeys`, at most 1000), even if the helper tab changes in flight. The tool description and README name the field. Per ADR 0003 it needs no feature string.
+- **#361 triaged** ([comment](https://github.com/HeeyunCho/mcp-teams/issues/361#issuecomment-7560952722)): labels `bug` and `ready-for-agent`. The comment records the decisions and an agent brief:
+  - **chatsvc fallback:** `list_chats` falls back to chatsvc (`GET /v1/users/ME/conversations?view=msnp24Equivalent`) only after the csa recapture wait fails (`SERVICE_HELP.csa` or `CSA_CACHED`; a marker on the error, not text matching). Other failures (throttle, 403, account change, cancel) don't fall back. The result is never cached in `listCache`.
+  - **Names:** an untitled 1:1 chat is named from the last message's `imdisplayname` (`lastFrom` in `parseConversations`, then `chatTitle`). Untitled group chats stay untitled (`title: null`) with a note.
+  - **`list_teams` and `list_meetings`:** they say "… is unavailable: <csa reason>" instead of returning an empty list.
+  - Not yet checked: the real shape of chatsvc's conversation list. The brief says to parse it defensively; the live check comes after a release.
 
 **Open:**
 - **Another session commits on the local `main`.** Its work had to be moved off twice this session, by saving it on a branch and resetting `main` to `origin/main`. Agents should work on a branch or in a worktree, never on `main`.
-- **The api_traffic tab-id work (`feat/338-api-traffic-tabid`, Part of #338):** another session built it on the local `main` (`7eedc2e`, saved as `save/338-local-main-7eedc2e`). Each `api_traffic` entry says which tab its request came from. That answers #338's live check directly: whether Teams' signed-in chatsvc/mt calls come from the tab or from a worker (tabId -1). It is being rebased, tested and reviewed for a PR.
-- **#338's live check:** until that ships, `api_traffic` doesn't record a request's tab id (`summarizeRequest` in `extension/teams.js`). The check is how `list_teams` ends after a reload of the Teams tab:
+- **#338's and #361's live check needs a release and an extension reload.** #363's `tab` field is merged but not released, so the Mac's extension (1.9.1) doesn't record it yet. After the release: reload the extension, then compare chatsvc/mt entries with `tab: "helper"` and an `auth` other than `none` against `tab: "worker"`. Without the field, the check is how `list_teams` ends after a reload of the Teams tab:
   - a `CSA_CACHED` error about 24–30 s in means the cut fired;
   - about 64 s means the sign-in came from a worker;
   - success means csa came.
 
 **Next:**
 1. **The real-name cleanup:** fictional names (김민준 / CONTOSO) in #359's fixtures and comments, plus a repo-wide check for other real data. PR, CI, merge. Do this before any release.
-2. **The api_traffic tab-id PR (Part of #338):** a fresh `/code-review`, then merge.
-3. **#338's live check** (counts only), recorded on #338. With the tab-id work released, read each signed-in chatsvc/mt entry's tab.
-4. **A release** for #357, #359 (with the name fix) and the tab-id work, when the maintainer wants one (ask first).
+2. **#361's fix** (`ready-for-agent`): build it from the brief on #361, test-first, with a fresh `/code-review` before the merge.
+3. **A release** for #357, #359 (with the name fix) and #363, when the maintainer wants one (ask first). Then reload the extension.
+4. **#338's and #361's live check** (counts only), on the released build: read each signed-in chatsvc/mt entry's `tab`. Record it on #338 and #361.
 5. **The Windows PC update** to that release (steps as in the 2026-12-06 section, with the `load=` check).
 6. **Docs follow-up from #357's second review:** "browser profile", not a bare "profile" (GLOSSARY's Profile is the extension's hash), in `skills/troubleshoot/SKILL.md` and `README.md`.
 
