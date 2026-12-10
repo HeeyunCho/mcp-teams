@@ -1,5 +1,23 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-10, Mac, evening: 0.3.124 released and installed; live tab counts)
+
+`main` = `429af81` (`chore(release): v0.3.124 (extension 1.10.2)`). The last release is **0.3.124** with extension **1.10.2** (`version.yml` level=auto, run 48623391546), carrying **#371** (closes #366). Nothing is merged and unreleased except docs.
+
+**0.3.124 on the Mac:**
+- **Install:** `npm i -g mcp-teams@latest` installed 0.3.123 again from npm's cache, even though `npm view --prefer-online` already showed 0.3.124. `npm i -g mcp-teams@0.3.124 --prefer-online` worked: `dist/build.json` says 0.3.124 (build `38b407524bb9`). The manager restarted `teams` ("launch target changed").
+- **Checks:** `reload_extension` reported 1.10.2 before and after. `get_version`: server 0.3.124, extension 1.10.2, `restartNeeded: false`, `extensionSupported: true`, bridge connected, role hub, websocket. `server.log`: `extension-connected v=0.3.124 role=hub ext=1.10.2 transport=websocket load=fresh`.
+- **No Teams session was captured** at first (the tab had made no calls since the reload). A session was captured shortly after.
+
+**Live check (approved, counts only; [#366](https://github.com/HeeyunCho/mcp-teams/issues/366#issuecomment-7597560692), [#361](https://github.com/HeeyunCho/mcp-teams/issues/361#issuecomment-7597561220)):** with `api_traffic` recording, `list_chats` (81, through csa), `list_teams` (0) and `list_meetings` (61) all succeeded. Signed-in entries by tab: chatsvc helper 1 / worker 0 / user 0; mt 9 / 0 / 1; csa 1 / 0 / 1. The background tab signed in itself. No chatsvc list request was recorded, because csa came.
+
+**Next:**
+1. **The live check of chatsvc's list shape**, the next time the csa wait fails (`CSA_CACHED` or the 64 s wait), with `api_traffic` recording. Record it on #361.
+
+**Waiting on the maintainer:** the Windows PC update, now to **0.3.124 / 1.10.2** (steps as in the 2026-12-06 section: `git pull`; no `npm ci` from 0.3.121, since only the lockfile's own version changed; `npm run build`; restart every mcp-teams process; `reload_extension`; `get_version`; and `server.log`'s `extension-connected v=0.3.124 role=hub ext=1.10.2 … load=` line); the Hub PC's `server.log` around 2026-12-07 15:41Z (#352); the Hub PC task's `teamsTabs` 0 filing; #319's live look; #217's web store check.
+
+**Suggested skills:** `tdd` for any fix, `code-review` (fresh, never by the author) before a merge, `teams:troubleshoot` for the Windows update.
+
 ## Resume here (session of 2026-12-10, Mac: #366 merged; branch cleanup)
 
 `main` = `f199069` (Merge #373, after #371 at `8c45f02`). The last release is still **0.3.123** with extension **1.10.1**. Unreleased on `main`: **#371** (`fix(extension)`, so the next release is an extension patch or minor) and the docs PR #373.
