@@ -17,7 +17,7 @@ mcp-teams reaches Teams through a browser extension that works in the user's sig
 | `missingFeatures` not empty | The extension lacks features this server uses | Same: reload or update the extension. |
 | `restartNeeded: true` | mcp-teams was updated on disk, this server still runs the old code | Reconnect the server (Claude Code: `/mcp`), then reload the extension if it changed too. |
 | `teams: { error }` | The extension is connected, but reading the Teams state failed (for example it timed out) | Quote the error, check that a Teams tab is open and responding, then call `get_version` again. |
-| `note` | A Teams tab is open but has no session, or looks asleep; or no Teams tab is open and there is no session | Follow the note: usually click into the Teams tab, or reload `teams.cloud.microsoft` and sign in. With no Teams tab, open `https://teams.cloud.microsoft/` and sign in, in the browser profile the extension runs in; Teams open in another profile or browser doesn't count. |
+| `note` | A Teams tab is open but has no session, or looks asleep; or no Teams tab is open and there is no session | Follow the note: usually click into the Teams tab, or reload `teams.cloud.microsoft` and sign in. With no Teams tab, open `https://teams.cloud.microsoft/` and sign in, in the browser profile the extension runs in; Teams open in another browser profile or browser doesn't count. |
 | `teams.accountUnsure: true` | The account in the tab changed recently | Reload the Teams tab and check the signed-in account. |
 | `twoCopies` | Two copies of the extension in one browser | Remove the sideloaded copy, as the `twoCopies` text says. |
 
