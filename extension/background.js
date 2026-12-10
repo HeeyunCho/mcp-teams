@@ -992,7 +992,7 @@ function recaptureInHelperTab(service, origin, since = Date.now(), rejected = nu
     clearTimeout(cutTimer);
     signal?.removeEventListener("abort", onAbort);
     stop.abort(); // ends whichever wait didn't win
-    if (cap === CSA_CACHED_RESULT) throw new Error(CSA_CACHED);
+    if (cap === CSA_CACHED_RESULT) throw csaUnavailable(CSA_CACHED);
     return cap;
   });
   run.waits.push(wait.catch(() => null)); // the tab closes once this wait ended, failed or not
@@ -1104,6 +1104,16 @@ const CSA_CACHED_RESULT = Symbol("csa cached");
  */
 export const CSA_CACHED =
   "Teams' team list session is not available: Teams signed in, in a background tab, but didn't fetch its team list there (it likely read it from its cache).";
+
+/**
+ * #361: the error for a csa wait that failed (SERVICE_HELP.csa once the wait for the session ended
+ * without it, or CSA_CACHED), marked so that list_chats can fall back to chatsvc's conversation
+ * list, and list_teams and list_meetings can say they are unavailable, without reading its text.
+ */
+const csaUnavailable = (message) => Object.assign(new Error(message), { csaUnavailable: true });
+
+/** A service's session didn't come back after the wait for it: SERVICE_HELP, marked for csa (#361). */
+const sessionNotBack = (service) => (service === "csa" ? csaUnavailable(SERVICE_HELP.csa) : new Error(SERVICE_HELP[service]));
 
 export const SERVICE_HELP = {
   chatsvc: "Teams' chat session is not available. Reload the Teams tab and try again.",
@@ -1390,7 +1400,7 @@ async function api(service, path, { method = "GET", body, raw = false, withLocat
   let tab = await guarded(findTeamsTab(cap ? new URL(cap.base).origin : null, ctx), ctx);
   if (!cap) {
     cap = await refreshSession(service, tab, { quickWaitMs: service === "substrate" ? 2_000 : 4_000 }, ctx);
-    if (!cap) throw new Error(SERVICE_HELP[service]);
+    if (!cap) throw sessionNotBack(service);
   }
   const urlFor = (c) => teams.serviceUrl(path, c.base);
   const findTab = () => findTeamsTab(new URL(cap.base).origin, ctx);
@@ -1406,7 +1416,7 @@ async function api(service, path, { method = "GET", body, raw = false, withLocat
     if (ctx?.noRefresh) throw Object.assign(new Error(SESSION_EXPIRED), { notSent: true });
     // In the tab the request ran in: sendTo may have moved it to another one (#189).
     cap = await refreshSession(service, res.tab, { quickWaitMs: 0, rejected: cap.headers }, ctx);
-    if (!cap) throw new Error(SERVICE_HELP[service]);
+    if (!cap) throw sessionNotBack(service);
     // The tab may have been closed meanwhile: look the tabs up again.
     if (ctx) ctx.tabs = null;
     tab = await guarded(findTab(), ctx);
@@ -1538,6 +1548,71 @@ function noTeamsNote(account, mri) {
   const who = [account?.name, account?.address && (account.name ? `(${account.address})` : account.address)].filter(Boolean).join(" ") || mri || "the signed-in account";
   const tenant = account?.tenantId ? `, in tenant ${account.tenantId},` : "";
   return `Teams is signed in as ${who}${tenant} and this account is in no teams. If you expected teams, they may be under another account or tenant: switch accounts or organizations in the Teams tab, then list again with refresh.`;
+}
+
+/**
+ * teamsAndChats for list_teams and list_meetings, whose only source is csa: when the wait for its
+ * session failed, the tool says it is unavailable, with csa's reason, rather than list nothing (#361).
+ */
+async function csaList(tool, fresh, ctx) {
+  try {
+    return await teamsAndChats(fresh, ctx);
+  } catch (err) {
+    if (err?.csaUnavailable) throw Object.assign(new Error(`${tool} is unavailable: ${err.message}`), { csaUnavailable: true });
+    throw err;
+  }
+}
+
+/** list_chats' filters, sort (last message first) and limit, on chats from either source. */
+function pickChats(list, { query, limit, unreadOnly }) {
+  let chats = list;
+  if (unreadOnly) chats = chats.filter((c) => c.unread);
+  if (query) chats = chats.filter((c) => teams.matchesWords(c.title, query) || c.memberNames?.some((n) => teams.matchesWords(n, query)));
+  chats = [...chats].sort((a, b) => (b.lastMessage?.time ?? "").localeCompare(a.lastMessage?.time ?? ""));
+  return { total: chats.length, chats: chats.slice(0, limit) };
+}
+
+// #361: the conversation list's page size (Teams' own request asks for 100), read for at most MAX_PAGES pages.
+const CHATSVC_LIST_PAGE_SIZE = 100;
+const UNNAMED_CHATSVC_CHATS =
+  "Some chats have no name: the chat service's list has no members, so untitled group chats (and 1:1 chats whose last message is your own) can't be named reliably.";
+
+/** list_chats' note for chats read from chatsvc (#361): why, and how the list may differ. `reason`: csa's error. */
+const chatsvcListNote = (reason) =>
+  `This list came from Teams' chat service, because Teams' team list session is unavailable (Teams likely read its team list from its cache, so it sent no request the session could be taken from): ${reason} Meeting chats are left out (list_meetings lists meetings, once the team list session is back), and chats have no member count.`;
+
+/**
+ * list_chats' fallback (#361): chats from chatsvc's conversation list, read once the csa wait failed.
+ * All pages by `_metadata.backwardLink` (only the list's own next page, teams.conversationListPage),
+ * at most MAX_PAGES. Chats only: channels and meeting chats are left out. Named by chatTitle from
+ * the topic, or for an untitled 1:1 the last message's sender; the list has no members to look up.
+ * Read as one account (the session of its first page), checked after the read as teamsAndChats does;
+ * never put in listCache, which is keyed by csa's account and serves the other callers.
+ */
+async function chatsFromChatsvc(ctx) {
+  const switches = accountSwitches;
+  let readAs = null; // the session the list is read with
+  const changed = () => new Error(ACCOUNT_CHANGED_WHILE("the chat list was read", "reads that account's chats"));
+  const sameAccount = (cap) => {
+    if (readAs && accountKey(cap) !== accountKey(readAs)) throw changed();
+    readAs = cap;
+  };
+  let path = `/v1/users/ME/conversations?view=msnp24Equivalent&pageSize=${CHATSVC_LIST_PAGE_SIZE}`;
+  const byId = new Map();
+  let pages = 0;
+  while (path && pages < MAX_PAGES) {
+    const json = await api("chatsvc", path, { ctx, onCapture: sameAccount });
+    if (switches !== accountSwitches) throw changed();
+    pages++;
+    for (const c of teams.parseConversations(json)) if (!byId.has(c.id)) byId.set(c.id, c);
+    path = Array.isArray(json?.conversations) && json.conversations.length ? teams.conversationListPage(json?._metadata?.backwardLink) : null;
+  }
+  if (accountKey(readAs) !== accountKey(await getCapture("chatsvc"))) throw changed();
+  const me = await myMri();
+  const chats = [...byId.values()]
+    .filter((c) => c.kind !== "channel" && c.kind !== "meeting")
+    .map((c) => ({ ...c, title: teams.chatTitle(c, new Map(), me) }));
+  return { chats, capped: !!path };
 }
 
 /** A result's note when names are missing (`missing`, see lookupNames): throttled, or why. */
@@ -2051,22 +2126,35 @@ export const handlers = {
   // `openTab`: setup, which opens Teams for a new user and waits for the sign-in.
   async listTeams({ refresh = false, openTab = false } = {}, ctx) {
     if (!openTab) await requireTeamsTab(ctx);
-    const list = (await teamsAndChats(refresh === true, ctx)).teams;
+    const list = (await csaList("list_teams", refresh === true, ctx)).teams;
     // An empty list is easily taken for a failure: say whose it is (the list is the csa session's account's).
     if (list.length) return { teams: list };
     return { teams: list, note: noTeamsNote(teams.tokenAccount((await getCapture("csa"))?.headers), await myMri()) };
   },
 
+  // #361: once the wait for Teams' team list session (csa) has failed, and only then, the chats come
+  // from the chat service's conversation list instead (chatsFromChatsvc), never cached.
   async listChats({ query, limit = 30, unreadOnly = false, refresh = false }, ctx) {
     await requireTeamsTab(ctx);
-    const data = await teamsAndChats(refresh === true, ctx);
-    let chats = data.chats;
-    if (unreadOnly) chats = chats.filter((c) => c.unread);
-    if (query) chats = chats.filter((c) => teams.matchesWords(c.title, query) || c.memberNames?.some((n) => teams.matchesWords(n, query)));
-    chats.sort((a, b) => (b.lastMessage?.time ?? "").localeCompare(a.lastMessage?.time ?? ""));
+    let data;
+    try {
+      data = await teamsAndChats(refresh === true, ctx);
+    } catch (err) {
+      if (!err?.csaUnavailable) throw err;
+      ctx?.check();
+      const { chats, capped } = await chatsFromChatsvc(ctx);
+      const r = pickChats(chats, { query, limit, unreadOnly });
+      const notes = [
+        chatsvcListNote(err.message),
+        capped ? `Stopped after reading ${MAX_PAGES} pages of the chat service's list (${MAX_PAGES} at most per call), so older chats may be missing.` : null,
+        r.chats.some((c) => c.title === null) ? UNNAMED_CHATSVC_CHATS : null,
+      ].filter(Boolean);
+      return { ...r, chats: r.chats.map(({ members, memberNames, lastFrom, ...c }) => c), source: "chatsvc", note: notes.join(" ") };
+    }
+    const r = pickChats(data.chats, { query, limit, unreadOnly });
     return {
-      total: chats.length,
-      chats: chats.slice(0, limit).map(({ members, memberNames, lastFrom, ...c }) => ({ ...c, memberCount: members.length || undefined })),
+      ...r,
+      chats: r.chats.map(({ members, memberNames, lastFrom, ...c }) => ({ ...c, memberCount: members.length || undefined })),
       ...(data.namesMissing.chats ? { note: namesNote("Chat names", data.namesMissing.chats) } : {}),
     };
   },
@@ -2147,7 +2235,7 @@ export const handlers = {
 
   async listMeetings({ query, limit = 20, transcriptOnly = false, refresh = false }, ctx) {
     await requireTeamsTab(ctx);
-    const data = await teamsAndChats(refresh === true, ctx);
+    const data = await csaList("list_meetings", refresh === true, ctx);
     let meetings = data.meetings;
     if (query) meetings = meetings.filter((m) => teams.matchesWords(m.title, query) || teams.matchesWords(m.organizerName, query));
     if (transcriptOnly) meetings = meetings.filter((m) => m.hasTranscript);

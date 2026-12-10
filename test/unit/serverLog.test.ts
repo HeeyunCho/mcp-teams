@@ -254,6 +254,20 @@ describe("#143: tool calls and crashes", () => {
     ]);
   });
 
+  it("#361: list_teams' and list_meetings' 'unavailable' errors are logged by the csa reason in them", () => {
+    const { log, lines } = setup();
+    log.toolCall(
+      "list_meetings",
+      26_000,
+      new Error("list_meetings is unavailable: Teams' team list session is not available: Teams signed in, in a background tab, but didn't fetch its team list there (it likely read it from its cache)."),
+    );
+    log.toolCall("list_teams", 64_000, new Error("list_teams is unavailable: Teams' team list session is not available. Reload the Teams tab and try again."));
+    expect(lines().map((l) => l.replace(/^\S+ pid=\d+ /, ""))).toEqual([
+      "tool v=0.3.62 role=none name=list_meetings ok=no ms=26000 error=Error kind=csa-cached slow=yes",
+      "tool v=0.3.62 role=none name=list_teams ok=no ms=64000 error=Error kind=no-session slow=yes",
+    ]);
+  });
+
   it("logs an uncaught exception and an unhandled rejection by name and code only", () => {
     const { log, lines } = setup();
     log.crash("uncaught-exception", new TypeError("Cannot read properties of undefined (reading 'Sam Roe')"));

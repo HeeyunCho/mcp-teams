@@ -299,6 +299,87 @@ describe("#350: queryMeansMe, a people search for the signed-in user", () => {
   });
 });
 
+describe("#361: chatsvc's conversation list (list_chats' fallback when csa can't be had)", () => {
+  // The shape assumed from Teams' own GET /v1/users/ME/conversations?view=msnp24Equivalent; not yet
+  // checked live (#361 leaves that to a maintainer), so parsing must not throw on missing fields.
+  const me = `8:orgid:${OID}`;
+  const other = "8:orgid:00000000-0000-4000-8000-0000000000b1";
+  const conversations = {
+    conversations: [
+      {
+        id: `19:${OID}_00000000-0000-4000-8000-0000000000b1@unq.gbl.spaces`,
+        threadProperties: { threadType: "chat", productThreadType: "OneOnOneChat" },
+        properties: { consumptionhorizon: "1767225500000;1767225500000;0" },
+        lastMessage: { id: "1767225600000", from: `https://emea.ng.msg.teams.microsoft.com/v1/users/ME/contacts/${other}`, imdisplayname: "김민준", content: "<p>안녕하세요</p>", originalarrivaltime: "2026-01-01T00:00:00.000Z" },
+      },
+      {
+        id: "19:00000000000000000000000000000001@thread.v2",
+        threadProperties: { threadType: "chat", topic: "CONTOSO launch" },
+        properties: { consumptionhorizon: "1767225600000;1767225600000;0" },
+        lastMessage: { id: "1767225600000", from: me, imdisplayname: "Alex Doe", content: "done", originalarrivaltime: "2026-01-01T00:00:00.000Z" },
+      },
+      { id: "19:00000000000000000000000000000002@thread.v2", threadProperties: { threadType: "chat" } },
+      { id: "19:00000000000000000000000000000003@thread.tacv2", threadProperties: { threadType: "topic", topic: "General" } },
+      { id: "19:meeting_00000000000000000000000000000004@thread.v2", threadProperties: { threadType: "meeting", topic: "Weekly sync" } },
+      { id: "48:notes", threadProperties: {} },
+    ],
+  };
+
+  it("parses each conversation's kind, title, last message, its sender (lastFrom) and unread state", () => {
+    const [one, titled, group, channel, meeting, self] = teams.parseConversations(conversations);
+    expect(one).toMatchObject({ kind: "oneOnOne", title: null, lastFrom: other, unread: true, lastMessage: { from: "김민준", preview: "안녕하세요", time: "2026-01-01T00:00:00.000Z" } });
+    expect(titled).toMatchObject({ kind: "group", title: "CONTOSO launch", lastFrom: me, unread: undefined });
+    expect(group).toMatchObject({ kind: "group", title: null, lastFrom: null, lastMessage: null, unread: undefined });
+    expect(channel.kind).toBe("channel");
+    expect(meeting.kind).toBe("meeting");
+    expect(self.kind).toBe("self");
+  });
+
+  it("names an untitled 1:1 after its last message's sender, unless that is me; an untitled group stays unnamed", () => {
+    const [one, titled, group, , , self] = teams.parseConversations(conversations);
+    expect(teams.chatTitle(one, new Map(), me)).toBe("김민준");
+    expect(teams.chatTitle({ ...one, lastFrom: me, lastMessage: { ...one.lastMessage, from: "Alex Doe" } }, new Map(), me)).toBeNull();
+    expect(teams.chatTitle(titled, new Map(), me)).toBe("CONTOSO launch");
+    expect(teams.chatTitle(group, new Map(), me)).toBeNull();
+    expect(teams.chatTitle(self, new Map(), me)).toBe("(notes to self)");
+  });
+
+  it("follows a backward link only to the next page of the conversation list itself", () => {
+    const next = "/v1/users/ME/conversations?view=msnp24Equivalent&pageSize=100&syncState=abc";
+    expect(teams.conversationListPage(`https://emea.ng.msg.teams.microsoft.com${next}`)).toBe(next);
+    expect(teams.conversationListPage(`https://teams.cloud.microsoft/api/chatsvc/emea${next}`)).toBe(next);
+    expect(teams.conversationListPage(next)).toBe(next);
+    const bad = [
+      null,
+      "",
+      42,
+      "https://emea.ng.msg.teams.microsoft.com/v1/users/ME/conversations/19:x@thread.v2/messages?pageSize=20",
+      "https://emea.ng.msg.teams.microsoft.com/v1/users/ME/properties",
+      "https://emea.ng.msg.teams.microsoft.com/v1/users/ME/conversations/../properties",
+      "https://emea.ng.msg.teams.microsoft.com/v1/users/ME/conversations/%2e%2e/properties",
+      "https://emea.ng.msg.teams.microsoft.com/v1/users/ME/conversations?x=1#frag",
+      "https://emea.ng.msg.teams.microsoft.com/v1/users/ME/conversations\\..\\properties",
+      "/v2/users/ME/conversations",
+    ];
+    for (const link of bad) expect(teams.conversationListPage(link), String(link)).toBeNull();
+  });
+
+  it("never throws on a missing or odd shape", () => {
+    expect(teams.parseConversations(null)).toEqual([]);
+    expect(teams.parseConversations({ conversations: "x" })).toEqual([]);
+    expect(teams.parseConversations({ conversations: [null, 5, { id: 7 }, {}] })).toEqual([]);
+  });
+
+  it("keeps a chat whose last sender has a malformed escape, with no sender (#361 review S1)", () => {
+    const [chat] = teams.parseConversations({
+      conversations: [
+        { id: "19:a_b@unq.gbl.spaces", lastMessage: { id: "5", imdisplayname: "김민준", from: "https://x/v1/users/ME/contacts/8:orgid:%E0%A4%A" } },
+      ],
+    });
+    expect(chat).toMatchObject({ id: "19:a_b@unq.gbl.spaces", lastFrom: null });
+  });
+});
+
 describe("shapes seen live", () => {
   it("reads csa's chat list: isOneOnOne, camelCase last message, bots named after their last message", () => {
     const me = `8:orgid:${OID}`;

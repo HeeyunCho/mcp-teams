@@ -100,8 +100,11 @@ export function sessionNote(status: TeamsStatus | null | undefined, now: number,
 /**
  * The worker's error for a call that found no chat, team list or people session (SERVICE_HELP in
  * extension/background.js), up to its generic remedy. Search's (substrate) has a remedy of its own.
+ * list_teams and list_meetings put "<tool> is unavailable: " before the team list's (#361), which
+ * stays: the first group is the error up to the remedy, prefix included.
  */
-const MISSING_SESSION = /^(Teams' (?:chat|team list|people) session is not available\.) Reload the Teams tab and try again\.$/;
+const MISSING_SESSION =
+  /^((?:Teams' (?:chat|team list|people)|list_(?:teams|meetings) is unavailable: Teams' team list) session is not available\.) Reload the Teams tab and try again\.$/;
 
 /** Whether a failed call's error is a missing session that sessionNote may explain. */
 export const isMissingSession = (message: string) => MISSING_SESSION.test(message);

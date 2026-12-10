@@ -37,6 +37,14 @@ describe("#103: isMissingSession", () => {
     expect(isMissingSession(`${CHAT} (after 3 tries)`)).toBe(false);
     expect(isMissingSession(`Error: ${CHAT}`)).toBe(false);
   });
+
+  it("#361: is true for list_teams' and list_meetings' 'unavailable' error around the team list's, and only theirs", () => {
+    expect(isMissingSession(`list_teams is unavailable: ${TEAM_LIST}`)).toBe(true);
+    expect(isMissingSession(`list_meetings is unavailable: ${TEAM_LIST}`)).toBe(true);
+    expect(isMissingSession(`list_chats is unavailable: ${TEAM_LIST}`)).toBe(false);
+    expect(isMissingSession(`Error: list_teams is unavailable: ${TEAM_LIST}`)).toBe(false);
+    expect(isMissingSession(`list_teams is unavailable: ${SEARCH}`)).toBe(false);
+  });
 });
 
 describe("#103: failedCallNote says why the session is missing", () => {
@@ -65,6 +73,12 @@ describe("#103: failedCallNote says why the session is missing", () => {
   it("the team list session missing, the tab silent: it may be asleep", () => {
     expect(failedCallNote(TEAM_LIST, uncaptured({ lastTeamsCall: null, lastSignedInCall: null }), at("2026-10-01T10:30:00Z"))).toBe(
       "Teams' team list session is not available. The Teams tab has made no calls since the extension started watching; it may be asleep. Click into the Teams tab, or add teams.cloud.microsoft to Chrome's \"Always keep these sites active\" (Settings > Performance).",
+    );
+  });
+
+  it("#361: list_teams' 'unavailable' error keeps its prefix, with the note in place of the remedy", () => {
+    expect(failedCallNote(`list_teams is unavailable: ${TEAM_LIST}`, uncaptured({ lastTeamsCall: null, lastSignedInCall: null }), at("2026-10-01T10:30:00Z"))).toBe(
+      "list_teams is unavailable: Teams' team list session is not available. The Teams tab has made no calls since the extension started watching; it may be asleep. Click into the Teams tab, or add teams.cloud.microsoft to Chrome's \"Always keep these sites active\" (Settings > Performance).",
     );
   });
 
