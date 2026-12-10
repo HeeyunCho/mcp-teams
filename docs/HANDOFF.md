@@ -9,7 +9,7 @@
 **After the maintainer clicked into the Teams tab, the live check ran** (counts only; [#361](https://github.com/HeeyunCho/mcp-teams/issues/361#issuecomment-7563198727), [#338](https://github.com/HeeyunCho/mcp-teams/issues/338#issuecomment-7563199258)):
 - **The list calls:** csa came. `list_chats` (81 chats) went through csa, so the chatsvc fallback did not run. `list_teams` returned 0 teams with the usual note, and `list_meetings` returned 61.
 - **chatsvc's list shape is still unchecked:** no chatsvc request was recorded. Checking it needs a run where the csa wait fails, with `api_traffic` recording.
-- **Tabs of the signed-in calls:** mt had 11 entries from `helper`, 1 from `user` and 0 from `worker`; csa had 1 `helper` and 1 `user`; chatsvc had none. No worker sign-in. The `user` rows may be #366's mislabel after the extension reload.
+- **Tabs of the signed-in calls:** mt had 11 entries from `helper`, 1 from `user` and 0 from `worker`; csa had 1 `helper` and 1 `user`; chatsvc had none. The `helper` rows are what settles it: the background tab signed in itself. The `user` rows may be #366's mislabel after the extension reload.
 
 **Merged this session:**
 - **#356 (`31cca54`), closes #338:**
@@ -53,16 +53,20 @@
 
 **Open:**
 - **Another session commits on the local `main`.** Its work had to be moved off twice this session, by saving it on a branch and resetting `main` to `origin/main`. Agents should work on a branch or in a worktree, never on `main`.
-- **#338's and #361's live check needs a release and an extension reload.** #363's `tab` field is merged but not released, so the Mac's extension (1.9.1) doesn't record it yet. After the release: reload the extension, then compare chatsvc/mt entries with `tab: "helper"` and an `auth` other than `none` against `tab: "worker"`. Without the field, the check is how `list_teams` ends after a reload of the Teams tab:
+- **#338's and #361's live check (the `tab` field is released in 0.3.123):** only `tab: "helper"` is conclusive. A chatsvc/mt entry with `tab: "helper"` and an `auth` other than `none` means the background tab signed in itself. **`tab: "worker"` settles nothing:** Chrome gives tabId -1 to every Teams worker, including the one behind the user's own tab, and entries are merged without a time (#366). No `helper` entry means the background tab's sign-in wasn't seen, not that it came from a worker. Without the field, the check is how `list_teams` ends after a reload of the Teams tab:
   - a `CSA_CACHED` error about 24–30 s in means the cut fired;
-  - about 64 s means the sign-in came from a worker;
+  - about 64 s means csa never came and no signed-in request was seen from the background tab;
   - success means csa came.
 
 **Next:**
-1. **#366** (needs-triage): follow-ups to #363's `tab` field. **Another session is building it** on `fix/366-api-traffic-tab`, in the locked worktree `.claude/worktrees/agent-a12555f6d6e9bf0d7`. It has 8 test-first commits on `e60fe23`; not pushed, no PR. A read-only `/code-review` of it was started from this session.
+1. **PR #371** (#366, `fix/366-api-traffic-tab`, head `86762a1`), opened by another session from the locked worktree `.claude/worktrees/agent-a12555f6d6e9bf0d7`. It fixes the four behaviour issues in #363's `tab` field, each test-first.
+   - **Review** (fresh, read-only `/code-review` of `2deeb80`, [comment on #371](https://github.com/HeeyunCho/mcp-teams/pull/371#issuecomment-7576826762)): **merge after fixes.** No blockers. It merges cleanly with `main`, and its tests passed (1464 passed, 9 skipped).
+   - **Still missing:** two tests that #366 lists, for `onErrorOccurred` and for eviction past `MAX_TRAFFIC_IN_FLIGHT`. Eviction now records the status under a key rebuilt from the URL, which is a behaviour change with no test.
+   - **To state in the PR:** requests sent before `chrome.tabs.create` resolves are a documented gap; the "new run while the old tab is closing" case has no test; `noteHelperSignIn` deliberately checks only the current run's tab.
+   - `86762a1`, pushed after the review, fixed the review's storage-read nit (`recordCompleted` while recording is off).
 2. **The live check of chatsvc's list shape**, the next time the csa wait fails (`CSA_CACHED` or the 64 s wait), with `api_traffic` recording. Record it on #361.
 3. **The Windows PC update** to 0.3.123 (steps as in the 2026-12-06 section, with the `load=` check).
-6. **Docs follow-up from #357's second review:** "browser profile", not a bare "profile" (GLOSSARY's Profile is the extension's hash), in `skills/troubleshoot/SKILL.md` and `README.md`.
+4. **Docs follow-up from #357's second review:** "browser profile", not a bare "profile" (GLOSSARY's Profile is the extension's hash), in `skills/troubleshoot/SKILL.md` and `README.md`.
 
 **Waiting on the maintainer:** the Windows PC update; a look at the Hub PC's `server.log` around 2026-12-07 15:41Z (#352's cause: no tab, a sign-in page, or another profile); changing the Hub PC task so `teamsTabs` 0 isn't filed as a bug; the live look at editing in the send window (#319); #217's web store check on a clean profile.
 
