@@ -1,6 +1,7 @@
 // The api_traffic log (3.4, #19): the worker records the Teams tab's API calls only while the
 // AI has turned recording on with api_traffic({ record: true }). Only the sideloaded copy's manifest (the
 // repo's) requests the hosts it listens on (#218, #239), so these tests run it (trafficHosts: true).
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 // @ts-expect-error plain JS extension module without types
 import { EXTENSION_HOSTS } from "../../extension/teams.js";
@@ -398,6 +399,8 @@ describe("#338: api_traffic says which tab each request came from", () => {
 // the key its URL, method and tab name then.
 describe("#366: the log entries of requests in flight", () => {
   const TEAM_LIST = `${BASES.csa}/api/v2/teams/users/me?isPrefetch=false`;
+  // The worker's limit, read from its source: both tests send exactly this many requests, so raising it keeps them testing the limit.
+  const LIMIT = Number(/const MAX_TRAFFIC_IN_FLIGHT = (\d+);/.exec(readFileSync(new URL("../../extension/background.js", import.meta.url), "utf8"))?.[1]);
 
   /**
    * Teams in the background tab asks for its team list (requestId "7"): the capture ends the tab's run
@@ -433,18 +436,20 @@ describe("#366: the log entries of requests in flight", () => {
   const teamListEntries = async (worker: Awaited<ReturnType<typeof loadWorker>>) =>
     (await worker.handlers.apiTraffic({ filter: "/api/v2/teams/users/me" })).requests.map((e: { tab: string; status?: number }) => [e.tab, e.status]);
 
-  it("a request Chrome reports failed gives up its place: after 1,000 failed requests, one still in flight keeps its status on its helper entry", async () => {
+  it("reads the worker's limit on requests in flight", () => expect(LIMIT).toBeGreaterThan(0));
+
+  it("a request Chrome reports failed gives up its place: after the limit's worth of failed requests, one still in flight keeps its status on its helper entry", async () => {
     const { fake, worker, helperId } = await helperRequestInFlight();
-    await userRequests(fake, 1_000, { fail: true });
+    await userRequests(fake, LIMIT, { fail: true });
     await fake.fire("completed", { url: TEAM_LIST, statusCode: 200, tabId: helperId, requestId: "7" });
     expect(await teamListEntries(worker)).toEqual([["helper", 200]]);
   });
 
-  it("a request pushed out by 1,000 newer ones gets its status on the entry its URL, method and tab name when the response comes", async () => {
+  it("a request pushed out by the limit's worth of newer ones gets its status on the entry its URL, method and tab name when the response comes", async () => {
     const { fake, worker, helperId } = await helperRequestInFlight();
     // The user's tab asks for the team list too (still in flight): the team list has a user entry.
     await fake.fire("beforeSendHeaders", { url: TEAM_LIST, requestHeaders: [{ name: "Authorization", value: "Bearer fictional" }], requestId: "8" });
-    await userRequests(fake, 1_000); // in flight: the team list's two requests are the oldest, and go
+    await userRequests(fake, LIMIT); // in flight: the team list's two requests are the oldest, and go
     // The background tab's run has ended, so the tab its response comes from now counts as tab: user.
     await fake.fire("completed", { url: TEAM_LIST, statusCode: 200, tabId: helperId, requestId: "7" });
     expect(await teamListEntries(worker)).toEqual([
