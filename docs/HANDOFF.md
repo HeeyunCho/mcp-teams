@@ -2,7 +2,9 @@
 
 ## Resume here (session of 2026-12-10, Mac, evening: 0.3.124 released and installed; live tab counts)
 
-`main` = `429af81` (`chore(release): v0.3.124 (extension 1.10.2)`). The last release is **0.3.124** with extension **1.10.2** (`version.yml` level=auto, run 48623391546), carrying **#371** (closes #366). Nothing is merged and unreleased except docs.
+`main` = `bb74b9c` (Merge #375, this section's first version, after the release commit `429af81` `chore(release): v0.3.124 (extension 1.10.2)`). The last release is **0.3.124** with extension **1.10.2** (`version.yml` level=auto, run 48623391546), carrying **#371** (closes #366). Nothing is merged and unreleased except docs (#375 and this update). No PR, branch or worktree is open; the local `main` matches `origin/main`.
+
+**Installing a release on the Mac:** use `npm i -g mcp-teams@<version> --prefer-online`, not `@latest` (see below), and check `/usr/local/lib/node_modules/mcp-teams/dist/build.json`. The release-on-demand memory says the same.
 
 **0.3.124 on the Mac:**
 - **Install:** `npm i -g mcp-teams@latest` installed 0.3.123 again from npm's cache, even though `npm view --prefer-online` already showed 0.3.124. `npm i -g mcp-teams@0.3.124 --prefer-online` worked: `dist/build.json` says 0.3.124 (build `38b407524bb9`). The manager restarted `teams` ("launch target changed").
