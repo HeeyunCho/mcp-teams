@@ -392,3 +392,51 @@ describe("#338: api_traffic says which tab each request came from", () => {
     expect((await worker.handlers.apiTraffic({})).requests[0]).toMatchObject({ tab: "user", status: 200 });
   });
 });
+
+// #366: per request in flight the worker keeps the key of its log entry, the newest 1,000 only. One
+// Chrome reports failed gives up its place; one dropped as the oldest gets, when its response comes,
+// the key its URL, method and tab name then.
+describe("#366: the log entries of requests in flight", () => {
+  const TEAM_LIST = `${BASES.csa}/api/v2/teams/users/me?isPrefetch=false`;
+
+  /**
+   * Teams in the background tab asks for its team list (requestId "7"): the capture ends the tab's run
+   * and the tab closes before Chrome reports the request completed. Until then it is in flight, under its helper entry.
+   */
+  async function helperRequestInFlight() {
+    const fake = createFakeChrome({ trafficHosts: true, captured: [], services: { csa: () => ({ teams: [], chats: [] }) } });
+    const worker = await loadWorker(fake);
+    worker.registerListeners();
+    await worker.handlers.apiTraffic({ record: true });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const done = worker.dispatch({ type: "request", id: "r1", method: "listChats", params: {}, timeoutMs: 120_000 }, () => {});
+    await vi.advanceTimersByTimeAsync(5_000);
+    const helperId = (await fake.spies.tabsCreate.mock.results[0].value).id;
+    expect(helperId).not.toBe(1); // fake.fire's default tabId is 1 (the user's tab)
+    await fake.fire("beforeSendHeaders", { url: TEAM_LIST, requestHeaders: [{ name: "Authorization", value: "Bearer fake-fresh-csa" }], tabId: helperId, requestId: "7" });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(fake.spies.tabsRemove).toHaveBeenCalledWith(helperId);
+    await done;
+    return { fake, worker, helperId };
+  }
+
+  /** The user's Teams tab sends `n` requests to a fictional endpoint (each its own requestId); with `fail`, Chrome reports each failed. */
+  async function userRequests(fake: FakeChrome, n: number, { fail = false } = {}) {
+    for (let i = 0; i < n; i++) {
+      const url = `https://teams.cloud.microsoft/api/mt/emea/beta/users/ME/fictionalFiller?n=${i}`;
+      await fake.fire("beforeSendHeaders", { url, requestHeaders: [{ name: "Authorization", value: "Bearer fictional" }] });
+      if (fail) await fake.fire("errorOccurred", { url });
+    }
+  }
+
+  /** The team list's entries, as [tab, status]. */
+  const teamListEntries = async (worker: Awaited<ReturnType<typeof loadWorker>>) =>
+    (await worker.handlers.apiTraffic({ filter: "/api/v2/teams/users/me" })).requests.map((e: { tab: string; status?: number }) => [e.tab, e.status]);
+
+  it("a request Chrome reports failed gives up its place: after 1,000 failed requests, one still in flight keeps its status on its helper entry", async () => {
+    const { fake, worker, helperId } = await helperRequestInFlight();
+    await userRequests(fake, 1_000, { fail: true });
+    await fake.fire("completed", { url: TEAM_LIST, statusCode: 200, tabId: helperId, requestId: "7" });
+    expect(await teamListEntries(worker)).toEqual([["helper", 200]]);
+  });
+});
