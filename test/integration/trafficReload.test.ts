@@ -139,6 +139,46 @@ describe("#345: a reload of the extension while api_traffic records", () => {
   });
 });
 
+// #366: an extension from before #338 saved entries with no tab, keyed by method and path only. An update
+// during a recording window (a reload, #345) restores them; the same endpoint then has to stay one entry.
+describe("#366: a restored log saved before entries had a tab", () => {
+  const mt = "https://teams.cloud.microsoft/api/mt/emea/beta/users/ME";
+  const legacy = (path: string, count: number, status: number) => ({
+    key: `GET teams.cloud.microsoft/api/mt/emea/beta/users/ME/${path}`,
+    method: "GET",
+    host: "teams.cloud.microsoft",
+    path: `/api/mt/emea/beta/users/ME/${path}`,
+    queryParams: [],
+    headerNames: ["authorization"],
+    auth: "bearer",
+    type: "xmlhttprequest",
+    count,
+    lastAt: Date.parse("2026-12-06T12:05:00Z"),
+    status,
+  });
+
+  it("an endpoint called again is one entry, with the new tab, both counts and the new status; one only answered keeps its status updating", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-06T12:10:00Z"));
+    const fake = createFakeChrome({ trafficHosts: true, captured: [] });
+    // What the older extension kept in local storage during its window, which the update's reload left there.
+    fake.local.set("trafficWindow:until", Date.parse("2026-12-06T12:30:00Z"));
+    fake.local.set("trafficWindow:traffic", [legacy("fictionalSettings", 3, 200), legacy("fictionalPoll", 1, 200)]);
+    const { worker } = await devWorker(fake);
+
+    await fake.fire("beforeSendHeaders", { url: `${mt}/fictionalSettings`, requestHeaders: [{ name: "Authorization", value: "Bearer fictional" }] });
+    await fake.fire("completed", { url: `${mt}/fictionalSettings`, statusCode: 503 });
+    // A long poll sent before the update is answered after it: this worker never heard it sent.
+    await fake.fire("completed", { url: `${mt}/fictionalPoll`, statusCode: 504, requestId: "sent-before-the-update" });
+
+    const r = await worker.handlers.apiTraffic({ filter: "/users/ME/" });
+    expect(r).toMatchObject({ recording: true, recorded: 2 });
+    const rows = (path: string) => r.requests.filter((e: { path: string }) => e.path.endsWith(path)).map((e: { tab?: string; count: number; status?: number }) => [e.tab, e.count, e.status]);
+    expect(rows("/fictionalSettings")).toEqual([["user", 4, 503]]);
+    expect(rows("/fictionalPoll")).toEqual([[undefined, 1, 504]]);
+  });
+});
+
 describe("#345: what api_traffic keeps in chrome.storage.local, and when it goes", () => {
   it("only while the window is open: record: false removes it", async () => {
     const { fake, worker } = await devWorker();

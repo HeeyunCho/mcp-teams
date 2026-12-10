@@ -220,7 +220,7 @@ let trafficUntil = null; // ms since 1970 when recording ends (0: off); null unt
 let webRequestSeq = 0;
 const trafficSeqs = new Map();
 /**
- * Per request in flight (Chrome's requestId), the key of its log entry, taken when it was sent (#338):
+ * Per request in flight (Chrome's requestId), the key of its log entry (a promise), taken when it was sent (#338):
  * its tab marker names the background tab as it was then, so its status still lands on that entry if
  * the tab's run ended meanwhile. Dropped when Chrome reports it completed or failed; memory only, at
  * most MAX_TRAFFIC_IN_FLIGHT (the oldest go first).
@@ -339,7 +339,7 @@ async function keepWindow(until) {
 
 /**
  * Applies fn to the log one update at a time, so events that land together don't overwrite
- * each other. `ifRecording`: only while recording is on. `ifAccount`: the user a request's token
+ * each other (fn may return a promise: the next update waits for it). `ifRecording`: only while recording is on. `ifAccount`: the user a request's token
  * names; only while that user is the signed-in one, once the captures already queued are stored
  * (the request's own among them), so a switch it made counts and an old token of the previous
  * account Teams retries after a switch (#77) doesn't (#35). Saved only when fn changed the log.
@@ -356,7 +356,7 @@ function updateTraffic(fn, { ifRecording = false, ifAccount = null } = {}) {
         if (signedIn && signedIn !== ifAccount) return;
       }
       traffic ??= (await chrome.storage.session.get(TRAFFIC_KEY))[TRAFFIC_KEY] ?? [];
-      const next = fn(traffic);
+      const next = await fn(traffic);
       if (next === traffic) return;
       traffic = next;
       // At most one save every half second, however busy the log (#345). The storage is taken now: the
@@ -526,17 +526,22 @@ function recordRequest(details) {
   if (!teams.isTeamsOrigin(details.initiator)) return;
   countSharepointToken(details);
   if (recordingKnownOff()) return; // nothing of it is read while recording is off
-  const entry = teams.summarizeRequest(details, helperRun?.tabId ?? null); // #338: tab says whether the background tab sent it
+  // #338: tab says whether the background tab sent it, as known now (#366: that may take a read of
+  // chrome.storage.session, so the update is queued now, in the order Chrome reported the requests, and waits for it).
+  const entry = helperTabOf(details.tabId).then((helper) => teams.summarizeRequest(details, helper));
+  const key = entry.then((e) => e.key);
+  key.catch(() => {}); // a failure shows where the key is awaited, if it is
   trafficKeys.delete(details.requestId); // a redirect sends it again: newest last
-  trafficKeys.set(details.requestId, entry.key);
+  trafficKeys.set(details.requestId, key);
   if (trafficKeys.size > MAX_TRAFFIC_IN_FLIGHT) trafficKeys.delete(trafficKeys.keys().next().value);
   // The user its token names, if one does: compared in memory only, never logged or stored.
   const oid = teams.tokenOid(teams.pickHeaders(details.requestHeaders) ?? {});
   const seq = ++webRequestSeq;
   return updateTraffic(
-    (list) => {
-      trafficSeqs.set(entry.key, seq);
-      return teams.recordTraffic(list, entry);
+    async (list) => {
+      const e = await entry;
+      trafficSeqs.set(e.key, seq);
+      return teams.recordTraffic(list, e);
     },
     { ifRecording: true, ifAccount: oid },
   );
@@ -554,9 +559,8 @@ const callsFilter = {
 
 /**
  * Not a call from the background tab opened to recapture a session (#103): it isn't the user's tab, and
- * its signed-in calls would hide that the user's own tab is stuck at sign-in. Its id is read from
- * chrome.storage.session (helperTabId) on each call, so a restarted worker still knows it; the time is
- * taken before that read. If the read fails, the call counts.
+ * its signed-in calls would hide that the user's own tab is stuck at sign-in. Which tab that is, helperTabOf
+ * tells (a restarted worker still knows it); the time is taken before its read. If the read fails, the call counts.
  *
  * Accepted gap: once the user switches to the helper tab, userTeamsTabs counts it as theirs, but its
  * calls are still skipped here until the run ends and forgets the tab (at most the recovery wait,
@@ -566,8 +570,7 @@ const callsFilter = {
 async function noteTeamsCall(details) {
   if (!teams.isTeamsOrigin(details.initiator)) return;
   const at = Date.now();
-  const helper = await helperTabId().catch(() => null);
-  if (helper != null && details.tabId === helper) return;
+  if ((await helperTabOf(details.tabId)) != null) return;
   return noteCall(details, at);
 }
 
@@ -636,10 +639,16 @@ async function droppedOldCaptures() {
 }
 
 function recordCompleted(details) {
-  const key = trafficKeys.get(details.requestId); // the entry it was recorded under, if it was
+  if (!teams.isTeamsOrigin(details.initiator)) return;
+  if (recordingKnownOff()) { // nothing was recorded for it: no key to rebuild, no storage read
+    trafficKeys.delete(details.requestId);
+    return;
+  }
+  // The entry it was recorded under, if this worker heard it sent; else (#366: the worker restarted while
+  // it was in flight) the entry its URL, method and tab name now.
+  const key = trafficKeys.get(details.requestId) ?? helperTabOf(details.tabId).then((helper) => teams.summarizeRequest(details, helper).key);
   trafficKeys.delete(details.requestId);
-  if (key === undefined || !teams.isTeamsOrigin(details.initiator)) return;
-  updateTraffic((list) => teams.recordStatus(list, key, details.statusCode), { ifRecording: true });
+  updateTraffic(async (list) => teams.recordStatus(list, await key, details.statusCode), { ifRecording: true });
 }
 
 /** The service's captured session; its `at` is when Teams last sent it (stored, or seen again since). */
@@ -990,15 +999,32 @@ function recaptureInHelperTab(service, origin, since = Date.now(), rejected = nu
   return wait;
 }
 
-/** Notes that Teams in the background tab signed in: a signed-in chatsvc or mt request from that tab (#338). */
+/**
+ * Notes that Teams in the background tab signed in: a signed-in chatsvc or mt request from that tab (#338).
+ * Only this worker's run's own tab counts, not the one helperTabOf may read from storage: that may be an older
+ * run's tab still closing, whose sign-in says nothing of this run's, and a restarted worker has no run to note it for.
+ */
 function noteHelperSignIn(service, tabId) {
-  if ((service === "chatsvc" || service === "mt") && helperRun?.tabId != null && tabId === helperRun.tabId) helperRun.markSignedIn();
+  if ((service === "chatsvc" || service === "mt") && helperRun && teams.requestTab(tabId, helperRun.tabId) === "helper") helperRun.markSignedIn();
 }
 
 /** The id of that background tab while it is recorded, else null. */
 async function helperTabId() {
   const { [HELPER_TAB_KEY]: tabId } = await chrome.storage.session.get(HELPER_TAB_KEY);
   return tabId ?? null;
+}
+
+/**
+ * `tabId` if a request Chrome reports from it now comes from the background tab the extension opened, else
+ * null (#366): this worker's run's tab, or the one chrome.storage.session holds (helperTabId), so a restarted
+ * worker, or a new run while an older run's tab is still closing, still knows it. Its read starts at once,
+ * before any await, so it sees the tab as it was when Chrome reported the request. If it fails, null.
+ * Not known: a request the tab makes before chrome.tabs.create has resolved.
+ */
+async function helperTabOf(tabId) {
+  if (teams.requestTab(tabId, helperRun?.tabId ?? null) === "helper") return tabId;
+  const stored = await helperTabId().catch(() => null);
+  return teams.requestTab(tabId, stored) === "helper" ? tabId : null;
 }
 
 /** The Teams tabs that have loaded and are awake (not discarded or unloaded). */
