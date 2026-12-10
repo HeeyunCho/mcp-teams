@@ -1,5 +1,31 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-10, Mac: #366 merged; branch cleanup)
+
+`main` = `f199069` (Merge #373, after #371 at `8c45f02`). The last release is still **0.3.123** with extension **1.10.1**. Unreleased on `main`: **#371** (`fix(extension)`, so the next release is an extension patch or minor) and the docs PR #373.
+
+**Merged this session:**
+- **#371 (`8c45f02`), closes #366:** the four fixes to #363's `tab` field (see the 2026-12-09 section), plus the two tests #366 listed and the first review asked for:
+  - a request Chrome reports failed (`onErrorOccurred`) gives up its key among the requests in flight;
+  - a request evicted past `MAX_TRAFFIC_IN_FLIGHT` gets its status on the key rebuilt from its URL, method and tab when the response comes.
+  - Both read the limit from `extension/background.js`'s source, so raising it keeps them testing it. Each was checked red by breaking the behaviour.
+  - A second fresh `/code-review` found no blockers; the PR text now states the review's spec nits (the `chrome.tabs.create` gap, `noteHelperSignIn` checking only the current run's tab, and the untested "new run while the old tab is closing" case).
+- **#373 (`f199069`), the "browser profile" docs follow-up** from #357's second review: `README.md` and `skills/troubleshoot/SKILL.md` say "browser profile" (or "Teams profile" for the user's own Teams profile), never a bare "profile", since GLOSSARY's Profile is the extension's hash.
+
+**How PR branches are updated:** a git-guardrails hook (`~/.claude/hooks/block-git-push-main.py`) blocks every force-push, `--force-with-lease` included. So a PR branch that is already pushed gets `origin/main` **merged in** (then the new commits on top) and is pushed normally; don't rebase it. #371 went in that way, with the same tree as the tested rebase.
+
+**Cleaned up:** the local branch `save/350-local-main-b9dca7a` was already gone (its 16 commits are all on `main` via #359). Both #366 worktrees (`.claude/worktrees/agent-a12555f6d6e9bf0d7` and the test agent's), `fix/366-api-traffic-tab` (local and remote) and `worktree-agent-a12555f6d6e9bf0d7` are deleted. Only the main checkout is left.
+
+**Local test runs:** under heavy load (load average 120–250), full `npm test` runs had 2–3 failures outside the change (`heartbeat` and `meetings` timeouts that pass alone; `test/system/testLoad.test.ts`'s signal test, which also failed on a `main` checkout here). CI passed all four jobs.
+
+**Next:**
+1. **A release carrying #366** (ask first; `version.yml` by hand), then reload the extension. After it, `tab: "helper"` rows are no longer mislabelled `user` after a worker restart.
+2. **The live check of chatsvc's list shape**, the next time the csa wait fails (`CSA_CACHED` or the 64 s wait), with `api_traffic` recording. Record it on #361.
+
+**Waiting on the maintainer:** the Windows PC update to 0.3.123 / 1.10.1 (steps as in the 2026-12-06 section: `git pull`; no `npm ci` from 0.3.121, since only the lockfile's own version changed; `npm run build`; restart every mcp-teams process; `reload_extension`; `get_version`; and `server.log`'s `extension-connected v=0.3.123 role=hub ext=1.10.1 … load=` line); the Hub PC's `server.log` around 2026-12-07 15:41Z (#352); the Hub PC task's `teamsTabs` 0 filing; #319's live look; #217's web store check.
+
+**Suggested skills:** `tdd` for any fix, `code-review` (fresh, never by the author) before a merge, `teams:troubleshoot` for the Windows update.
+
 ## Resume here (session of 2026-12-09, Mac: #338 and #352 fixed; 0.3.121, 0.3.122 and 0.3.123 released; #350, #363 and #361 merged)
 
 `main` = `0a8ebff` (Merge #369, after the release commit `8ef26b3`). The last release is **0.3.123** with extension **1.10.1** (`8ef26b3`, `version.yml` level=auto, run 48383274941), carrying **#368** (closes #361). Before it, **0.3.122** / 1.10.0 (`e60fe23`, cut by another session at 18:21Z) carried #357, #358, #359, #363 and #364 (the fictional-names fix). Nothing is merged and unreleased.
