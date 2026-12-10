@@ -439,4 +439,17 @@ describe("#366: the log entries of requests in flight", () => {
     await fake.fire("completed", { url: TEAM_LIST, statusCode: 200, tabId: helperId, requestId: "7" });
     expect(await teamListEntries(worker)).toEqual([["helper", 200]]);
   });
+
+  it("a request pushed out by 1,000 newer ones gets its status on the entry its URL, method and tab name when the response comes", async () => {
+    const { fake, worker, helperId } = await helperRequestInFlight();
+    // The user's tab asks for the team list too (still in flight): the team list has a user entry.
+    await fake.fire("beforeSendHeaders", { url: TEAM_LIST, requestHeaders: [{ name: "Authorization", value: "Bearer fictional" }], requestId: "8" });
+    await userRequests(fake, 1_000); // in flight: the team list's two requests are the oldest, and go
+    // The background tab's run has ended, so the tab its response comes from now counts as tab: user.
+    await fake.fire("completed", { url: TEAM_LIST, statusCode: 200, tabId: helperId, requestId: "7" });
+    expect(await teamListEntries(worker)).toEqual([
+      ["user", 200],
+      ["helper", undefined],
+    ]);
+  });
 });
