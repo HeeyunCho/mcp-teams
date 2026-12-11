@@ -61,6 +61,20 @@ describe("#216: packaging the extension for the web stores", () => {
     expect(readdirSync(dir)).not.toContain("store.zip");
   });
 
+  // The Chrome Web Store refuses an upload whose manifest description is over 132 characters
+  // ("The description field in manifest is too long: 174").
+  it("the repo manifest's description fits the web stores' 132-character limit", () => {
+    expect(repoManifest().description.length).toBeLessThanOrEqual(132);
+  });
+
+  it("refuses a manifest description over 132 characters, giving its length, rather than write a zip the web store rejects", () => {
+    const m = repoManifest();
+    m.description = "x".repeat(133);
+    writeFileSync(join(src, "manifest.json"), JSON.stringify(m, null, 2));
+    expect(() => packageExtension({ from: src, out: join(dir, "store.zip") })).toThrow(/description.*133.*132/);
+    expect(readdirSync(dir)).not.toContain("store.zip");
+  });
+
   it("#216: holds every file the extension runs, byte for byte, and no pairing.json or icon source", () => {
     const { file } = packageExtension({ from: src, out: join(dir, "store.zip") });
     const zip = readZip(file);
