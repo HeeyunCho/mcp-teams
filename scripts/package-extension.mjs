@@ -116,17 +116,23 @@ function zip(entries) {
 
 /**
  * The web store copy's manifest made from the repo's: no "key", and host_permissions only EXTENSION_HOSTS (#216, #239).
- * Throws if the repo's host_permissions lack one of EXTENSION_HOSTS, rather than ship a copy without it.
+ * Throws if the repo's host_permissions lack one of EXTENSION_HOSTS, rather than ship a copy without it,
+ * or if its description is longer than the Chrome Web Store accepts.
  */
+/** The Chrome Web Store refuses an upload whose manifest description is longer than this. */
+const MAX_DESCRIPTION = 132;
+
 export function webStoreManifest(repoManifest) {
   const { key: _key, ...manifest } = repoManifest;
   const hosts = manifest.host_permissions ?? [];
   const missing = EXTENSION_HOSTS.filter((h) => !hosts.includes(h));
   if (missing.length) throw new Error(`Missing from manifest.json host_permissions: ${missing.join(", ")}. Add them back to extension/manifest.json's host_permissions (EXTENSION_HOSTS in extension/teams.js lists the five the web store zip keeps).`);
+  const length = [...(manifest.description ?? "")].length;
+  if (length > MAX_DESCRIPTION) throw new Error(`manifest.json's description is ${length} characters; the web stores allow at most ${MAX_DESCRIPTION}. Shorten it in extension/manifest.json.`);
   return { ...manifest, host_permissions: hosts.filter((h) => EXTENSION_HOSTS.includes(h)) };
 }
 
-/** Writes the web store zip of `from` to `out`; returns its path and the files in it. Throws, writing nothing, on pairing.json, a file not allowed or a manifest missing one of EXTENSION_HOSTS. */
+/** Writes the web store zip of `from` to `out`; returns its path and the files in it. Throws, writing nothing, on pairing.json, a file not allowed, a manifest missing one of EXTENSION_HOSTS or a description over 132 characters. */
 export function packageExtension({ from = join(ROOT, "extension"), out } = {}) {
   const src = resolve(from);
   const present = filesIn(src);
