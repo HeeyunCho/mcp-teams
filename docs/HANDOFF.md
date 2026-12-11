@@ -13,12 +13,12 @@
 **CI flake seen:** `test/system/measureWorkerCache.test.ts` (#190) failed once on ubuntu / Node 24 in #378's run ("expected null not to be null": the printed table row didn't match the regex, perhaps a negative per-entry figure from GC noise; not confirmed) and passed on rerun. No issue filed yet.
 
 **Next:**
-1. **The item id.** As soon as the maintainer gives it (32 letters a–p, on the item page and in its URL; never guess one), add `chromeWebStore: "<id>",` to `EXTENSION_IDS` in `src/extension.ts`, update the table in `docs/extension-ids.md`, run the tests (`test/unit` covers `isTrustedOrigin`), open a PR, merge after CI and release. Then `npx mcp-teams setup` on each computer rewrites the native host's `allowed_origins`; until then the server and native host turn the store copy away.
+1. **The item id is known: `annlhkhgodfgpcbpkeligboejbmdeacj`.** [#380](https://github.com/HeeyunCho/mcp-teams/pull/380) adds it to `EXTENSION_IDS.chromeWebStore` and `docs/extension-ids.md` (full suite passed locally, 1498). Merge it after CI, release (`version.yml` level=auto; `feat:`, so a minor bump before 1.0.0 is a patch), then `npx mcp-teams@<version> setup` on each computer rewrites the native host's `allowed_origins`; until then the native host turns the store copy away.
 2. **Review outcome.** If rejected, fix what the email names; an extension change needs a release and a new zip (`npm run package-extension`), whose version must be higher than the one uploaded.
 3. **#217's web store check** once the store copy is live: install it on a clean profile with no `pairing.json`; it should connect natively, then over TCP after the host is disabled.
 4. Optionally file the `measureWorkerCache` flake.
 
-**Waiting on the maintainer:** the item id and the review result; the Windows PC update (now to **0.3.125 / 1.10.3**, same steps as the 2026-12-10 evening section); the Hub PC's `server.log` around 2026-12-07 15:41Z (#352); the Hub PC task's `teamsTabs` 0 filing; #319's live look.
+**Waiting on the maintainer:** #380's merge and release; the review result; the Windows PC update (now to **0.3.125 / 1.10.3**, same steps as the 2026-12-10 evening section); the Hub PC's `server.log` around 2026-12-07 15:41Z (#352); the Hub PC task's `teamsTabs` 0 filing; #319's live look.
 
 **Suggested skills:** `tdd` for the `EXTENSION_IDS` change or any fix, `code-review` (fresh, never by the author) before a merge, `diagnosing-bugs` if the store copy doesn't connect, `teams:troubleshoot` for the Windows update.
 
