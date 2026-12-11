@@ -16,6 +16,13 @@ describe("#216: the trusted extension ids", () => {
     for (const id of Object.values(EXTENSION_IDS)) expect(id).toMatch(/^[a-p]{32}$/);
   });
 
+  // The Chrome Web Store's id for the item, from its Developer Dashboard (2026-12-11).
+  it("#216: trusts the Chrome Web Store copy's id, the one its dashboard assigned", () => {
+    expect(EXTENSION_IDS.chromeWebStore).toBe("annlhkhgodfgpcbpkeligboejbmdeacj");
+    expect(isTrustedOrigin("chrome-extension://annlhkhgodfgpcbpkeligboejbmdeacj/")).toBe(true);
+    expect(trustedOrigins()).toEqual([`chrome-extension://${EXTENSION_ID}`, "chrome-extension://annlhkhgodfgpcbpkeligboejbmdeacj"]);
+  });
+
   it("#216: trusts a second id in the list, with or without Chrome's trailing slash", () => {
     expect(isTrustedOrigin(`chrome-extension://${WEB_STORE_ID}`, IDS)).toBe(true);
     expect(isTrustedOrigin(`chrome-extension://${WEB_STORE_ID}/`, IDS)).toBe(true);

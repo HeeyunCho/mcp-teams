@@ -9,9 +9,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { EXTENSION_ID } from "../../src/extension.js";
+import { EXTENSION_ID, EXTENSION_IDS } from "../../src/extension.js";
 import { batPath, HOST_NAME, hostLauncherScript, hostManifest, installNativeHost, nativeHostReport, NonAsciiBatPathError, readRegDefault, regExe, regExportDefaultValue, registeredHosts } from "../../src/nativehost.js";
 
+/** allowed_origins for the default trusted ids (EXTENSION_IDS). */
+const DEFAULT_ORIGINS = [`chrome-extension://${EXTENSION_ID}/`, `chrome-extension://${EXTENSION_IDS.chromeWebStore}/`];
 const json = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 
 describe("#123: the extension's manifest", () => {
@@ -31,8 +33,8 @@ describe("#216: the host manifest trusts every extension id in the list", () => 
     expect(manifest.allowed_origins).toEqual([`chrome-extension://${EXTENSION_ID}/`, `chrome-extension://${WEB_STORE_ID}/`]);
   });
 
-  it("#216: by default lists exactly the sideload id while no web store id is known", () => {
-    expect(JSON.parse(hostManifest("/home/alex/host")).allowed_origins).toEqual([`chrome-extension://${EXTENSION_ID}/`]);
+  it("#216: by default lists exactly the sideload id and the Chrome Web Store's", () => {
+    expect(JSON.parse(hostManifest("/home/alex/host")).allowed_origins).toEqual([`chrome-extension://${EXTENSION_ID}/`, `chrome-extension://${EXTENSION_IDS.chromeWebStore}/`]);
   });
 });
 
@@ -136,7 +138,7 @@ describe("#123: installNativeHost on macOS", () => {
       description: expect.any(String),
       path: hostLauncher,
       type: "stdio",
-      allowed_origins: [`chrome-extension://${EXTENSION_ID}/`],
+      allowed_origins: DEFAULT_ORIGINS,
     });
     expect(readFileSync(hostLauncher, "utf8")).toBe(`#!/bin/sh\nexec "${NODE}" "${sh(hub)}" "$@"\n`);
     if (POSIX_MODES) expect(statSync(hostLauncher).mode & 0o777).toBe(0o700);
@@ -206,7 +208,7 @@ describe("#123: installNativeHost on Windows", () => {
       ["add", CHROME_KEY, "/ve", "/t", "REG_SZ", "/d", manifest, "/f"],
       ["add", EDGE_KEY, "/ve", "/t", "REG_SZ", "/d", manifest, "/f"],
     ]);
-    expect(json(manifest)).toMatchObject({ name: HOST_NAME, path: hostLauncher, type: "stdio", allowed_origins: [`chrome-extension://${EXTENSION_ID}/`] });
+    expect(json(manifest)).toMatchObject({ name: HOST_NAME, path: hostLauncher, type: "stdio", allowed_origins: DEFAULT_ORIGINS });
     expect(readFileSync(hostLauncher, "utf8")).toBe(`@echo off\r\n"C:\\nodejs\\node.exe" ${HUB_BAT} %*\r\n`);
   });
 

@@ -5,7 +5,7 @@ The server, the native host and setup treat a connection as **our extension** on
 | Entry | Where the id comes from | Status |
 |---|---|---|
 | `unpacked` | Chrome derives it from the manifest's `key` (sideloaded with *Load unpacked*). `test/integration/extension.test.ts` checks they agree. | `iolllncadcdlmihknnomfhcadbnnignl` |
-| `chromeWebStore` | The Chrome Web Store Developer Dashboard, after the first draft upload. Edge users who install from the Chrome Web Store get this id too. | not known yet (TODO) |
+| `chromeWebStore` | The Chrome Web Store Developer Dashboard, after the first draft upload. Edge users who install from the Chrome Web Store get this id too. | `annlhkhgodfgpcbpkeligboejbmdeacj` (first upload, 2026-12-11) |
 | `edgeAddons` | Partner Center (Edge Add-ons), after the first draft upload. | not known yet (TODO) |
 
 Where the list is used:
