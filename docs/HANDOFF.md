@@ -1,5 +1,30 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-11, Mac: first Chrome Web Store submission; 0.3.125 and 0.3.126 released; the store id trusted)
+
+`main` = `132bbcf` (`chore(release): v0.3.126`, after Merge #380 `feb07a2`). The last release is **0.3.126** with extension **1.10.3** (`version.yml` level=auto, run 48817053212; the extension didn't change, so it stays 1.10.3, released in **0.3.125**, `8ccc822`, run 48801532558). Unreleased on `main`: only docs (this section, #379).
+
+**0.3.126 on the Mac:** `npm i -g mcp-teams@0.3.126 --prefer-online` installed it (`dist/build.json` 0.3.126, build `7fead4d46508`). Setup at first registered no native host: `~/.mcp-teams/config.json` had no `"nativeHost": true` (it is off by default), so there was no manifest to check. The maintainer then had it turned on (`"nativeHost": true`, token kept; backup `~/.mcp-teams/config.json.bak-before-nativehost-20261211`), and `npx mcp-teams@0.3.126 setup` in a terminal, answering **n** to adding the AI apps (so Claude Desktop, Cursor, Gemini CLI, Antigravity CLI and Codex were left as they were), registered the native host for Chrome and Edge (`~/Library/Application Support/{Google/Chrome,Microsoft Edge}/NativeMessagingHosts/com.mcp_teams.hub.json`). Both manifests' `allowed_origins` list the sideload id and `chrome-extension://annlhkhgodfgpcbpkeligboejbmdeacj/`. Setup's check passed (extension 1.10.3 connected in Chrome, Teams reachable). Not yet seen: the extension actually connecting through the native host (`hub.log`'s last line is still from 2026-11-22, `disabled reason=nativeHost is off`); it moves to it on its next reconnect or reload.
+
+**Merged this session:**
+- **#377 (`ca128e5`):** the Chrome Web Store refused the 1.10.2 zip because the manifest `description` was 174 characters (limit 132). It is now 122 characters, and `webStoreManifest` in `scripts/package-extension.mjs` refuses a description over 132, with tests in `test/unit/packageExtension.test.ts`.
+- **#380 (`ab00b44`, merge `feb07a2`):** the store's item id `annlhkhgodfgpcbpkeligboejbmdeacj` is `EXTENSION_IDS.chromeWebStore` (`src/extension.ts`) and in `docs/extension-ids.md`'s table; `test/unit/extensionIds.test.ts` checks it is trusted, and `test/unit/nativehost.test.ts` expects both ids in the default `allowed_origins`. Released in 0.3.126.
+- **#378 (`faba7d0`):** `PRIVACY.md`, the privacy policy the store requires. It is the listing's privacy policy URL: https://github.com/HeeyunCho/mcp-teams/blob/main/PRIVACY.md. If the extension ever sends data anywhere new (analytics, crash reports, a server of ours), update `PRIVACY.md` and the dashboard's data usage answers together.
+
+**Web store submission:** `artifacts/mcp-teams-extension-1.10.3.zip` (from `npm run package-extension` on `8ccc822`) was uploaded and **submitted for review on 2026-12-11** by the maintainer. The listing text, permission justifications, single purpose and data usage answers now live in the Developer Dashboard (the source of truth); data usage ticks PII, authentication information, personal communications, user activity (webRequest network monitoring) and website content, plus the three certifications. Graphics (icon, three 1280×800 screenshots, 440×280 and 1400×560 tiles) were rendered with headless Chrome into `artifacts/store-assets/` (gitignored, so local to the Mac); the screenshots use made-up data, and the third shows an old popup (v1.2.0). Visibility and whether publishing was deferred weren't recorded here: if deferred, the item must be published within 30 days of approval.
+
+**CI flake seen:** `test/system/measureWorkerCache.test.ts` (#190) failed once on ubuntu / Node 24 in #378's run ("expected null not to be null": the printed table row didn't match the regex, perhaps a negative per-entry figure from GC noise; not confirmed) and passed on rerun. No issue filed yet.
+
+**Next:**
+1. **Watch the store copy connect** once it is live: with the native host on, on the Mac it should get the pairing token from the host (`tokenFrom: "native"`); `hub.log` should show the host starting. On a computer without `"nativeHost": true`, paste `npx mcp-teams token` into its popup instead.
+2. **Review outcome.** If rejected, fix what the email names; an extension change needs a release and a new zip (`npm run package-extension`), whose version must be higher than the one uploaded.
+3. **#217's web store check** once the store copy is live: install it on a clean profile with no `pairing.json`; it should connect natively, then over TCP after the host is disabled.
+4. Optionally file the `measureWorkerCache` flake.
+
+**Waiting on the maintainer:** the review result; the Windows PC update (now to **0.3.126 / 1.10.3**, same steps as the 2026-12-10 evening section, then `npx mcp-teams setup` so the native host's `allowed_origins` gets the store id where `nativeHost` is on); the Hub PC's `server.log` around 2026-12-07 15:41Z (#352); the Hub PC task's `teamsTabs` 0 filing; #319's live look.
+
+**Suggested skills:** `tdd` for any fix, `code-review` (fresh, never by the author) before a merge, `diagnosing-bugs` if the store copy doesn't connect, `teams:troubleshoot` for the Windows update.
+
 ## Resume here (session of 2026-12-10, Mac, evening: 0.3.124 released and installed; live tab counts)
 
 `main` = `bb74b9c` (Merge #375, this section's first version, after the release commit `429af81` `chore(release): v0.3.124 (extension 1.10.2)`). The last release is **0.3.124** with extension **1.10.2** (`version.yml` level=auto, run 48623391546), carrying **#371** (closes #366). Nothing is merged and unreleased except docs (#375 and this update). No PR, branch or worktree is open; the local `main` matches `origin/main`.
