@@ -1,5 +1,27 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-11, Mac: first Chrome Web Store submission; 0.3.125 released)
+
+`main` = `2261a39` (Merge #378, after the release commit `8ccc822` `chore(release): v0.3.125 (extension 1.10.3)`). The last release is **0.3.125** with extension **1.10.3** (`version.yml` level=auto, run 48801532558; npm `latest` is 0.3.125). Unreleased on `main`: only docs (#378 and this section). 0.3.125 is **not installed on the Mac yet** (use `npm i -g mcp-teams@0.3.125 --prefer-online`, as above).
+
+**Merged this session:**
+- **#377 (`ca128e5`):** the Chrome Web Store refused the 1.10.2 zip because the manifest `description` was 174 characters (limit 132). It is now 122 characters, and `webStoreManifest` in `scripts/package-extension.mjs` refuses a description over 132, with tests in `test/unit/packageExtension.test.ts`.
+- **#378 (`faba7d0`):** `PRIVACY.md`, the privacy policy the store requires. It is the listing's privacy policy URL: https://github.com/HeeyunCho/mcp-teams/blob/main/PRIVACY.md. If the extension ever sends data anywhere new (analytics, crash reports, a server of ours), update `PRIVACY.md` and the dashboard's data usage answers together.
+
+**Web store submission:** `artifacts/mcp-teams-extension-1.10.3.zip` (from `npm run package-extension` on `8ccc822`) was uploaded and **submitted for review on 2026-12-11** by the maintainer. The listing text, permission justifications, single purpose and data usage answers now live in the Developer Dashboard (the source of truth); data usage ticks PII, authentication information, personal communications, user activity (webRequest network monitoring) and website content, plus the three certifications. Graphics (icon, three 1280×800 screenshots, 440×280 and 1400×560 tiles) were rendered with headless Chrome into `artifacts/store-assets/` (gitignored, so local to the Mac); the screenshots use made-up data, and the third shows an old popup (v1.2.0). Visibility and whether publishing was deferred weren't recorded here: if deferred, the item must be published within 30 days of approval.
+
+**CI flake seen:** `test/system/measureWorkerCache.test.ts` (#190) failed once on ubuntu / Node 24 in #378's run ("expected null not to be null": the printed table row didn't match the regex, perhaps a negative per-entry figure from GC noise; not confirmed) and passed on rerun. No issue filed yet.
+
+**Next:**
+1. **The item id.** As soon as the maintainer gives it (32 letters a–p, on the item page and in its URL; never guess one), add `chromeWebStore: "<id>",` to `EXTENSION_IDS` in `src/extension.ts`, update the table in `docs/extension-ids.md`, run the tests (`test/unit` covers `isTrustedOrigin`), open a PR, merge after CI and release. Then `npx mcp-teams setup` on each computer rewrites the native host's `allowed_origins`; until then the server and native host turn the store copy away.
+2. **Review outcome.** If rejected, fix what the email names; an extension change needs a release and a new zip (`npm run package-extension`), whose version must be higher than the one uploaded.
+3. **#217's web store check** once the store copy is live: install it on a clean profile with no `pairing.json`; it should connect natively, then over TCP after the host is disabled.
+4. Optionally file the `measureWorkerCache` flake.
+
+**Waiting on the maintainer:** the item id and the review result; the Windows PC update (now to **0.3.125 / 1.10.3**, same steps as the 2026-12-10 evening section); the Hub PC's `server.log` around 2026-12-07 15:41Z (#352); the Hub PC task's `teamsTabs` 0 filing; #319's live look.
+
+**Suggested skills:** `tdd` for the `EXTENSION_IDS` change or any fix, `code-review` (fresh, never by the author) before a merge, `diagnosing-bugs` if the store copy doesn't connect, `teams:troubleshoot` for the Windows update.
+
 ## Resume here (session of 2026-12-10, Mac, evening: 0.3.124 released and installed; live tab counts)
 
 `main` = `bb74b9c` (Merge #375, this section's first version, after the release commit `429af81` `chore(release): v0.3.124 (extension 1.10.2)`). The last release is **0.3.124** with extension **1.10.2** (`version.yml` level=auto, run 48623391546), carrying **#371** (closes #366). Nothing is merged and unreleased except docs (#375 and this update). No PR, branch or worktree is open; the local `main` matches `origin/main`.
