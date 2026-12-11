@@ -25,7 +25,8 @@ import { CONFIG_DIR } from "./config.js";
 export const EXTENSION_IDS: Readonly<Record<string, string>> = Object.freeze({
   /** Chrome derives it from the manifest "key"; a test checks that they agree. */
   unpacked: "iolllncadcdlmihknnomfhcadbnnignl",
-  // chromeWebStore: "<TODO(#216): the id from the Chrome Web Store dashboard after the first draft upload>",
+  /** The Chrome Web Store's, from its Developer Dashboard (first upload, 2026-12-11). Edge users who install from the Chrome Web Store get it too. */
+  chromeWebStore: "annlhkhgodfgpcbpkeligboejbmdeacj",
   // edgeAddons: "<TODO(#216): the id from Partner Center after the first draft upload>",
 });
 
