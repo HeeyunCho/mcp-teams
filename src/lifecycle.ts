@@ -77,7 +77,7 @@ export interface ParentWatch {
    * may exit while the app runs) says nothing about the session.
    */
   underNpx?: boolean;
-  /** The parent's own parent PID, looked up when the process started (default under npx: parentOf(parent) now). */
+  /** The parent's own parent PID, looked up when the process started (default under npx: parentOf(parent) now); null when that found nothing, then the first later lookup that succeeds is the start value. */
   grandparent?: Promise<number | null>;
   ppid?: () => number;
   /** Whether a process with this PID exists. */
@@ -98,7 +98,8 @@ export interface ParentWatch {
  * EOF: gone once this process is reparented (ppid changes, often to 1), the parent's PID no longer
  * exists, or the parent is itself orphaned. Under npx the parent is `npm exec`, which outlives a
  * killed AI app under PID 1 and keeps this server with it, so its parent is watched too: gone once it
- * turns 1 when it wasn't at start. Returns a stop function.
+ * turns 1 when it wasn't at start (the start value is the startup lookup, or the first later lookup that
+ * succeeds when that found nothing). Returns a stop function.
  */
 export function watchParent({
   onGone,
@@ -127,20 +128,28 @@ export function watchParent({
       if (ppid() !== parent || !alive(parent)) gone();
     }, everyMs),
   );
-  void grandparent.then((first) => {
-    // The parent already under PID 1 (or unknown) at start: nothing more to notice.
-    if (done || !underNpx || first === null || first <= 1) return;
+  // The start value of the parent's parent: the startup lookup, or when that found nothing (null: a
+  // failed or slow `ps`, an unreadable /proc) the first later lookup that succeeds. Started under PID 1
+  // (or first seen there) it is "already orphaned or under init": nothing more to notice, so a first
+  // value of 1 never fires. Only a later 1, after a start value above 1, means npm exec was orphaned.
+  void grandparent.catch(() => null).then((first) => {
+    if (done || !underNpx || (first !== null && first <= 1)) return;
+    let start = first;
     let looking = false;
     const t = setInterval(async () => {
       if (looking) return;
       looking = true;
       const now = await parentOf(parent).catch(() => null);
       looking = false;
-      if (now === 1) gone();
+      if (done || now === null) return;
+      if (start === null) {
+        start = now;
+        if (now <= 1) clearInterval(t);
+      } else if (now === 1) gone();
     }, ancestorEveryMs);
     t.unref();
     timers.push(t);
-  }, () => {});
+  });
   timers[0].unref();
   return () => ((done = true), stop());
 }
