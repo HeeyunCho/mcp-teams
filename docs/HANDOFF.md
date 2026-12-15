@@ -1,8 +1,33 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-15, Windows PC, after the release: #395 and #396 merged; the subreaper test flaked once, #397; Mac update to do)
+
+`main` = `5a4203f` (Merge #395). The last release is still **0.3.127** (`5027ed6`, tag `v0.3.127`) with extension **1.10.3**. **Unreleased on `main`:** **#395** (the #387 ancestor poll backoff, a change to `src/lifecycle.ts`) and docs. A `version.yml` run with `level=auto` would cut **0.3.128**: there is no `feat:` or breaking commit since `v0.3.127`, and nothing under `extension/` has changed since `ext-v1.10.3`, so the extension would stay 1.10.3 with no `ext-v` tag. It has **not** been run, and needs the maintainer's OK. This PC runs the 0.3.127 build (`dist/build.json` build `df33f71f79b7`), built before #395; nothing was built or installed after the merges.
+
+**Merged:**
+- **#396 (`4980576`):** the previous handoff section.
+- **#395 (`5a4203f`), Part of #387:** when the ancestor poll's lookup never succeeds it no longer spawns `ps` every 1.5 s forever. After 3 consecutive failed lookups (null or rejected) each further failure doubles the wait, up to 30 s (`ancestorFailuresBeforeBackoff` 3, `ancestorMaxMs` 30_000), and the first success resets it to 1.5 s; the poll is a recursive `setTimeout`. A fresh review found no blockers, and 4 of its 6 new fake-timer tests fail without the change. Full suite on Windows: 1496 passed, 34 skipped.
+  - **CI history:** head `15e42a5`. The first run was red on `npm test (ubuntu-latest, Node 20)`: the Linux subreaper system test from #393 timed out at **5296 ms** (budget 5 s; run 49580299276, job 152669524485). Rerunning the failed job passed it in **1818 ms**, and every check, including the gate `test`, was green, so it was merged on green with `--match-head-commit`.
+
+**The flake, diagnosed (leaning flake; filed as #397):** in the failed log the Python subreaper helper, npm exec (adopted by it) and the server were all alive, the killed client was gone, and `server.log` had only `start` and `role=hub`, so the server never fired. The runner was not slow (the other `sessionGone` tests took 192 to 1740 ms, as elsewhere). npm exec was alive, so no lookup returned null, and the backoff needs 3 consecutive nulls (at least 4.5 s), so **#395 is not involved**. The likely cause, not proven: the kill happened (0.1 to 0.3 s after server start) before the startup parent lookup finished, so the poll's start value was the subreaper itself and nothing ever differed from it. That is the accepted "start value learned after the app already died" case, shared by the old and new code. Evidence for a flake: the old code passed this test on six other ubuntu runs (1.7 to 1.8 s), and #395's own rerun and Node 24 leg passed (1818 and 1822 ms). It could not be reproduced locally (WSL has only the docker-desktop distro, no node or python3; Docker is down). **#397** (`needs-triage`, `bug`) proposes logging the poll's start value and when it was learned in `server.log`, making the test wait until the server has learned it before killing the client, and rerunning ubuntu Node 20 about 10 times on `main` to see if it recurs.
+
+**Issues (all open, none closed by a merge):**
+- **#387:** #388, #390 and #395 are Part of it. Only the accepted start-value gap is left, which #397 now tracks. Decide: close it, or keep it. A comment on it says so.
+- **#391:** its fix is released in 0.3.127. Left: the helper-dies-early edge case and the missing red run of the system test (nits). Decide: close or keep.
+- **#397:** the subreaper test flake, above.
+
+**Housekeeping:** `.claude/worktrees/agent-a9029951688bab2d0` (an empty `.omc` folder, not a registered worktree) is still there for the maintainer to delete. The worktrees and branches of #395 were removed, locally and on origin. The ruleset "Protect main" still requires the gate `test`.
+
+**Next:**
+1. **Update the Mac to 0.3.127:** `npm i -g mcp-teams@0.3.127 --prefer-online` (check `/usr/local/lib/node_modules/mcp-teams/dist/build.json` says 0.3.127), look for `launch target changed name=teams` in `~/.mcp-local-manager/manager.log`, then `get_version`.
+2. **#381's live check on the Mac** (`"nativeHost": true`): `reload_extension`, then `get_version` at once. Expect `transport: "native"` and the extension connected, with no `role=hub via=tcp` line in `server.log` between the two. Record the result on #381 and close it if it holds.
+3. **Release 0.3.128** (carries #395) only when the maintainer says so: `gh workflow run version.yml --ref main -f level=auto`; then update this PC with `git pull`, `npm run build`, and check `get_version`.
+4. **Triage #387, #391 and #397;** to settle #397, rerun ubuntu Node 20 about 10 times on `main`.
+5. **Waiting on the maintainer:** the store review result; whether `nativeHost` should be on for this PC; the Hub PC items from the 2026-12-11 section.
+
 ## Resume here (session of 2026-12-15, Windows PC, very end: 0.3.127 released; #395 open; Mac update and #381's live check to do)
 
-`main` = `5027ed6` (`chore(release): v0.3.127`, after Merge #394 at `7d7a1e8`). The last release is **0.3.127** with extension **1.10.3** (no `ext-v` tag was made). Nothing is merged and unreleased except docs. One PR is open: **#395** (below). This section supersedes the three "0.3.127 not released" sections below it (each now has a **Superseded** note).
+`main` = `5027ed6` (`chore(release): v0.3.127`, after Merge #394 at `7d7a1e8`). The last release is **0.3.127** with extension **1.10.3** (no `ext-v` tag was made). Nothing is merged and unreleased except docs. One PR is open: **#395** (below). This section supersedes the three "0.3.127 not released" sections below it (each now has a **Superseded** note). **Update:** #395 merged afterwards as `5a4203f`; see the newest section above.
 
 **Released:** `version.yml` run **49578896426** (`level=auto`, from `main` at `7d7a1e8`) was green in every step, including `npm test`, the bump, the commit and tag, the build and the publish. It pushed **`5027ed6` `chore(release): v0.3.127`** (only `package.json` and `package-lock.json` changed) and the tag **`v0.3.127`**; there is no new `ext-v` tag, and `extension/manifest.json` still says 1.10.3. `npm view mcp-teams dist-tags.latest --prefer-online` shows **0.3.127**. It carries #385 (the #381 native-host wait), #388 (the #234 ancestor poll every 1.5 s and the `/proc` parent lookup), #390 (the #387 startup-null ancestor poll) and #393 (the #391 subreaper fix). The release was run only after #394 merged, because the workflow pushes to `main` and a moved `main` makes its push fail.
 
