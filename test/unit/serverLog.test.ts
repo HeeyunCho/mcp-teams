@@ -65,6 +65,20 @@ describe("#143: server.log lines", () => {
     ]);
   });
 
+  it("writes the ancestor poll's debug lines (#399) with their fixed value shapes, and drops anything else", () => {
+    const { log, lines } = setup();
+    log.ancestor("ancestor-start", { start: "null" });
+    log.ancestor("ancestor-look", { look: "rejected", start: 777, failures: 4, ms: 6000 });
+    log.ancestor("ancestor-fire", { start: 777, look: 555 });
+    log.ancestor("ancestor-look", { look: "some text" });
+    expect(lines().map((l) => l.replace(/^\S+ pid=\d+ /, ""))).toEqual([
+      "ancestor-start v=0.3.62 role=none start=null",
+      "ancestor-look v=0.3.62 role=none look=rejected start=777 failures=4 ms=6000",
+      "ancestor-fire v=0.3.62 role=none start=777 look=555",
+      "ancestor-look v=0.3.62 role=none look=-",
+    ]);
+  });
+
   it("logs restartNeeded the first time it is seen only", () => {
     const { log, lines } = setup();
     log.restartNeeded("0.3.63");

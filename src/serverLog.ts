@@ -50,6 +50,8 @@ export interface DiagnosticLog {
   /** A tool call that ended: logged when it failed (err) or took longer than slowToolMs. */
   toolCall(name: string, ms: number, err?: unknown): void;
   restartNeeded(onDiskVersion: string): void;
+  /** The ancestor poll's debug lines (#399), written only when index.ts passes this as watchParent's debug (TEAMS_MCP_DEBUG_ANCESTOR=1). */
+  ancestor(event: string, fields: LogFields): void;
   /**
    * Ends the loop-delay window (#182, the watch's tick): logs loop-delay when the loop stalled for
    * loopDelayLogMs or more, then starts a new window. Nothing without a monitor.
@@ -127,6 +129,8 @@ const FIELDS: Record<string, (v: string) => string | undefined> = {
   eld: (v) => (/^\d{1,9}$/.test(v) ? v : "-"), // event-loop delay, p99 ms (#182)
   eldMax: (v) => (/^\d{1,9}$/.test(v) ? v : "-"), // event-loop delay, max ms
   elu: (v) => (/^\d{1,3}$/.test(v) ? v : "-"), // event-loop utilisation, %
+  start: (v) => (/^(?:\d{1,9}|null)$/.test(v) ? v : "-"), // the ancestor poll's start value (#399)
+  look: (v) => (/^(?:\d{1,9}|null|rejected)$/.test(v) ? v : "-"), // an ancestor lookup's result (#399)
 };
 
 /**
@@ -275,6 +279,7 @@ export function diagnosticLog(options: DiagnosticLogOptions): DiagnosticLog {
   return {
     start: (fields = {}) => write("start", { ...fields, node: process.version }),
     exit: (reason, code) => write("exit", { reason, code }),
+    ancestor: (event, fields) => write(event, fields),
     bridge(event, fields = {}) {
       // The first failed read after a reconnect or a role change is logged at once (#153 review):
       // it is a new connection's, not more of the same run.
