@@ -1,5 +1,36 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-15, Windows PC, later: #386 and #388 merged; #387 filed; 0.3.127 not released)
+
+`main` = `dbae882` (Merge #388). The last release is still **0.3.126** with extension **1.10.3**. Unreleased on `main`: **#385** (the #381 native-host wait, see the section below) and **#388**, plus docs. A `version.yml` run with `level=auto` would cut **0.3.127**: no `feat:` and no breaking change since `v0.3.126`, and nothing under `extension/` since `ext-v1.10.3`, so the extension stays 1.10.3 and gets no new tag. It has **not** been run, and needs the maintainer's OK. `version.yml` runs `npm test` first, so a red test stops it before anything is published (a rerun is safe).
+
+**Merged this session, later:**
+- **#386 (`f9f9953`):** the earlier handoff section, below.
+- **#388 (`dbae882`), Part of #234:** the orphan exit for an npm-exec wrapper is now noticed in time.
+  - **Cause (diagnosed read-only, CI run 49549853275 and 47697981804, both ubuntu / Node 24):** `test/system/sessionGone.test.ts` kills only the client. Only the ancestor poll in `src/lifecycle.ts` can notice (the wrapper's parent became PID 1), and it ran every 3 s, so the first tick lands about 2.8 s after the kill and one missed tick (a slow or failed `ps`) costs 3 s of a 5 s budget (#234's acceptance criterion; don't widen it).
+  - **Change:** `ancestorEveryMs` is 1_500. On Linux `parentOfProcess` reads `/proc/<pid>/stat` through the exported `parentFromProcStat` (parsed after the last `)`, so a process name with spaces or parentheses is fine; any error or odd input gives null); macOS keeps `ps`, Windows returns null. The system test now says why a timeout happened: `ps`, the server's stderr and the `server.log` tail.
+  - **Tests:** a fake-timer test in `test/unit/lifecycle.test.ts` (the startup value is known, a later lookup returns null once and then 1, `onGone` within 5 s) fails without the change; four `parentFromProcStat` tests. Full suite on Windows: 1481 passed, 33 skipped.
+  - **Review (fresh, not the author):** merge, no blockers. CI was green on all four legs and the gate `test`.
+- **Process:** GitHub CI runs again (the maintainer had expected it to stay down until the end of December), and the ruleset "Protect main" still requires the gate `test`; merge only on green, with `--match-head-commit`.
+
+**#387** (`needs-triage`, open; #388 doesn't close it): the issue for the `sessionGone` failure, with the diagnosis. A comment records what is left:
+- **The startup grandparent lookup returning null** (so the ancestor poll is never armed) is still unfixed. On Linux it is rarer, since the lookup no longer spawns `ps`.
+- **Stale wording:** `docs/testing.md` line 12 and `test/integration/lifecycle.test.ts` line 2 still say the parent lookup is `ps`.
+
+**The subreaper gap (from #388's review; no issue filed yet):** the ancestor poll fires only when the wrapper's parent is exactly PID 1. An orphan reparented to a subreaper (`systemd --user`, tini, a container init that isn't PID 1) is never seen. It is not a regression: it was the same with the 3 s poll. Nits from the review, not fixed: the 1.5 s interval also doubles macOS's `ps` spawns; the diagnostic `spawnSync` in the system test has no timeout; one `parentFromProcStat` test input is not something the kernel can produce.
+
+**Started at the close, not finished here:** a fix for #387's startup-null point (branch `fix/387-startup-grandparent-null`, test-first, with the two stale-wording fixes) and a draft issue text for the subreaper gap. Check `gh pr list` for the PR and `git worktree list` for the worktrees before starting; neither is merged or filed by this section.
+
+**Housekeeping:**
+- `.claude/worktrees/agent-a9029951688bab2d0` (an empty `.omc` folder, not a registered worktree) is still there for the maintainer to delete. Some agents also left loose files in `.claude/worktrees/` (`full.log`, `msg1.txt` to `msg3.txt`, `pr.md`); they are untracked.
+- A worktree's `node_modules` was found empty once (cause unknown); check `ls node_modules` before a long run in an agent worktree.
+
+**Next:**
+1. **Release 0.3.127** when the maintainer says so: `gh workflow run version.yml --ref main -f level=auto`, then `npm i -g mcp-teams@0.3.127 --prefer-online` on the Mac (check `dist/build.json`, `manager.log`'s `launch target changed name=teams`, `get_version`), and on this PC `git pull`, `npm run build`, restart the teams server, `reload_extension`, `get_version`.
+2. **#381's live check on the Mac** after that release: `reload_extension`, then `get_version` at once; expect `transport: "native"` and no `role=hub via=tcp` line in `server.log` in between.
+3. **#387:** the startup-null fix and the stale wording; then decide on the subreaper issue.
+4. **Waiting on the maintainer:** the store review result; whether `nativeHost` should be on for this PC; whether "Protect main" should keep requiring `test`; the Hub PC items from the 2026-12-11 section.
+
 ## Resume here (session of 2026-12-15, Windows PC: #381 fixed and merged; local Node 20 and 24 runs; GitHub CI is running again)
 
 `main` = `109185b` (Merge #385). The last release is still **0.3.126** with extension **1.10.3**. Unreleased on `main`: **#385** (`fix:` in `src/bridge.ts`, plus its tests) and docs. No extension file changed since `ext-v1.10.3`, so the extension stays 1.10.3. At the close the local `main` matches `origin/main`, and the only worktree is the main checkout.
