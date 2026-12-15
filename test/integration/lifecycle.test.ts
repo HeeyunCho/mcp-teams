@@ -1,5 +1,5 @@
 // The process lookups the watchdog of #234 uses (found as mcp-newoutlook #288), against real
-// processes: `ps` for a parent's PID, and signal 0 for whether a PID still runs.
+// processes: `/proc` (Linux) or `ps` (macOS) for a parent's PID, and signal 0 for whether a PID still runs.
 import { spawn } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { parentOfProcess, processExists } from "../../src/lifecycle.js";
