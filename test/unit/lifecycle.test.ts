@@ -180,6 +180,48 @@ describe("#234: watchParent", () => {
       expect(onGone).toHaveBeenCalledTimes(1);
     });
 
+    describe("when the startup lookup of the grandparent found nothing (#387)", () => {
+      /** A lookup the test controls: null (unknown) until it is given a PID. */
+      const lookup = () => {
+        const answer: { pid: number | null } = { pid: null };
+        return { answer, parentOf: vi.fn(async () => answer.pid) };
+      };
+      const watch = (parentOf: () => Promise<number | null>, onGone: () => void) =>
+        watchParent({ onGone, ppid: () => 4242, alive: () => true, parentOf, underNpx: true, grandparent: Promise.resolve(null), everyMs: 1_000 });
+
+      it("takes the first later lookup that succeeds as the start value, then notices an orphaned npm exec within 5 s (the default intervals)", async () => {
+        const { answer, parentOf } = lookup();
+        const onGone = vi.fn();
+        watch(parentOf, onGone);
+        await vi.advanceTimersByTimeAsync(3_000); // lookups find nothing
+        answer.pid = 777; // a lookup finally succeeds: the AI app
+        await vi.advanceTimersByTimeAsync(3_000);
+        expect(onGone).not.toHaveBeenCalled();
+        answer.pid = 1; // the AI app is killed, npm exec is reparented
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(onGone).toHaveBeenCalledTimes(1);
+      });
+
+      it("never reports the parent gone, and leaves no timer behind once stopped, if no lookup ever succeeds", async () => {
+        const { parentOf } = lookup();
+        const onGone = vi.fn();
+        const stop = watch(parentOf, onGone);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(onGone).not.toHaveBeenCalled();
+        stop();
+        expect(vi.getTimerCount()).toBe(0);
+      });
+
+      it("takes a first successful lookup of 1 as the start value, not as an orphaning: npm exec may already be under PID 1", async () => {
+        const { answer, parentOf } = lookup();
+        const onGone = vi.fn();
+        watch(parentOf, onGone);
+        answer.pid = 1;
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(onGone).not.toHaveBeenCalled();
+      });
+    });
+
     it("looks up the grandparent at most once per ancestorEveryMs", async () => {
       const { parentOf } = npmExec();
       watchParent({ onGone: () => {}, ppid: () => 4242, alive: () => true, parentOf, underNpx: true, everyMs: 1_000, ancestorEveryMs: 3_000 });
