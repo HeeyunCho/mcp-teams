@@ -212,6 +212,85 @@ describe("#234: watchParent", () => {
         expect(vi.getTimerCount()).toBe(0);
       });
 
+      describe("backs off while lookups keep failing (#387: a `ps` spawn every 1.5 s for the whole life)", () => {
+        /** Every lookup's fake time, in ms since the watch began; what each returns is taken from `answer`. */
+        const timed = () => {
+          const answer: { pid: number | null; reject: boolean } = { pid: null, reject: false };
+          const at: number[] = [];
+          const t0 = Date.now();
+          const parentOf = vi.fn(async () => {
+            at.push(Date.now() - t0);
+            if (answer.reject) throw new Error("spawn failed");
+            return answer.pid;
+          });
+          return { answer, at, parentOf };
+        };
+        const gaps = (at: number[]) => at.slice(1).map((t, i) => t - at[i]);
+
+        it("looks up far less often than every 1.5 s over 5 minutes when no lookup ever succeeds", async () => {
+          const { at, parentOf } = timed();
+          watch(parentOf, () => {});
+          await vi.advanceTimersByTimeAsync(300_000);
+          expect(at.length).toBeLessThan(40); // unbacked-off: about 200
+          expect(at.length).toBeGreaterThan(3); // but it never stops
+        });
+
+        it("never shortens the gap between failing lookups, and never lets it pass 30 s", async () => {
+          const { at, parentOf } = timed();
+          watch(parentOf, () => {});
+          await vi.advanceTimersByTimeAsync(300_000);
+          const g = gaps(at);
+          g.slice(1).forEach((gap, i) => expect(gap).toBeGreaterThanOrEqual(g[i]));
+          expect(g[0]).toBe(1_500); // the first failures keep the normal rate
+          expect(g[g.length - 1]).toBeGreaterThan(g[0]); // it did lengthen
+          expect(Math.max(...g)).toBeLessThanOrEqual(30_000);
+        });
+
+        it("counts a rejected lookup as a failure", async () => {
+          const { answer, at, parentOf } = timed();
+          answer.reject = true;
+          watch(parentOf, () => {});
+          await vi.advanceTimersByTimeAsync(300_000);
+          expect(at.length).toBeLessThan(40);
+        });
+
+        it("goes back to the normal rate after a success, and still notices the orphan within a bounded time", async () => {
+          const { answer, at, parentOf } = timed();
+          const onGone = vi.fn();
+          watch(parentOf, onGone);
+          await vi.advanceTimersByTimeAsync(300_000); // far into the backoff
+          answer.pid = 777; // a lookup succeeds, within one ceiling (30 s)
+          await vi.advanceTimersByTimeAsync(30_000);
+          answer.pid = 1; // the AI app is killed
+          const before = at.length;
+          await vi.advanceTimersByTimeAsync(1_500); // one normal interval later
+          expect(onGone).toHaveBeenCalledTimes(1);
+          expect(gaps(at.slice(before - 1)).every((gap) => gap === 1_500)).toBe(true);
+        });
+
+        it("also backs off when the start value is known but the lookups then fail, and recovers on a success", async () => {
+          const { answer, at, parentOf } = timed();
+          answer.pid = null;
+          const onGone = vi.fn();
+          watchParent({ onGone, ppid: () => 4242, alive: () => true, parentOf, underNpx: true, grandparent: Promise.resolve(777), everyMs: 1_000 });
+          await vi.advanceTimersByTimeAsync(300_000);
+          expect(at.length).toBeLessThan(40);
+          answer.pid = 777; // same parent: no change, rate returns to normal
+          await vi.advanceTimersByTimeAsync(30_000);
+          answer.pid = 1;
+          await vi.advanceTimersByTimeAsync(1_500);
+          expect(onGone).toHaveBeenCalledTimes(1);
+        });
+
+        it("leaves no timer behind once stopped in the middle of the backoff", async () => {
+          const { parentOf } = timed();
+          const stop = watch(parentOf, () => {});
+          await vi.advanceTimersByTimeAsync(120_000);
+          stop();
+          expect(vi.getTimerCount()).toBe(0);
+        });
+      });
+
       it("takes a first successful lookup of 1 as the start value, not as an orphaning: npm exec may already be under PID 1", async () => {
         const { answer, parentOf } = lookup();
         const onGone = vi.fn();
