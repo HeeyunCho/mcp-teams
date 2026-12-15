@@ -366,6 +366,70 @@ describe("#234: watchParent", () => {
       });
     });
 
+    describe("the ancestor poll's debug lines (#399)", () => {
+      /** Runs the poll over `answers` (a PID, null, or "reject" per lookup, the last one repeating) and returns the debug lines as "event key=value ...". */
+      const run = async (answers: Array<number | null | "reject">, debug: boolean, ms = 40_000, start: number | null = 777) => {
+        const lines: string[] = [];
+        let i = 0;
+        const parentOf = vi.fn(async () => {
+          const a = answers[Math.min(i++, answers.length - 1)];
+          if (a === "reject") throw new Error("ps failed");
+          return a;
+        });
+        const onGone = vi.fn();
+        watchParent({
+          onGone, ppid: () => 4242, alive: () => true, parentOf, underNpx: true, grandparent: Promise.resolve(start),
+          everyMs: 1_000, ancestorEveryMs: 1_500, ancestorFailuresBeforeBackoff: 3, ancestorMaxMs: 30_000,
+          ...(debug ? { debug: (event: string, fields: Record<string, string | number | undefined>) => void lines.push(`${event} ${Object.entries(fields).map(([k, v]) => `${k}=${v}`).join(" ")}`) } : {}),
+        });
+        await vi.advanceTimersByTimeAsync(ms);
+        return { lines, onGone, parentOf };
+      };
+
+      it("logs the start value, a null, a rejected and a successful lookup, the delay growing, and the fire", async () => {
+        const { lines, onGone } = await run([777, null, "reject", null, null, null, 777, 555], true);
+        expect(lines[0]).toBe("ancestor-start start=777");
+        expect(lines).toContain("ancestor-look look=777 start=777 failures=0 ms=1500");
+        expect(lines).toContain("ancestor-look look=null start=777 failures=1 ms=1500");
+        expect(lines).toContain("ancestor-look look=rejected start=777 failures=2 ms=1500");
+        expect(lines).toContain("ancestor-look look=null start=777 failures=3 ms=3000"); // the 3rd failure in a row: backoff begins
+        expect(lines).toContain("ancestor-look look=null start=777 failures=4 ms=6000");
+        expect(lines).toContain("ancestor-look look=null start=777 failures=5 ms=12000");
+        expect(lines.at(-1)).toBe("ancestor-fire start=777 look=555");
+        expect(onGone).toHaveBeenCalledTimes(1);
+      });
+
+      it("logs the start value learned by a later lookup when the startup one found nothing", async () => {
+        const { lines } = await run([null, 777], true, 10_000, null);
+        expect(lines[0]).toBe("ancestor-start start=null");
+        expect(lines).toContain("ancestor-start start=777");
+      });
+
+      it("a debug sink that throws changes nothing: the poll keeps looking and still fires once", async () => {
+        const answers = [777, null, 777, 555];
+        let i = 0;
+        const parentOf = vi.fn(async () => answers[Math.min(i++, answers.length - 1)]);
+        const onGone = vi.fn();
+        watchParent({
+          onGone, ppid: () => 4242, alive: () => true, parentOf, underNpx: true, grandparent: Promise.resolve(777),
+          everyMs: 1_000, ancestorEveryMs: 1_500, ancestorFailuresBeforeBackoff: 3, ancestorMaxMs: 30_000,
+          debug: () => { throw new Error("disk full"); },
+        });
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(parentOf.mock.calls.length).toBe(4);
+        expect(onGone).toHaveBeenCalledTimes(1);
+      });
+
+      it("logs nothing without the debug sink, and the poll looks up as often as with it", async () => {
+        const off = await run([777, null, "reject", 777, 555], false);
+        const on = await run([777, null, "reject", 777, 555], true);
+        expect(off.lines).toEqual([]);
+        expect(on.lines.length).toBeGreaterThan(0);
+        expect(off.parentOf.mock.calls.length).toBe(on.parentOf.mock.calls.length);
+        expect(off.onGone).toHaveBeenCalledTimes(1);
+      });
+    });
+
     it("looks up the grandparent at most once per ancestorEveryMs", async () => {
       const { parentOf } = npmExec();
       watchParent({ onGone: () => {}, ppid: () => 4242, alive: () => true, parentOf, underNpx: true, everyMs: 1_000, ancestorEveryMs: 3_000 });

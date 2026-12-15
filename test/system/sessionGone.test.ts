@@ -193,11 +193,20 @@ describe("#234: a server whose session is gone", { timeout: LISTEN_MS + 15_000 }
   it.skipIf(process.platform !== "linux")("is gone within 5 s once npm exec is adopted by a subreaper instead of PID 1 (#391)", async (ctx) => {
     const why = subreaperSupport();
     if (why) ctx.skip(`cannot make a child subreaper: ${why}`);
-    const { env, exit } = home();
+    const { env: baseEnv, exit } = home();
+    // #399: only this test asks the server for the ancestor poll's debug lines, so a timeout's server.log tail shows them.
+    const env: Record<string, string> = { ...baseEnv, TEAMS_MCP_DEBUG_ANCESTOR: "1" };
     const { server, holder, wrapper, serverErr, helper, clientPid, helperOutput } = await underClient(env, true, true);
     const ppidOf = (pid: number) => parentFromProcStat(readFileSync(`/proc/${pid}/stat`, "utf8"));
     expect(ppidOf(wrapper!)).toBe(clientPid);
     const ppidAtKill = procPpid(wrapper!); // #399: for the failure message
+    // #399: kill the client only once the server has learned its start value (the client's PID, logged as
+    // `ancestor-start start=<pid>` with the debug flag). Killed earlier, the server's startup lookup can
+    // already see the helper as npm exec's parent: that start value is the subreaper itself, an orphan the
+    // poll accepts missing (#387, #391), and the run then times out (CI, 2026-12-15, Node 20: 5209 ms).
+    const log = join(env.TEAMS_MCP_HOME, "server.log");
+    const learned = new RegExp(`ancestor-start .*start=${clientPid}\\b`);
+    await untilWithContext(() => existsSync(log) && learned.test(readFileSync(log, "utf8")), 5_000, "the server to learn its start value", [server, wrapper!, helper], serverErr, env.TEAMS_MCP_HOME);
     const t0 = Date.now();
     process.kill(clientPid, "SIGKILL");
     // npm exec is adopted by the helper, not by PID 1: that is what this test is for.
