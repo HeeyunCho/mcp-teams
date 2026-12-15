@@ -1,6 +1,24 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-15, Mac, end: #403 merged; the subreaper flake is a test race, not the poll's timing; #399 open until ubuntu runs stay green)
+
+`main` = `f87bfe4` (Merge #403) plus docs. The last release is still **0.3.127** with extension **1.10.3**. #403 adds an opt-in debug flag and a test change; the flag is off by default, so nothing needs releasing on its own. This section **corrects the section below it** ("later: #401 merged"), whose suspect (the ancestor poll's timing) and "Next" list are superseded.
+
+**#403 merged as `f87bfe4`** (Part of #399): with `TEAMS_MCP_DEBUG_ANCESTOR=1` the ancestor poll writes `ancestor-start`, `ancestor-look` (look result, start, failures, next wait in `ms=`) and `ancestor-fire` lines to `server.log`; with the flag unset behaviour and log output are unchanged. The Linux subreaper test sets the flag. A fresh review found no blockers; its main point was applied: the debug write now runs after the next timer is armed, and a throwing sink is ignored (a unit test covers it; it fails without the guard). It is documented in `docs/testing.md`.
+
+**The subreaper test failed a third time**, in #403's own first CI run (run 49634885333, attempt 1, ubuntu / **Node 20**, **5209 ms** against 5 s), and this time the debug lines said why: `ancestor-start start=4626` at the start, then `ancestor-look look=4626 start=4626 failures=0 ms=1500` every 1.5 s, never firing. **4626 was the helper (the subreaper), the client was 4627.** The test had killed the client before the server's startup grandparent lookup finished, so the server's start value was the subreaper itself, which the poll cannot tell from "still under the app". That is the **accepted gap** from #387 and #391, hit as a **test race**; the poll ran every 1.5 s and was never late. So it is **not** the ancestor poll's timing. The two earlier failures (Node 20, 5296 ms, run 49580299276; Node 24, 5324 ms, run 49626027069) had no debug lines, so they are probably the same race but that is not proven.
+
+**The fix** (in #403, `test/system/sessionGone.test.ts`): before `t0` and the kill, the test waits (up to 5 s, through `untilWithContext`) for `ancestor-start .*start=<client pid>` in `server.log`. The 5 s budget, the assertions and the skip conditions are unchanged. #403's rerun after the fix was green on all four test legs and the gate.
+
+**#399** stays **open** (`ready-for-agent`, `bug`) until ubuntu runs stay green. The check that settles it is a loop run of `test/system/sessionGone.test.ts` on ubuntu Node 20 and 24 under CPU load; see the next section if a workflow for it is already merged.
+
+**Next:**
+1. Run the loop (50 runs, Node 20 and 24, with load) once and record the pass count on #399; close #399 if it is clean, otherwise read the failure dumps (the `ancestor-*` lines now say what the poll saw).
+2. **Waiting on the maintainer:** the Chrome Web Store review result; whether `nativeHost` should be on for the Windows PC; the Hub PC items from the 2026-12-11 section.
+
 ## Resume here (session of 2026-12-15, Mac, later: #401 merged; the subreaper test flaked again on Node 24; #399 ready-for-agent)
+
+**Superseded** by the section above: the suspect named here (the ancestor poll's timing) was wrong; the flake is a test race, and its "Next" list is done.
 
 `main` = `383f72f` (Merge #401) plus docs. The last release is still **0.3.127** with extension **1.10.3**. #401 is test-only, so nothing is unreleased that matters. This section adds to the Mac section below it; nothing in that one is superseded except its "Next" item 1 (#399 is now triaged).
 
