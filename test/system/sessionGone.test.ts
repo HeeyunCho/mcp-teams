@@ -1,7 +1,7 @@
 // #234 (found as mcp-newoutlook #288), with the built server (dist/): a server whose session is gone ends within
 // 5 s however it went (its parent exited, its stdin closed, its stdout broke, a signal), and
 // server.log says which. Before, orphans kept running under PID 1 and ignored SIGTERM.
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -99,7 +99,23 @@ async function underClient(env: Record<string, string>, throughNpmExec: boolean)
   await until(() => LISTENING.test(serverErr()) && /holder=\d+/.test(stderr), LISTEN_MS, "the server to listen");
   const [, child, holder] = /child=(\d+) holder=(\d+)/.exec(stderr)!.map(Number);
   const serverPid = throughNpmExec ? Number(readFileSync(pidFile, "utf8")) : child;
-  return { client: p, server: serverPid, holder, wrapper: throughNpmExec ? child : undefined };
+  return { client: p, server: serverPid, holder, wrapper: throughNpmExec ? child : undefined, serverErr };
+}
+
+/**
+ * Runs an until() and, when it times out, adds what shows why: the processes' state (`ps`), the
+ * server's stderr and the tail of its server.log, which a bare timeout message doesn't have.
+ */
+async function untilWithContext(cond: () => boolean, ms: number, what: string, pids: number[], serverErr: () => string, home: string) {
+  try {
+    await until(cond, ms, what);
+  } catch (e) {
+    const ps = spawnSync("ps", ["-o", "pid,ppid,stat,args", "-p", pids.join(",")], { encoding: "utf8" });
+    const log = join(home, "server.log");
+    const tail = existsSync(log) ? readFileSync(log, "utf8").split("\n").slice(-30).join("\n") : "(no server.log)";
+    const more = `\n--- ps -o pid,ppid,stat,args -p ${pids.join(",")}\n${ps.stdout ?? ""}${ps.stderr ?? ""}\n--- server stderr\n${serverErr()}\n--- server.log tail\n${tail}`;
+    throw Object.assign(new Error(`${(e as Error).message}${more}`), { cause: e });
+  }
 }
 
 const exited = (p: ChildProcess) =>
@@ -128,10 +144,10 @@ describe("#234: a server whose session is gone", { timeout: LISTEN_MS + 15_000 }
   // parent's PID going away is what counts.)
   it.skipIf(process.platform === "win32")("is gone within 5 s once the AI app above npm exec is killed, though npm exec still runs", async () => {
     const { env, exit } = home();
-    const { client, server, holder, wrapper } = await underClient(env, true);
+    const { client, server, holder, wrapper, serverErr } = await underClient(env, true);
     const t0 = Date.now();
     client.kill("SIGKILL");
-    await until(() => !processExists(server), 5_000, "the server under the orphaned npm exec to exit");
+    await untilWithContext(() => !processExists(server), 5_000, "the server under the orphaned npm exec to exit", [server, wrapper!], serverErr, env.TEAMS_MCP_HOME);
     expect(Date.now() - t0).toBeLessThan(5_000);
     expect(processExists(holder)).toBe(true); // its stdin never closed
     await until(() => exit() !== null, 2_000, "the exit in server.log");
