@@ -2,7 +2,7 @@
 // that is gone (stdin closed, parent gone, stdout broken) ends the server through the #112 drain.
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SIGNAL_EXIT_MS, serverEnding, watchParent, watchStdout } from "../../src/lifecycle.js";
+import { SIGNAL_EXIT_MS, parentFromProcStat, serverEnding, watchParent, watchStdout } from "../../src/lifecycle.js";
 
 const never = () => new Promise<void>(() => {});
 
@@ -170,6 +170,16 @@ describe("#234: watchParent", () => {
       expect(onGone).toHaveBeenCalledTimes(1);
     });
 
+    it("notices an orphaned npm exec within 5 s of the kill even when one lookup in between finds nothing (the default interval)", async () => {
+      // Under load a `ps` call can fail or time out: that tick learns nothing, so the next one must come soon enough.
+      const answers: (number | null)[] = [null];
+      const parentOf = vi.fn(async () => (answers.length ? answers.shift()! : 1));
+      const onGone = vi.fn();
+      watchParent({ onGone, ppid: () => 4242, alive: () => true, parentOf, underNpx: true, grandparent: Promise.resolve(777), everyMs: 1_000 });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(onGone).toHaveBeenCalledTimes(1);
+    });
+
     it("looks up the grandparent at most once per ancestorEveryMs", async () => {
       const { parentOf } = npmExec();
       watchParent({ onGone: () => {}, ppid: () => 4242, alive: () => true, parentOf, underNpx: true, everyMs: 1_000, ancestorEveryMs: 3_000 });
@@ -225,5 +235,28 @@ describe("#215: watchStdout", () => {
     stdout.emit("error", eio);
     expect(onGone).not.toHaveBeenCalled();
     expect(onOther).toHaveBeenCalledWith(eio);
+  });
+});
+
+describe("#234: parentFromProcStat (Linux /proc/<pid>/stat)", () => {
+  it("reads the parent PID, the field after the state letter", () => {
+    expect(parentFromProcStat("4242 (node) S 777 4242 4242 0 -1 4194560 1000 0 0 0")).toBe(777);
+  });
+
+  it("reads a parent of 1 for an orphan", () => {
+    expect(parentFromProcStat("4242 (node) S 1 4242 4242 0 -1 4194560")).toBe(1);
+  });
+
+  it("copes with a command name holding spaces and parentheses", () => {
+    expect(parentFromProcStat("4242 (my (odd) app) R 777 4242 4242 0 -1")).toBe(777);
+    expect(parentFromProcStat("4242 (a) S 9 4242) S 5 1 1")).toBe(5);
+  });
+
+  it("is null when the text is empty, truncated or not a number", () => {
+    expect(parentFromProcStat("")).toBeNull();
+    expect(parentFromProcStat("4242 (node")).toBeNull();
+    expect(parentFromProcStat("4242 (node) S")).toBeNull();
+    expect(parentFromProcStat("4242 (node) S abc 1")).toBeNull();
+    expect(parentFromProcStat("4242 (node) S 7.5 1")).toBeNull();
   });
 });
