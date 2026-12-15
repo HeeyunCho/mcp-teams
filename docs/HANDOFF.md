@@ -1,5 +1,20 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-15, Mac, later: #401 merged; the subreaper test flaked again on Node 24; #399 ready-for-agent)
+
+`main` = `383f72f` (Merge #401) plus docs. The last release is still **0.3.127** with extension **1.10.3**. #401 is test-only, so nothing is unreleased that matters. This section adds to the Mac section below it; nothing in that one is superseded except its "Next" item 1 (#399 is now triaged).
+
+**#401 merged as `383f72f`** (Part of #399): on a timeout the Linux subreaper test in `test/system/sessionGone.test.ts` also reports the helper's stdout and stderr and the wrapper's ppid from `/proc/<wrapper>/stat` at the kill and at the timeout (`test/helpers/procPpid.ts`, unit test `test/unit/procPpid.test.ts`). No change under `src/`, no change to the 5 s budget or the assertions. The test skips on the Mac, so only ubuntu CI exercises it.
+
+**The subreaper test flaked a second time**, in #401's own CI (run 49626027069, attempt 1, ubuntu / Node 24, job 152833925556): `timed out waiting for the server under the subreaped npm exec to exit`, **5324 ms** against 5 s; the rerun of the failed jobs passed and #401 was merged on it. The first failure was Node 20, 5296 ms (run 49580299276 attempt 1, in #395). **What the new diagnostics showed:** the helper printed only `helper=4610 client=4611` (no prctl failure, no early death); the wrapper's ppid was 4611 (the client) at the kill and 4610 (the helper) at the timeout; the server was still alive per `ps`; `server.log` had only `start` and `role=hub via=tcp`. So the wrapper was adopted by the helper and the server did not stop within 5 s: **the ancestor poll's timing is the suspect**, not the helper or the reparenting. Both failures overran by about 0.3 s.
+
+**#399** is open, labelled `ready-for-agent` (it keeps `bug`), with a triage comment and a comment with the second failure.
+
+**Next:**
+1. A debug line from the ancestor poll in `src/lifecycle.ts` (start value, each lookup result, next delay) written to `server.log` only behind an env flag, with the subreaper test setting the flag so its timeout dump shows it; test first; do not widen the 5 s budget. See the update below if a PR for it is already open.
+2. A ubuntu loop run of the subreaper test (for example 50 runs, ideally under CPU load) to tell a flake from a real miss, then decide whether `src/lifecycle.ts` needs a change. Two failures in a handful of CI runs is enough to treat it as a real but rare miss; it can fail a release, because `version.yml` runs `npm test` before it bumps (a rerun is safe).
+3. **Waiting on the maintainer:** the Chrome Web Store review result; whether `nativeHost` should be on for the Windows PC; the Hub PC items from the 2026-12-11 section.
+
 ## Resume here (session of 2026-12-15, Mac, end: Mac on 0.3.127; #381's live check passed; #387, #391 and #381 closed; #399 filed)
 
 `main` = `5a4203f` (Merge #395) plus docs. The last release is **0.3.127** with extension **1.10.3**. Nothing is merged and unreleased except docs. No code PR is open. This section supersedes the "Next" list of the section below.
