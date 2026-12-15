@@ -417,6 +417,28 @@ describe("#123: servers and the hub socket", () => {
     expect(s.port).toBeGreaterThan(0);
     expect(s.hubIsHost).toBe(false);
   });
+
+  // #381: Chrome restarts the native host on reload_extension; the new host listens a moment after
+  // the old one closes. The server must wait for it, not take the TCP port as a hub with no extension.
+  it("#381: when the host goes and a new one listens a moment later, the server rejoins it without ever being a TCP hub", async () => {
+    const path = tempSocket();
+    const first = await host(path, {}, 0);
+    nativeExtension(first);
+    await until(() => first.connected, 3_000, "the first host with its extension");
+    const roles: string[] = [];
+    const s = await server(0, "0.3.56", { hubSocket: path, hubPollMs: 60_000, diagnose: (event, fields) => event === "role" && roles.push(String(fields?.role)) });
+    expect(s.hubIsHost).toBe(true);
+    await until(() => s.connected);
+    await first.close();
+    // Longer than the retry after a lost hub (100-500 ms), shorter than a few seconds: the issue's gap was ~80 ms.
+    await new Promise((r) => setTimeout(r, 700));
+    expect(roles).not.toContain("hub");
+    const second = await host(path, {}, 0);
+    nativeExtension(second);
+    await until(() => s.role === "peer" && s.hubIsHost && s.connected, 3_000, "the server on the new host");
+    expect(roles).not.toContain("hub");
+    await expect(s.call("listChats", {}, 2_000)).resolves.toEqual({ via: "native", method: "listChats" });
+  });
 });
 
 /** until() for an async check: polls it and remembers its last answer. */
