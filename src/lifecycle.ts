@@ -4,6 +4,7 @@
  * while a socket lingered and nothing else ended them.
  */
 import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
 
 /** How long a signal waits for the bridge to close before the process exits anyway. */
 export const SIGNAL_EXIT_MS = 3_000;
@@ -84,7 +85,11 @@ export interface ParentWatch {
   /** A process's parent PID, or null when unknown (no such process, or no way to tell). */
   parentOf?: (pid: number) => Promise<number | null>;
   everyMs?: number;
-  /** How often the parent's own parent is looked up (a `ps` call), so less often than everyMs. */
+  /**
+   * How often the parent's own parent is looked up. The first look after the AI app is killed lands
+   * up to this long after it, and one missed look costs a whole interval more: the 5 s budget (#234)
+   * needs two looks inside it.
+   */
   ancestorEveryMs?: number;
 }
 
@@ -104,7 +109,7 @@ export function watchParent({
   underNpx = process.env.npm_command === "exec",
   grandparent = underNpx ? parentOf(parent) : Promise.resolve(null),
   everyMs = 1_500,
-  ancestorEveryMs = 3_000,
+  ancestorEveryMs = 1_500,
 }: ParentWatch): () => void {
   // Started under PID 1 (a container's init, launchd): there is no parent to lose.
   if (parent <= 1) return () => {};
@@ -141,11 +146,23 @@ export function watchParent({
 }
 
 /**
- * A process's parent PID through `ps`, or null when there is no such process. Null on Windows, which
+ * The parent PID in the text of Linux's /proc/<pid>/stat ("pid (comm) state ppid ..."), or null when
+ * it isn't there. comm may hold spaces and parentheses, so the fields are read after the last ")".
+ */
+export function parentFromProcStat(text: string): number | null {
+  const rest = text.slice(text.lastIndexOf(")") + 1).trim().split(/\s+/);
+  const field = rest[1]; // rest[0] is the state letter
+  return field !== undefined && /^\d+$/.test(field) ? Number(field) : null;
+}
+
+/**
+ * A process's parent PID, or null when there is no such process. On Linux from /proc (no process
+ * is started, so a loaded machine can't make it slow); on macOS through `ps`. Null on Windows, which
  * doesn't reparent: there a gone parent shows as its PID no longer existing.
  */
 export function parentOfProcess(pid: number): Promise<number | null> {
   if (process.platform === "win32") return Promise.resolve(null);
+  if (process.platform === "linux") return readFile(`/proc/${pid}/stat`, "utf8").then(parentFromProcStat, () => null);
   return new Promise((resolve) => {
     execFile("ps", ["-o", "ppid=", "-p", String(pid)], { timeout: 2_000 }, (err, stdout) => {
       const n = Number(String(stdout).trim());
