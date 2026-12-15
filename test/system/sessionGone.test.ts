@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parentFromProcStat, processExists } from "../../src/lifecycle.js";
+import { procPpid } from "../helpers/procPpid.js";
 import { requireBuild } from "../helpers/requireBuild.js";
 import { until } from "../helpers/timing.js";
 
@@ -90,10 +91,12 @@ async function underClient(env: Record<string, string>, throughNpmExec: boolean,
   `;
   pidFiles.push(pidFile);
   const p = underSubreaper
-    ? spawn("python3", ["-c", SUBREAPER_HELPER, process.execPath, client], { env, stdio: ["ignore", "ignore", "pipe"] })
+    ? spawn("python3", ["-c", SUBREAPER_HELPER, process.execPath, client], { env, stdio: ["ignore", "pipe", "pipe"] })
     : spawn(process.execPath, ["-e", client], { env, stdio: ["ignore", "ignore", "pipe"] });
   procs.push(p);
   let stderr = "";
+  let helperStdout = ""; // #399: the helper's stdout, kept from the start for a timeout's message
+  p.stdout?.on("data", (d) => (helperStdout += d));
   p.stderr!.on("data", (d) => {
     stderr += d;
     const known = /child=(\d+) holder=(\d+)/.exec(stderr);
@@ -106,7 +109,7 @@ async function underClient(env: Record<string, string>, throughNpmExec: boolean,
   const [, child, holder] = /child=(\d+) holder=(\d+)/.exec(stderr)!.map(Number);
   const serverPid = throughNpmExec ? Number(readFileSync(pidFile, "utf8")) : child;
   const [, helper, clientPid] = /helper=(\d+) client=(\d+)/.exec(stderr)?.map(Number) ?? [];
-  return { client: p, server: serverPid, holder, wrapper: throughNpmExec ? child : undefined, serverErr, helper, clientPid };
+  return { client: p, server: serverPid, holder, wrapper: throughNpmExec ? child : undefined, serverErr, helper, clientPid, helperOutput: () => `stdout: ${helperStdout || "(empty)"}\nstderr: ${stderr || "(empty)"}` };
 }
 
 /**
@@ -136,14 +139,14 @@ function subreaperSupport(): string | null {
  * Runs an until() and, when it times out, adds what shows why: the processes' state (`ps`), the
  * server's stderr and the tail of its server.log, which a bare timeout message doesn't have.
  */
-async function untilWithContext(cond: () => boolean, ms: number, what: string, pids: number[], serverErr: () => string, home: string) {
+async function untilWithContext(cond: () => boolean, ms: number, what: string, pids: number[], serverErr: () => string, home: string, extra: () => string = () => "") {
   try {
     await until(cond, ms, what);
   } catch (e) {
     const ps = spawnSync("ps", ["-o", "pid,ppid,stat,args", "-p", pids.join(",")], { encoding: "utf8" });
     const log = join(home, "server.log");
     const tail = existsSync(log) ? readFileSync(log, "utf8").split("\n").slice(-30).join("\n") : "(no server.log)";
-    const more = `\n--- ps -o pid,ppid,stat,args -p ${pids.join(",")}\n${ps.stdout ?? ""}${ps.stderr ?? ""}\n--- server stderr\n${serverErr()}\n--- server.log tail\n${tail}`;
+    const more = `\n--- ps -o pid,ppid,stat,args -p ${pids.join(",")}\n${ps.stdout ?? ""}${ps.stderr ?? ""}\n--- server stderr\n${serverErr()}\n--- server.log tail\n${tail}${extra()}`;
     throw Object.assign(new Error(`${(e as Error).message}${more}`), { cause: e });
   }
 }
@@ -191,9 +194,10 @@ describe("#234: a server whose session is gone", { timeout: LISTEN_MS + 15_000 }
     const why = subreaperSupport();
     if (why) ctx.skip(`cannot make a child subreaper: ${why}`);
     const { env, exit } = home();
-    const { server, holder, wrapper, serverErr, helper, clientPid } = await underClient(env, true, true);
+    const { server, holder, wrapper, serverErr, helper, clientPid, helperOutput } = await underClient(env, true, true);
     const ppidOf = (pid: number) => parentFromProcStat(readFileSync(`/proc/${pid}/stat`, "utf8"));
     expect(ppidOf(wrapper!)).toBe(clientPid);
+    const ppidAtKill = procPpid(wrapper!); // #399: for the failure message
     const t0 = Date.now();
     process.kill(clientPid, "SIGKILL");
     // npm exec is adopted by the helper, not by PID 1: that is what this test is for.
@@ -201,7 +205,9 @@ describe("#234: a server whose session is gone", { timeout: LISTEN_MS + 15_000 }
     await until(() => ((adopter = ppidOf(wrapper!)) !== clientPid), 2_000, "npm exec to be reparented");
     expect(adopter).toBe(helper);
     expect(adopter).not.toBe(1);
-    await untilWithContext(() => !processExists(server), 5_000, "the server under the subreaped npm exec to exit", [server, wrapper!, helper], serverErr, env.TEAMS_MCP_HOME);
+    await untilWithContext(() => !processExists(server), 5_000, "the server under the subreaped npm exec to exit", [server, wrapper!, helper], serverErr, env.TEAMS_MCP_HOME, () =>
+      `\n--- subreaper helper pid=${helper} client pid=${clientPid}; its output\n${helperOutput()}\n--- wrapper ${wrapper} ppid from /proc: at the kill ${ppidAtKill}, now ${procPpid(wrapper!)}`,
+    );
     expect(Date.now() - t0).toBeLessThan(5_000);
     expect(processExists(holder)).toBe(true); // its stdin never closed
     await until(() => exit() !== null, 2_000, "the exit in server.log");
