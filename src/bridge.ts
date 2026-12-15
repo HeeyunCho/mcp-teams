@@ -325,6 +325,10 @@ export interface BridgeOptions extends BridgeTimings, NativeHostOptions {
   trustedExtensionIds?: ExtensionIds;
 }
 
+/** After the native host's connection closes, how long start() keeps looking for its successor on the hub socket before taking the TCP port (#381). */
+const HOST_RETURN_MS = 2_000;
+const HOST_RETURN_POLL_MS = 100;
+
 export const DEFAULT_BRIDGE_OPTIONS: Readonly<Timings> = Object.freeze({
   maxMessageBytes: MAX_MESSAGE_BYTES,
   keepAliveMs: 20_000,
@@ -892,6 +896,7 @@ export class ExtensionBridge {
   private tcpListener?: BridgeListener; // the native host: its TCP listener, for peers only
   private tcpRetry?: NodeJS.Timeout; // the native host: its next try for the TCP port
   private nudging?: BridgeSocket; // the native host: its connection to an older TCP hub, which hands over to it
+  private hostGoneAt?: number; // peer: performance.now() when the native host's connection closed (monotonic: a wall clock that steps back must not extend the wait), for start() to wait for its successor (#381)
   private hubOnSocket = false; // peer: the hub is the native host, reached on its hub socket
   private hostWatch?: NodeJS.Timeout; // a server on TCP with a hubSocket: checks it for the host
   private checkingHost = false;
@@ -1089,6 +1094,15 @@ export class ExtensionBridge {
     }
     // The native host serves the extension: join it (#123). Otherwise TCP, as before.
     if (socket && (await this.join(socket))) return this.setRole("peer");
+    // The native host just went (Chrome restarts it on a reload): its successor listens a moment
+    // later, so wait for it rather than take the TCP port as a hub with no extension (#381).
+    if (socket && this.hostGoneAt !== undefined && performance.now() - this.hostGoneAt < HOST_RETURN_MS) {
+      this.role = "none";
+      clearTimeout(this.retry);
+      this.retry = setTimeout(() => void this.start(), HOST_RETURN_POLL_MS);
+      this.retry.unref();
+      return;
+    }
     if (await this.listen(this.tcpTransport)) return (this.setRole("hub"), this.watchHost());
     if (await this.join(this.tcpTransport)) return (this.setRole("peer"), this.watchHost());
     this.role = "none";
@@ -1126,6 +1140,7 @@ export class ExtensionBridge {
 
   private setRole(role: BridgeRole) {
     this.role = role;
+    this.hostGoneAt = undefined;
     this.listenError = undefined;
     this.retryBackoffMs = undefined;
     this.restartBackoffMs = undefined;
@@ -1919,6 +1934,7 @@ export class ExtensionBridge {
         }
         if (this.hub !== ws) return;
         // The hub went away: take over the port or join whoever did.
+        if (this.hubOnSocket) this.hostGoneAt = performance.now();
         this.hub = undefined;
         this.hubOnSocket = false;
         this.hubVersion = undefined;

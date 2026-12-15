@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { PassThrough } from "node:stream";
 import WebSocket, { WebSocketServer } from "ws";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ExtensionBridge, proof, type BridgeOptions } from "../../src/bridge.js";
 import { EXTENSION_ID, SIDELOADED_ORIGIN } from "../../src/extension.js";
 import { FrameDecoder, NativePort } from "../../src/native.js";
@@ -415,6 +415,47 @@ describe("#123: servers and the hub socket", () => {
     expect(await failed).toMatch(/try again/i);
     await until(() => s.role === "hub", 5_000, "the server as the TCP hub");
     expect(s.port).toBeGreaterThan(0);
+    expect(s.hubIsHost).toBe(false);
+  });
+
+  // #381: Chrome restarts the native host on reload_extension; the new host listens a moment after
+  // the old one closes. The server must wait for it, not take the TCP port as a hub with no extension.
+  it("#381: when the host goes and a new one listens a moment later, the server rejoins it without ever being a TCP hub", async () => {
+    const path = tempSocket();
+    const first = await host(path, {}, 0);
+    nativeExtension(first);
+    await until(() => first.connected, 3_000, "the first host with its extension");
+    const roles: string[] = [];
+    const s = await server(0, "0.3.56", { hubSocket: path, hubPollMs: 60_000, diagnose: (event, fields) => event === "role" && roles.push(String(fields?.role)) });
+    expect(s.hubIsHost).toBe(true);
+    await until(() => s.connected);
+    await first.close();
+    // Longer than the retry after a lost hub (100-500 ms), shorter than a few seconds: the issue's gap was ~80 ms.
+    await new Promise((r) => setTimeout(r, 700));
+    expect(roles).not.toContain("hub");
+    const second = await host(path, {}, 0);
+    nativeExtension(second);
+    await until(() => s.role === "peer" && s.hubIsHost && s.connected, 3_000, "the server on the new host");
+    expect(roles).not.toContain("hub");
+    await expect(s.call("listChats", {}, 2_000)).resolves.toEqual({ via: "native", method: "listChats" });
+  });
+
+  // #385 review: the wait is bounded by a monotonic clock, so a wall clock that steps back can't keep the server at role=none.
+  it("#381: when the host never returns, the server takes TCP after the wait even if the wall clock steps back", async () => {
+    const path = tempSocket();
+    const first = await host(path, {}, 0);
+    nativeExtension(first);
+    await until(() => first.connected, 3_000, "the host with its extension");
+    const s = await server(0, "0.3.56", { hubSocket: path, hubPollMs: 60_000 });
+    await until(() => s.connected);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now - 3_600_000);
+    try {
+      await first.close();
+      await until(() => s.role === "hub", 4_000, "the server as the TCP hub after the wait");
+    } finally {
+      clock.mockRestore();
+    }
     expect(s.hubIsHost).toBe(false);
   });
 });
