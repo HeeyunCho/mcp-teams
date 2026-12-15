@@ -1,5 +1,25 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-15, Mac, end: Mac on 0.3.127; #381's live check passed; #387, #391 and #381 closed; #399 filed)
+
+`main` = `5a4203f` (Merge #395) plus docs. The last release is **0.3.127** with extension **1.10.3**. Nothing is merged and unreleased except docs. No code PR is open. This section supersedes the "Next" list of the section below.
+
+**Mac is on 0.3.127:** `npm i -g mcp-teams@0.3.127 --prefer-online`; `/usr/local/lib/node_modules/mcp-teams/dist/build.json` says 0.3.127 (build `df33f71f79b7`). The manager did not log `launch target changed name=teams`; it stopped the idle server (`idleMs=120000`) and the next connect started 0.3.127. `get_version`: server 0.3.127, extension 1.10.3, `restartNeeded: false`, `transport: "native"`, native host registered for Chrome and Edge.
+
+**#381's live check passed (with `"nativeHost": true`):** after `reload_extension`, `get_version` showed `transport: "native"`; `~/.mcp-teams/server.log` has no `role=hub via=tcp` line around the reload (the last is from 2026-12-13; the lines around it say `via=socket`); the extension was back in about **0.6 s** (`count=0` at 19:07:10.275, `count=1 transport=native` at 19:07:10.904), against about 5 s before. The old 0.3.126 hub then closed (`hub-closed code=1006`) and the server rejoined as `role=peer via=socket hub=0.3.127`. #381 is closed with this result.
+
+**#395 was merged as `5a4203f`** (2026-12-15 16:25:54Z; the ancestor poll backs off after 3 failed lookups, up to 30 s, and resets on success). A fresh post-merge review found no blockers; nits only (a zero or negative `ancestorFailuresBeforeBackoff` doubles the wait after every success; `ancestorMaxMs` below the base interval is not clamped; no test for `stop()` during an in-flight lookup).
+
+**Closed:** **#387** (fixed by #388, #390, #393, #395), **#391** (fixed by #393) and **#381**. The accepted gap, written on both: a start value learned after the app already died is the subreaper (or PID 1) itself, so that orphan is not noticed; the other watchers (stdin EOF, ppid change, parent gone) still apply.
+
+**New issue #399 (`needs-triage`):** the Linux subreaper system test failed once on ubuntu Node 20 in #395's CI (attempt 1 of run 49580299276, 5296 ms against 5 s; the rerun passed). The dump showed the wrapper adopted by the helper and the server still alive. Suggested: log the helper's output, the wrapper's ppid at the kill and at the timeout, and a debug line from the ancestor poll, then loop the test on ubuntu.
+
+**Left over:** `.claude/worktrees/agent-a9029951688bab2d0` (an empty `.omc` folder, not a registered worktree) is still there for the maintainer to delete. The ruleset "Protect main" still requires the gate `test`.
+
+**Next:**
+1. Triage **#399** (diagnostics first; do not widen the 5 s budget).
+2. **Waiting on the maintainer:** the Chrome Web Store review result; whether `nativeHost` should be on for the Windows PC (setup would write the manifest and `mcp-teams-hub.bat` in `%LOCALAPPDATA%\mcp-teams` and the `HKCU` keys for Chrome and Edge); the Hub PC items from the 2026-12-11 section.
+
 ## Resume here (session of 2026-12-15, Windows PC, very end: 0.3.127 released; #395 open; Mac update and #381's live check to do)
 
 `main` = `5027ed6` (`chore(release): v0.3.127`, after Merge #394 at `7d7a1e8`). The last release is **0.3.127** with extension **1.10.3** (no `ext-v` tag was made). Nothing is merged and unreleased except docs. One PR is open: **#395** (below). This section supersedes the three "0.3.127 not released" sections below it (each now has a **Superseded** note).
