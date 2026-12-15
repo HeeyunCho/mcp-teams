@@ -158,13 +158,22 @@ export function watchParent({
     if (done || !underNpx || (first !== null && first <= 1)) return;
     let start = first;
     let failures = 0;
-    debug?.("ancestor-start", { start: start ?? "null" });
+    // The debug sink must never change the poll's timing or decisions: it runs after a timer is armed
+    // (the fire line, which precedes the stop, is the one exception) and a throw from it is ignored.
+    const note: NonNullable<typeof debug> = (event, fields) => {
+      try {
+        debug?.(event, fields);
+      } catch {
+        // diagnostics only
+      }
+    };
     // One lookup at a time: the next is armed only after the last one settled (so lookups never overlap),
     // after ancestorEveryMs, or longer once ancestorFailuresBeforeBackoff failed in a row: doubled per
     // further failure up to ancestorMaxMs. A success resets both. An orphan is noticed late only while
     // lookups fail, and then by at most ancestorMaxMs.
     const look = async () => {
       let rejected = false;
+      let learned = false;
       const now = await parentOf(parent).catch(() => ((rejected = true), null));
       if (done) return;
       if (now === null) failures++;
@@ -172,21 +181,23 @@ export function watchParent({
         failures = 0;
         if (start === null) {
           start = now;
-          debug?.("ancestor-start", { start: now });
-          if (now <= 1) return;
+          if (now <= 1) return note("ancestor-start", { start: now });
+          learned = true;
         } else if (now !== start) {
-          debug?.("ancestor-fire", { start, look: now });
+          note("ancestor-fire", { start, look: now });
           return gone();
         }
       }
       const over = failures - ancestorFailuresBeforeBackoff;
       const wait = over < 0 ? ancestorEveryMs : Math.min(ancestorMaxMs, ancestorEveryMs * 2 ** Math.min(over + 1, 30));
-      debug?.("ancestor-look", { look: rejected ? "rejected" : (now ?? "null"), start: start ?? "null", failures, ms: wait });
       ancestor = setTimeout(look, wait);
       ancestor.unref();
+      if (learned) note("ancestor-start", { start: now! });
+      note("ancestor-look", { look: rejected ? "rejected" : (now ?? "null"), start: start ?? "null", failures, ms: wait });
     };
     ancestor = setTimeout(look, ancestorEveryMs);
     ancestor.unref();
+    note("ancestor-start", { start: start ?? "null" });
   });
   watcher.unref();
   return () => ((done = true), stop());

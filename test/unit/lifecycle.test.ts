@@ -405,6 +405,21 @@ describe("#234: watchParent", () => {
         expect(lines).toContain("ancestor-start start=777");
       });
 
+      it("a debug sink that throws changes nothing: the poll keeps looking and still fires once", async () => {
+        const answers = [777, null, 777, 555];
+        let i = 0;
+        const parentOf = vi.fn(async () => answers[Math.min(i++, answers.length - 1)]);
+        const onGone = vi.fn();
+        watchParent({
+          onGone, ppid: () => 4242, alive: () => true, parentOf, underNpx: true, grandparent: Promise.resolve(777),
+          everyMs: 1_000, ancestorEveryMs: 1_500, ancestorFailuresBeforeBackoff: 3, ancestorMaxMs: 30_000,
+          debug: () => { throw new Error("disk full"); },
+        });
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(parentOf.mock.calls.length).toBe(4);
+        expect(onGone).toHaveBeenCalledTimes(1);
+      });
+
       it("logs nothing without the debug sink, and the poll looks up as often as with it", async () => {
         const off = await run([777, null, "reject", 777, 555], false);
         const on = await run([777, null, "reject", 777, 555], true);

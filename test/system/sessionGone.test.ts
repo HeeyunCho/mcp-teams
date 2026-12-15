@@ -195,7 +195,7 @@ describe("#234: a server whose session is gone", { timeout: LISTEN_MS + 15_000 }
     if (why) ctx.skip(`cannot make a child subreaper: ${why}`);
     const { env: baseEnv, exit } = home();
     // #399: only this test asks the server for the ancestor poll's debug lines, so a timeout's server.log tail shows them.
-    const env: Record<string, string> = { ...baseEnv,TEAMS_MCP_DEBUG_ANCESTOR: "1" };
+    const env: Record<string, string> = { ...baseEnv, TEAMS_MCP_DEBUG_ANCESTOR: "1" };
     const { server, holder, wrapper, serverErr, helper, clientPid, helperOutput } = await underClient(env, true, true);
     const ppidOf = (pid: number) => parentFromProcStat(readFileSync(`/proc/${pid}/stat`, "utf8"));
     expect(ppidOf(wrapper!)).toBe(clientPid);
