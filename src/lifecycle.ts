@@ -91,6 +91,14 @@ export interface ParentWatch {
    * needs two looks inside it.
    */
   ancestorEveryMs?: number;
+  /**
+   * After this many failed lookups in a row (null or rejected) the ancestor poll backs off: each further
+   * failure doubles the wait, up to ancestorMaxMs (#387: on macOS every lookup is a `ps` spawn). A success
+   * returns to ancestorEveryMs at once.
+   */
+  ancestorFailuresBeforeBackoff?: number;
+  /** The longest wait between ancestor lookups while they keep failing; it also bounds how late an orphan is noticed then. */
+  ancestorMaxMs?: number;
 }
 
 /**
@@ -101,7 +109,9 @@ export interface ParentWatch {
  * from its start value to any other PID (1, a subreaper such as `systemd --user` or tini, or 0 in a PID
  * namespace; #391). A process's parent changes only when that parent exits, so PID reuse can't cause a
  * false fire. The start value is the startup lookup, or the first later lookup that succeeds when that
- * found nothing; a start value of 1 or less arms nothing. Returns a stop function.
+ * found nothing; a start value of 1 or less arms nothing. While those lookups keep failing the poll backs
+ * off (#387, ancestorFailuresBeforeBackoff, ancestorMaxMs) and returns to the normal rate on a success.
+ * Returns a stop function.
  */
 export function watchParent({
   onGone,
@@ -113,23 +123,24 @@ export function watchParent({
   grandparent = underNpx ? parentOf(parent) : Promise.resolve(null),
   everyMs = 1_500,
   ancestorEveryMs = 1_500,
+  ancestorFailuresBeforeBackoff = 3,
+  ancestorMaxMs = 30_000,
 }: ParentWatch): () => void {
   // Started under PID 1 (a container's init, launchd): there is no parent to lose.
   if (parent <= 1) return () => {};
   let done = false;
-  const timers: NodeJS.Timeout[] = [];
-  const stop = () => timers.forEach((t) => clearInterval(t));
+  let watcher: NodeJS.Timeout | undefined;
+  let ancestor: NodeJS.Timeout | undefined;
+  const stop = () => (clearInterval(watcher), clearTimeout(ancestor));
   const gone = () => {
     if (done) return;
     done = true;
     stop();
     onGone();
   };
-  timers.push(
-    setInterval(() => {
-      if (ppid() !== parent || !alive(parent)) gone();
-    }, everyMs),
-  );
+  watcher = setInterval(() => {
+    if (ppid() !== parent || !alive(parent)) gone();
+  }, everyMs);
   // The start value of the parent's parent: the startup lookup, or when that found nothing (null: a
   // failed or slow `ps`, an unreadable /proc) the first later lookup that succeeds. Started under PID 1
   // (or first seen there) it is "already orphaned or under init": nothing more to notice, so a start
@@ -138,22 +149,31 @@ export function watchParent({
   void grandparent.catch(() => null).then((first) => {
     if (done || !underNpx || (first !== null && first <= 1)) return;
     let start = first;
-    let looking = false;
-    const t = setInterval(async () => {
-      if (looking) return;
-      looking = true;
+    let failures = 0;
+    // One lookup at a time: the next is armed only after the last one settled (so lookups never overlap),
+    // after ancestorEveryMs, or longer once ancestorFailuresBeforeBackoff failed in a row: doubled per
+    // further failure up to ancestorMaxMs. A success resets both. An orphan is noticed late only while
+    // lookups fail, and then by at most ancestorMaxMs.
+    const look = async () => {
       const now = await parentOf(parent).catch(() => null);
-      looking = false;
-      if (done || now === null) return;
-      if (start === null) {
-        start = now;
-        if (now <= 1) clearInterval(t);
-      } else if (now !== start) gone();
-    }, ancestorEveryMs);
-    t.unref();
-    timers.push(t);
+      if (done) return;
+      if (now === null) failures++;
+      else {
+        failures = 0;
+        if (start === null) {
+          start = now;
+          if (now <= 1) return;
+        } else if (now !== start) return gone();
+      }
+      const over = failures - ancestorFailuresBeforeBackoff;
+      const wait = over < 0 ? ancestorEveryMs : Math.min(ancestorMaxMs, ancestorEveryMs * 2 ** Math.min(over + 1, 30));
+      ancestor = setTimeout(look, wait);
+      ancestor.unref();
+    };
+    ancestor = setTimeout(look, ancestorEveryMs);
+    ancestor.unref();
   });
-  timers[0].unref();
+  watcher.unref();
   return () => ((done = true), stop());
 }
 
