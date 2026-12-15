@@ -222,6 +222,71 @@ describe("#234: watchParent", () => {
       });
     });
 
+    describe("when npm exec is adopted by something other than PID 1 (#391: a subreaper, or 0 in a PID namespace)", () => {
+      /** npm exec (4242) whose parent starts as `start`; the test sets `answer.pid` to what it becomes. */
+      const under = (start: number | null) => {
+        const answer: { pid: number | null } = { pid: start };
+        const parentOf = vi.fn(async () => answer.pid);
+        const onGone = vi.fn();
+        watchParent({ onGone, ppid: () => 4242, alive: () => true, parentOf, underNpx: true, grandparent: Promise.resolve(start), everyMs: 1_000, ancestorEveryMs: 1_500 });
+        return { answer, onGone };
+      };
+
+      it("fires within one ancestorEveryMs when the parent changes from 777 to a subreaper, 555", async () => {
+        const { answer, onGone } = under(777);
+        await vi.advanceTimersByTimeAsync(3_000);
+        expect(onGone).not.toHaveBeenCalled();
+        answer.pid = 555;
+        await vi.advanceTimersByTimeAsync(1_500);
+        expect(onGone).toHaveBeenCalledTimes(1);
+      });
+
+      it("still fires when the parent changes from 777 to 1", async () => {
+        const { answer, onGone } = under(777);
+        answer.pid = 1;
+        await vi.advanceTimersByTimeAsync(1_500);
+        expect(onGone).toHaveBeenCalledTimes(1);
+      });
+
+      it("fires when the parent changes from 777 to 0 (a parent outside the PID namespace)", async () => {
+        const { answer, onGone } = under(777);
+        answer.pid = 0;
+        await vi.advanceTimersByTimeAsync(1_500);
+        expect(onGone).toHaveBeenCalledTimes(1);
+      });
+
+      it("ignores a lookup that finds nothing, and one that finds the same parent", async () => {
+        const { answer, onGone } = under(777);
+        answer.pid = null;
+        await vi.advanceTimersByTimeAsync(10_000);
+        answer.pid = 777;
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(onGone).not.toHaveBeenCalled();
+      });
+
+      it("is not armed when the start value is 1 or 0: whatever follows, it never fires", async () => {
+        for (const start of [1, 0]) {
+          const { answer, onGone } = under(start);
+          answer.pid = 555;
+          await vi.advanceTimersByTimeAsync(10_000);
+          answer.pid = 777;
+          await vi.advanceTimersByTimeAsync(10_000);
+          expect(onGone).not.toHaveBeenCalled();
+        }
+      });
+
+      it("fires once only: later changes do nothing", async () => {
+        const { answer, onGone } = under(777);
+        answer.pid = 555;
+        await vi.advanceTimersByTimeAsync(1_500);
+        answer.pid = 1;
+        await vi.advanceTimersByTimeAsync(10_000);
+        answer.pid = 888;
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(onGone).toHaveBeenCalledTimes(1);
+      });
+    });
+
     it("looks up the grandparent at most once per ancestorEveryMs", async () => {
       const { parentOf } = npmExec();
       watchParent({ onGone: () => {}, ppid: () => 4242, alive: () => true, parentOf, underNpx: true, everyMs: 1_000, ancestorEveryMs: 3_000 });

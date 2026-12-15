@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { processExists } from "../../src/lifecycle.js";
+import { parentFromProcStat, processExists } from "../../src/lifecycle.js";
 import { requireBuild } from "../helpers/requireBuild.js";
 import { until } from "../helpers/timing.js";
 
@@ -66,9 +66,11 @@ async function startServer(env: Record<string, string>) {
  * so the server never sees EOF there (not on Windows, where that handle isn't kept). The holder ends
  * by itself after HOLDER_MS, and every PID is recorded as soon as it is known, so a failed test
  * leaves nothing running. The server's stderr goes to a file: the client's pipe breaks when it is
- * killed.
+ * killed. With `underSubreaper` (Linux, #391) the client is started by a Python helper that has made itself
+ * a child subreaper (PR_SET_CHILD_SUBREAPER), so what the client leaves behind is adopted by the helper
+ * and not by PID 1; `helper` and `clientPid` are then their PIDs.
  */
-async function underClient(env: Record<string, string>, throughNpmExec: boolean) {
+async function underClient(env: Record<string, string>, throughNpmExec: boolean, underSubreaper = false) {
   const dir = mkdtempSync(join(tmpdir(), "mt-gone-chain-"));
   dirs.push(dir);
   const errFile = join(dir, "stderr.txt");
@@ -87,19 +89,47 @@ async function underClient(env: Record<string, string>, throughNpmExec: boolean)
     process.stderr.write("child=" + c.pid + " holder=" + holder.pid + "\\n");
   `;
   pidFiles.push(pidFile);
-  const p = spawn(process.execPath, ["-e", client], { env, stdio: ["ignore", "ignore", "pipe"] });
+  const p = underSubreaper
+    ? spawn("python3", ["-c", SUBREAPER_HELPER, process.execPath, client], { env, stdio: ["ignore", "ignore", "pipe"] })
+    : spawn(process.execPath, ["-e", client], { env, stdio: ["ignore", "ignore", "pipe"] });
   procs.push(p);
   let stderr = "";
   p.stderr!.on("data", (d) => {
     stderr += d;
     const known = /child=(\d+) holder=(\d+)/.exec(stderr);
     if (known && !pids.includes(Number(known[2]))) pids.push(Number(known[1]), Number(known[2]));
+    const who = /helper=(\d+) client=(\d+)/.exec(stderr);
+    if (who && !pids.includes(Number(who[2]))) pids.push(Number(who[2]));
   });
   const serverErr = () => (existsSync(errFile) ? readFileSync(errFile, "utf8") : "");
-  await until(() => LISTENING.test(serverErr()) && /holder=\d+/.test(stderr), LISTEN_MS, "the server to listen");
+  await until(() => LISTENING.test(serverErr()) && /holder=\d+/.test(stderr) && (!underSubreaper || /helper=\d+/.test(stderr)), LISTEN_MS, "the server to listen");
   const [, child, holder] = /child=(\d+) holder=(\d+)/.exec(stderr)!.map(Number);
   const serverPid = throughNpmExec ? Number(readFileSync(pidFile, "utf8")) : child;
-  return { client: p, server: serverPid, holder, wrapper: throughNpmExec ? child : undefined, serverErr };
+  const [, helper, clientPid] = /helper=(\d+) client=(\d+)/.exec(stderr)?.map(Number) ?? [];
+  return { client: p, server: serverPid, holder, wrapper: throughNpmExec ? child : undefined, serverErr, helper, clientPid };
+}
+
+/**
+ * Linux, #391: makes itself a child subreaper (prctl PR_SET_CHILD_SUBREAPER = 36), starts the client (argv:
+ * node, then the client's code) as its child, reports `helper=<pid> client=<pid>` on stderr and stays for
+ * HOLDER_MS, so an orphan of the client is adopted by it and not by PID 1. If prctl fails it says so and exits 3.
+ */
+const SUBREAPER_HELPER = `
+import ctypes, os, subprocess, sys, time
+libc = ctypes.CDLL(None, use_errno=True)
+if libc.prctl(36, 1, 0, 0, 0) != 0:
+    sys.stderr.write("prctl-failed errno=%d\\n" % ctypes.get_errno()); sys.exit(3)
+p = subprocess.Popen([sys.argv[1], "-e", sys.argv[2]])
+sys.stderr.write("helper=%d client=%d\\n" % (os.getpid(), p.pid)); sys.stderr.flush()
+time.sleep(${HOLDER_MS / 1000})
+`;
+
+/** Whether python3 can set PR_SET_CHILD_SUBREAPER here: an assumption nobody had run when this test was written. */
+function subreaperSupport(): string | null {
+  if (process.platform !== "linux") return "not Linux";
+  const r = spawnSync("python3", ["-c", "import ctypes,sys; sys.exit(0 if ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) == 0 else 3)"], { encoding: "utf8" });
+  if (r.error) return `python3 is not available (${r.error.message})`;
+  return r.status === 0 ? null : `prctl(PR_SET_CHILD_SUBREAPER) failed here (exit ${r.status}) ${r.stderr ?? ""}`.trim();
 }
 
 /**
@@ -153,6 +183,29 @@ describe("#234: a server whose session is gone", { timeout: LISTEN_MS + 15_000 }
     await until(() => exit() !== null, 2_000, "the exit in server.log");
     expect(exit()).toMatch(/ reason=parent-gone code=0$/);
     await until(() => !processExists(wrapper!), 2_000, "npm exec to exit after its child");
+  });
+
+  // #391: the orphaned npm exec is adopted by a subreaper (systemd --user, tini that isn't PID 1), whose PID is
+  // above 1, not by PID 1. The helper process stands in for it.
+  it.skipIf(process.platform !== "linux")("is gone within 5 s once npm exec is adopted by a subreaper instead of PID 1 (#391)", async (ctx) => {
+    const why = subreaperSupport();
+    if (why) ctx.skip(`cannot make a child subreaper: ${why}`);
+    const { env, exit } = home();
+    const { server, holder, wrapper, serverErr, helper, clientPid } = await underClient(env, true, true);
+    const ppidOf = (pid: number) => parentFromProcStat(readFileSync(`/proc/${pid}/stat`, "utf8"));
+    expect(ppidOf(wrapper!)).toBe(clientPid);
+    const t0 = Date.now();
+    process.kill(clientPid, "SIGKILL");
+    // npm exec is adopted by the helper, not by PID 1: that is what this test is for.
+    let adopter: number | null = null;
+    await until(() => ((adopter = ppidOf(wrapper!)) !== clientPid), 2_000, "npm exec to be reparented");
+    expect(adopter).toBe(helper);
+    expect(adopter).not.toBe(1);
+    await untilWithContext(() => !processExists(server), 5_000, "the server under the subreaped npm exec to exit", [server, wrapper!, helper], serverErr, env.TEAMS_MCP_HOME);
+    expect(Date.now() - t0).toBeLessThan(5_000);
+    expect(processExists(holder)).toBe(true); // its stdin never closed
+    await until(() => exit() !== null, 2_000, "the exit in server.log");
+    expect(exit()).toMatch(/ reason=parent-gone code=0$/);
   });
 
   it("is gone within 5 s once its stdin closes", async () => {

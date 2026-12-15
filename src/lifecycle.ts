@@ -97,9 +97,11 @@ export interface ParentWatch {
  * Watches the parent that started this server so an orphan ends even when its stdin never reaches
  * EOF: gone once this process is reparented (ppid changes, often to 1), the parent's PID no longer
  * exists, or the parent is itself orphaned. Under npx the parent is `npm exec`, which outlives a
- * killed AI app under PID 1 and keeps this server with it, so its parent is watched too: gone once it
- * turns 1 when it wasn't at start (the start value is the startup lookup, or the first later lookup that
- * succeeds when that found nothing). Returns a stop function.
+ * killed AI app and keeps this server with it, so its parent is watched too: gone once it changes
+ * from its start value to any other PID (1, a subreaper such as `systemd --user` or tini, or 0 in a PID
+ * namespace; #391). A process's parent changes only when that parent exits, so PID reuse can't cause a
+ * false fire. The start value is the startup lookup, or the first later lookup that succeeds when that
+ * found nothing; a start value of 1 or less arms nothing. Returns a stop function.
  */
 export function watchParent({
   onGone,
@@ -130,8 +132,9 @@ export function watchParent({
   );
   // The start value of the parent's parent: the startup lookup, or when that found nothing (null: a
   // failed or slow `ps`, an unreadable /proc) the first later lookup that succeeds. Started under PID 1
-  // (or first seen there) it is "already orphaned or under init": nothing more to notice, so a first
-  // value of 1 never fires. Only a later 1, after a start value above 1, means npm exec was orphaned.
+  // (or first seen there) it is "already orphaned or under init": nothing more to notice, so a start
+  // value of 1 or less never fires. A later change to any other value (1, a subreaper, 0), after a start
+  // value above 1, means npm exec was orphaned: its parent changes only when that parent exits.
   void grandparent.catch(() => null).then((first) => {
     if (done || !underNpx || (first !== null && first <= 1)) return;
     let start = first;
@@ -145,7 +148,7 @@ export function watchParent({
       if (start === null) {
         start = now;
         if (now <= 1) clearInterval(t);
-      } else if (now === 1) gone();
+      } else if (now !== start) gone();
     }, ancestorEveryMs);
     t.unref();
     timers.push(t);
