@@ -2,7 +2,7 @@
 
 ## Resume here (session of 2026-12-16, Mac: #405 and #398 merged; the flake loop passed the subreaper test, the npm exec test failed; #399 open)
 
-`main` = `f41dd4d` (Merge #398) plus docs. The last release is still **0.3.127** with extension **1.10.3**. This section updates the "Next" list of the section below.
+`main` = `22fa78a` (Merge #406) plus docs. The last release is still **0.3.127** with extension **1.10.3**. This section updates the "Next" list of the section below.
 
 **Merged:** #405 (the manual `flake-loop.yml` workflow) as `004496a`, and #398 (docs) as `f41dd4d`.
 
@@ -15,7 +15,9 @@
 
 So **#399 stays open**. The npm exec test did not wait for the server's ancestor start value before the kill (likely the same test race as the one #403 fixed, not proven by debug lines).
 
-**Next:** #406 gives that test the debug flag and the `ancestor-start` wait; once it is merged, run the loop again (`gh workflow run flake-loop.yml --ref main -f runs=50`). The result goes on #399; check the issue for it before doing anything here.
+**#406 merged as `22fa78a`** (Part of #399): that test now sets the debug flag and waits for `ancestor-start` before the kill, within the same 5 s budget.
+
+**Next:** run the loop again on `main` (`gh workflow run flake-loop.yml --ref main -f runs=50`). The result goes on #399; check the issue for it before doing anything here.
 
 ## Resume here (session of 2026-12-15, Mac, end: #403 merged; the subreaper flake is a test race, not the poll's timing; #399 open until ubuntu runs stay green)
 
