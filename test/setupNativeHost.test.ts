@@ -1,5 +1,5 @@
-// #123 PR 4: setup registers the native host when config.json says "nativeHost": true, and says
-// what it did. Off (the default until PR 5), setup does exactly what it did before: no host
+// #123 PR 4: setup registers the native host unless config.json says "nativeHost": false (on by
+// default since PR 5), and says what it did. Off, setup does exactly what it did before: no host
 // manifest, no registry key, no line about it.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

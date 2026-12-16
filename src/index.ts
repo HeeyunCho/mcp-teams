@@ -87,7 +87,7 @@ if (installed !== null && !["token", "version", "--version"].includes(command)) 
   }
 }
 
-// With "nativeHost": true in config.json (off by default until #123's PR 5), the server first
+// Unless config.json says "nativeHost": false (#123, on by default), the server first
 // looks for the native host on its hub socket and moves to it from TCP once it has the extension.
 // Off, it never touches the socket: TCP only, as before.
 const bridge = new ExtensionBridge(config.port, config.token, SERVER_VERSION, {

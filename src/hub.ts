@@ -12,8 +12,8 @@
  *   host, and takes the socket over (becoming the serving host) if it goes away.
  * - When stdin closes it lingers 30 s for the extension to come back (a relaying host counts), then
  *   drains as a TCP hub does when its session ends (#112) and exits (decision 5).
- * - It runs only while config.json says "nativeHost": true (off until PR 5 of #123); otherwise it
- *   exits at once and the extension stays on TCP.
+ * - With "nativeHost": false in config.json (on by default) it exits at once and the extension
+ *   stays on TCP.
  *
  * stdout is the native-messaging channel: nothing else may be written to it. The log is hub.log
  * (src/hubLog.ts): metadata only.
@@ -76,7 +76,7 @@ if (!isTrustedOrigin(origin)) {
 
 const config = loadConfig();
 if (!config.nativeHost) {
-  // Off (the default until #123's PR 5): the port closes before any welcome, so the extension uses TCP.
+  // Switched off: the port closes before any welcome, so the extension uses TCP.
   log("disabled", { reason: "nativeHost is off" });
   process.stderr.write('mcp-teams hub: the native host is off ("nativeHost" in config.json).\n');
   process.exit(1);

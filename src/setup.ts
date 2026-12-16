@@ -405,8 +405,8 @@ export function describeNativeHost({ installed, failed = [], missingHub, nonAsci
 
 /**
  * Registers the native host (ADR 0001) with the browsers found, so the extension can reach the hub
- * without the TCP port, which stays as the fallback. Only with "nativeHost": true (#123; PR 5
- * turns it on by default): off, setup leaves native messaging alone.
+ * without the TCP port, which stays as the fallback. On by default (#123); with
+ * "nativeHost": false, setup leaves native messaging alone.
  */
 function registerNativeHost(options: NativeHostOptions) {
   const said = describeNativeHost(installNativeHost(options), options.node);
