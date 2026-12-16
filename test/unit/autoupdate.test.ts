@@ -1,3 +1,5 @@
+// Copied from mcp-newoutlook test/unit/autoupdate.test.ts (commit 91ddcfb), without rollback and the
+// next start (later slices of #304).
 // #304: when to update. A server started through the launcher checks npm after initialize,
 // at most every 12 h (longer after failures), and installs and switches to a newer release in
 // the background. Failures are silent: stderr and update/state.json, never stdout (the MCP channel).

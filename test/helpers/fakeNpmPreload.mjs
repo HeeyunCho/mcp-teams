@@ -1,3 +1,4 @@
+// New for Teams.
 // Preloaded (node --import) into a real server, for test/system/updater*.test.ts: every run of npm's
 // own script runs the fake named by MT_FAKE_NPM instead. findNpmCli still finds the real one, so
 // nothing here may reach a registry.

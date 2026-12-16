@@ -1,3 +1,4 @@
+// New for Teams.
 // #304 (ADR 0002 decision 4): get_version says whether this server updates itself, and why not.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

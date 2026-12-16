@@ -1,3 +1,4 @@
+// New for Teams (Outlook has no such test).
 // #304: the background update, end to end. The built launch.cjs starts the repository as the
 // current version; after initialize the server asks npm (a fake, see helpers/fakeNpmPreload.mjs),
 // installs the newer "release" (a copy of the build under another version), selftests it for real,
