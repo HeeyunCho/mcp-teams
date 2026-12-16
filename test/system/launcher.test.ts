@@ -303,9 +303,23 @@ describe("#304: health through the launcher", { timeout: 90_000 }, () => {
     point(home, v);
     const client = rawClient(home);
     expect((await client.call("server/discover", DISCOVER)).result).toBeDefined();
+    expect(readdirSync(health(home, "starting", v))).toHaveLength(1);
     await client.end();
     expect(existsSync(health(home, "ok", v))).toBe(false);
     expect(readdirSync(health(home, "starting", v))).toHaveLength(0);
+  });
+
+  // A client may probe and go on with the same server: from its next request on it is no probe.
+  it("#304: a session that asked more than server/discover and got no good answer keeps its starting marker", async () => {
+    const home = makeStore();
+    const v = seedRealVersion(home);
+    point(home, v);
+    const client = rawClient(home);
+    await client.call("server/discover", DISCOVER);
+    expect((await client.call("no/such-method", DISCOVER)).error).toBeDefined();
+    await client.end();
+    expect(existsSync(health(home, "ok", v))).toBe(false);
+    expect(readdirSync(health(home, "starting", v))).toHaveLength(1);
   });
 
   // A pinned or auto-negotiating 2026-07-28 client probes with one server and then starts the real one.

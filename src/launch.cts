@@ -125,7 +125,7 @@ export function writePointer(home: string, p: Pointer): void {
 // Health (#304). A version that never records a good start is set aside. A client that sends
 // initialize counts once it sends notifications/initialized; a 2026-07-28 client, which sends no
 // initialize, on the first successful reply other than the server/discover one (a session that only
-// answered that probe and ends cleanly forgets its starting marker). ADR 0002 decision 3; src/index.ts.
+// got that probe and ends cleanly forgets its starting marker). ADR 0002 decision 3; src/index.ts.
 // The server can't report that itself (it swallows uncaught errors and stays alive), so the
 // launcher writes health/starting/<v>/<pid> before it imports v, and the server, in this same
 // process, moves it to health/running/<v>/<pid> and writes health/ok/<v> at the good start. A
