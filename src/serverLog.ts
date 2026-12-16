@@ -203,7 +203,7 @@ function readFailureKind(err: unknown): "timeout" | "closed" | "not-connected" |
   if (message === LOST_CALL.withdrawn || message === NOT_SENT.cancelled) return "aborted";
   if (message.startsWith(TIMED_OUT[0]) && message.endsWith(TIMED_OUT[1])) return "timeout";
   if (message.startsWith(NOT_READ.notHub)) return "not-hub";
-  if (isLostCall(message) || message === NOT_SENT.gone || message === NOT_SENT.hubClosing) return "closed";
+  if (isLostCall(message) || message === NOT_SENT.gone || message === NOT_SENT.hubClosing || message === NOT_SENT.switching) return "closed";
   if (message.startsWith(NOT_READ.notConnected) || message.startsWith(NOT_READ.connecting)) return "not-connected";
   return "error";
 }
