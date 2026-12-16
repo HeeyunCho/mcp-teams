@@ -124,8 +124,8 @@ export function writePointer(home: string, p: Pointer): void {
 
 // Health (#304). A version that never records a good start is set aside. A client that sends
 // initialize counts once it sends notifications/initialized; a 2026-07-28 client, which sends no
-// initialize, on the first successful reply (a server/discover probe alone: when the session ends
-// without an initialize after it). ADR 0002 decision 3; src/index.ts.
+// initialize, on the first successful reply other than the server/discover one (a session that only
+// answered that probe and ends cleanly forgets its starting marker). ADR 0002 decision 3; src/index.ts.
 // The server can't report that itself (it swallows uncaught errors and stays alive), so the
 // launcher writes health/starting/<v>/<pid> before it imports v, and the server, in this same
 // process, moves it to health/running/<v>/<pid> and writes health/ok/<v> at the good start. A
@@ -189,6 +189,11 @@ export function recordStart(home: string, v: string, pid: number = process.pid):
   const dir = join(healthDir(home, "starting"), v);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, String(pid)), String(Date.now()));
+}
+
+/** Takes back this process's starting marker: its start says nothing about v, neither good nor failed. */
+export function forgetStart(home: string, v: string, pid: number = process.pid): void {
+  rmSync(join(healthDir(home, "starting"), v, String(pid)), { force: true });
 }
 
 /**
