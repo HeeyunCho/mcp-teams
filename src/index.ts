@@ -151,12 +151,13 @@ const skills = await loadTeamsSkills();
 // mcp-newoutlook src/index.ts), so a release whose initialize result the app rejects is not marked
 // good. A 2026-07-28 client sends neither: it counts on the first successful reply that is not to
 // server/discover. A pinned or auto-negotiating client probes with one server before it starts the
-// real one, so a session that only answered the probe and ends cleanly takes its starting marker
+// real one, so a session that got no request but the probe and ends cleanly takes its starting marker
 // back: its good start would hide the real session's failure.
 const launched = process.env.TEAMS_MCP_LAUNCHED === SERVER_VERSION;
 let goodStart = false;
 let sendsInitialize = false;
 let probed = false;
+let askedMore = false; // a request other than server/discover: the session is no mere probe
 const recordGoodStart = () => {
   if (goodStart) return;
   goodStart = true;
@@ -175,8 +176,18 @@ if (launched) {
     if ("supportedVersions" in message.result) probed = true;
     else recordGoodStart();
   };
+  // serveStdio sets onmessage before it starts the transport.
+  const start = transport.start.bind(transport);
+  transport.start = () => {
+    const receive = transport.onmessage;
+    transport.onmessage = (message) => {
+      if ("method" in message && "id" in message && message.method !== "server/discover") askedMore = true;
+      receive?.(message);
+    };
+    return start();
+  };
   process.on("exit", (code) => {
-    if (code !== 0 || !probed || sendsInitialize || goodStart) return;
+    if (code !== 0 || !probed || askedMore || sendsInitialize || goodStart) return;
     try {
       forgetStart(CONFIG_DIR, SERVER_VERSION);
     } catch {
