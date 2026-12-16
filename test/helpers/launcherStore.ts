@@ -12,9 +12,9 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 /**
  * The ceiling for spawn → initialize through the launcher. On Windows it is 8 s: Node starts
  * slowly there and cold starts vary by seconds on a busy machine. Elsewhere it is 3 s.
- * LAUNCH_BUDGET_MS overrides both.
+ * TEAMS_MCP_LAUNCH_BUDGET_MS overrides both.
  */
-export const LAUNCH_BUDGET_MS = Number(process.env.LAUNCH_BUDGET_MS) || (process.platform === "win32" ? 8_000 : 3_000);
+export const TEAMS_MCP_LAUNCH_BUDGET_MS = Number(process.env.TEAMS_MCP_LAUNCH_BUDGET_MS) || (process.platform === "win32" ? 8_000 : 3_000);
 
 /** A pid no process has: above every pid Windows, Linux or macOS hands out. */
 export const DEAD_PID = 2 ** 30;
