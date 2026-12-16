@@ -218,6 +218,16 @@ export function recordOk(home: string, v: string, pid: number = process.pid, ali
   for (const m of gone) if (m.pid !== pid && !alive(m.pid)) rmSync(m.file, { force: true });
 }
 
+/**
+ * Notes that this process runs version v, without a start to judge: the native host, which never
+ * records a good start. It keeps prune away from v while the host runs.
+ */
+export function recordRunning(home: string, v: string, pid: number = process.pid): void {
+  const dir = join(healthDir(home, "running"), v);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, String(pid)), String(Date.now()));
+}
+
 /** True while a process started from version v runs (starting, or past its good start). */
 export function liveStarts(home: string, v: string, alive: (pid: number) => boolean = pidAlive): boolean {
   return [...markers(home, "starting", v), ...markers(home, "running", v)].some((m) => alive(m.pid));
@@ -448,7 +458,7 @@ function readLock(file: string): { text: string; time: number } | null {
  * The commands of dist/index.js that end without serving MCP; anything else starts the server.
  * src/index.ts handles exactly these (a unit test holds the two together).
  */
-export const SERVER_COMMANDS = new Set(["token", "version", "--version", "setup", "reload-extension"]);
+export const SERVER_COMMANDS = new Set(["token", "version", "--version", "setup", "reload-extension", "selftest"]);
 
 /**
  * The env var that hands the server the parent's pid as this launcher read it, before loading
@@ -474,12 +484,11 @@ export async function main(argv: string[], home: string = process.env.TEAMS_MCP_
   const hub = argv[0] === "hub";
   const entry = join(packageDir(home, found.version), "dist", hub ? "hub.js" : "index.js");
   // Only a server start can fail as one: the host and the commands never record a good start.
-  if (!hub && !SERVER_COMMANDS.has(argv[0] ?? "")) {
-    try {
-      recordStart(home, found.version);
-    } catch {
-      // read-only store: the start goes on without a health check
-    }
+  try {
+    if (hub) recordRunning(home, found.version);
+    else if (!SERVER_COMMANDS.has(argv[0] ?? "")) recordStart(home, found.version);
+  } catch {
+    // read-only store: the start goes on without a health check
   }
   process.env.TEAMS_MCP_LAUNCHED = found.version;
   // The server's CONFIG_DIR is this store too, so its health markers land where this launcher reads them.

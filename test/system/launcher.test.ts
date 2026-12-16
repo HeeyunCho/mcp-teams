@@ -54,7 +54,8 @@ function cleanEnv(): Record<string, string> {
 function serverEnv(home: string): Record<string, string> {
   writeFileSync(join(home, "config.json"), JSON.stringify({ token: "tok", port: 0, nativeHost: false }));
   const socket = process.platform === "win32" ? `\\\\.\\pipe\\${home.replace(/[^A-Za-z0-9]/g, "-")}` : join(home, "hub.sock");
-  return { ...cleanEnv(), TEAMS_MCP_HOME: home, TEAMS_MCP_HUB_SOCKET: socket };
+  // Updates off: a server started through the launcher would otherwise ask the real npm registry.
+  return { ...cleanEnv(), TEAMS_MCP_HOME: home, TEAMS_MCP_HUB_SOCKET: socket, TEAMS_MCP_NO_UPDATE: "1" };
 }
 
 /** Runs launch.cjs on a store whose versions are fakes that print what they were started with. */
@@ -332,6 +333,8 @@ describe("#304: health through the launcher", { timeout: 90_000 }, () => {
     expect(launch(home, ["token"]).code).toBe(0);
     expect(launch(home, ["hub", "chrome-extension://x/"]).code).toBe(0);
     expect(existsSync(health(home, "starting"))).toBe(false);
+    // The host does leave a running marker, so the updater's prune keeps the version it runs from.
+    expect(readdirSync(health(home, "running", "0.26.1"))).toHaveLength(1);
     expect(launch(home, []).code).toBe(0);
     expect(readdirSync(health(home, "starting", "0.26.1"))).toHaveLength(1);
   });

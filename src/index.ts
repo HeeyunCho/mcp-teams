@@ -16,6 +16,7 @@ import { restartCheck } from "./buildInfo.js";
 import { loopDelayMonitor } from "./loopDelay.js";
 import { parentOfProcess, serverEnding, takeStartPpid, watchParent, watchStdout } from "./lifecycle.js";
 import { recordOk } from "./launch.cjs";
+import { scheduleUpdateCheck } from "./autoupdate.js";
 
 const command = process.argv[2];
 const printsOnly = ["token", "version", "--version"].includes(command);
@@ -31,7 +32,7 @@ const startedUnder = printsOnly || !underNpx ? Promise.resolve(null) : parentOfP
 // to trace an outage after a restart. The role is the bridge's once it exists. With it, the event
 // loop's delay (#182), so a slow or failed status read shows whether this process was blocked.
 let roleNow = (): string => "none";
-const diagnostics = printsOnly ? undefined : diagnosticLog({ version: SERVER_VERSION, role: () => roleNow(), loopDelay: loopDelayMonitor() });
+const diagnostics = printsOnly || command === "selftest" ? undefined : diagnosticLog({ version: SERVER_VERSION, role: () => roleNow(), loopDelay: loopDelayMonitor() });
 let exitReason = "unknown";
 diagnostics?.start({ command: ["setup", "reload-extension"].includes(command) ? command : command ? "other" : "serve" });
 process.on("exit", (code) => diagnostics?.exit(exitReason, code));
@@ -70,6 +71,34 @@ if (command === "token") {
 if (command === "--version" || command === "version") {
   console.log(SERVER_VERSION);
   process.exit(0);
+}
+
+// The extension's icon, which ships in the package next to dist/.
+const icon = (file: string, mimeType: string, sizes: string[]) => ({
+  src: `data:${mimeType};base64,${readFileSync(new URL(`../extension/icons/${file}`, import.meta.url)).toString("base64")}`,
+  mimeType,
+  sizes,
+});
+const icons = [icon("icon.svg", "image/svg+xml", ["any"]), icon("icon-128.png", "image/png", ["128x128"]), icon("icon-48.png", "image/png", ["48x48"])];
+// The skills in skills/ (Skills over MCP); null when they can't be loaded, and the tools serve anyway.
+const skills = await loadTeamsSkills();
+/** The MCP server with every tool: the same for a normal start and for selftest. */
+function createServer(bridge: ExtensionBridge, era: Parameters<typeof attachSkills>[2]) {
+  const server = new McpServer({ name: "mcp-teams", version: SERVER_VERSION, icons });
+  registerTools(server, bridge, config, { diagnostics });
+  attachSkills(server, skills, era);
+  return server;
+}
+
+if (command === "selftest") {
+  // The updater's check of a newly installed version (#304). It answers MCP, but never starts the
+  // bridge (it could become the hub, or make the live hub step down as a newer peer), never touches
+  // the extension folder and records no health. The bridge's constructor opens no socket.
+  const bridge = new ExtensionBridge(config.port, config.token, SERVER_VERSION);
+  process.stdin.on("close", () => process.exit(0));
+  serveStdio(({ era }) => createServer(bridge, era), { onerror: (err) => toStderr("[mcp-teams] stdio:", err) });
+  // Nothing below runs for a selftest: it ends when stdin closes.
+  await new Promise<never>(() => {});
 }
 
 // Keeps the extension in step with this server: once setup has installed it, a newer
@@ -135,15 +164,6 @@ console.error(
     : `[mcp-teams ${SERVER_VERSION}] bridge listening on ws://127.0.0.1:${bridge.port} (config: ${CONFIG_PATH})`,
 );
 
-// The extension's icon, which ships in the package next to dist/.
-const icon = (file: string, mimeType: string, sizes: string[]) => ({
-  src: `data:${mimeType};base64,${readFileSync(new URL(`../extension/icons/${file}`, import.meta.url)).toString("base64")}`,
-  mimeType,
-  sizes,
-});
-const icons = [icon("icon.svg", "image/svg+xml", ["any"]), icon("icon-128.png", "image/png", ["128x128"]), icon("icon-48.png", "image/png", ["48x48"])];
-// The skills in skills/ (Skills over MCP); null when they can't be loaded, and the tools serve anyway.
-const skills = await loadTeamsSkills();
 // serveStdio builds the server for the protocol era the AI app opens with and passes it as `era`: a
 // 2026-07-28 client also gets the skills extension, a 2025 one the same tools as before and no skills.
 // #304 (ADR 0002 decision 3): under the launcher, this records that the version started. A client
@@ -164,6 +184,13 @@ const recordGoodStart = () => {
   } catch (err) {
     toStderr(`[mcp-teams] could not record a good start: ${(err as Error).message}`);
   }
+  // #304 (ADR 0002 decision 4): once the app has its answer, the background update checks. Startup
+  // never waits on them or on the network; the timers never keep the process alive.
+  try {
+    scheduleUpdateCheck(CONFIG_DIR, SERVER_VERSION, config);
+  } catch (err) {
+    toStderr(`[mcp-teams] update checks not scheduled: ${(err as Error).message}`);
+  }
 };
 const transport = new StdioServerTransport();
 if (launched) {
@@ -180,9 +207,7 @@ if (launched) {
 }
 const stdio = serveStdio(
   ({ era }) => {
-    const server = new McpServer({ name: "mcp-teams", version: SERVER_VERSION, icons });
-    registerTools(server, bridge, config, { diagnostics });
-    attachSkills(server, skills, era);
+    const server = createServer(bridge, era);
     if (launched && era === "legacy") {
       sendsInitialize = true;
       server.server.oninitialized = recordGoodStart;

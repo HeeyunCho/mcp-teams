@@ -3,7 +3,8 @@ import { z } from "zod";
 import { extensionSupported, isLostCall, missingFeatures, unsupportedExtension, type Capabilities, type ExtensionBridge, type ExtensionInfo } from "./bridge.js";
 import type { Config } from "./config.js";
 import { readBuildInfo, restartCheck, restartHint } from "./buildInfo.js";
-import { BUILD_DIR, RUNNING_BUILD } from "./config.js";
+import { BUILD_DIR, CONFIG_DIR, RUNNING_BUILD } from "./config.js";
+import { updateStatus } from "./autoupdate.js";
 import { browsersWithTwoCopies, twoCopiesNote, type ExtensionIds } from "./extension.js";
 import { nativeHostReport } from "./nativehost.js";
 import { failedCallNote, isMissingSession, sessionNote, type TeamsStatus } from "./sessionNote.js";
@@ -126,7 +127,7 @@ function capText<T extends Message>(messages: T[], maxLength: number): T[] {
 }
 
 /** What the tools use from the config; autoSendTo may be left out (no auto-send). */
-export type ToolsConfig = Omit<Config, "autoSendTo" | "nativeHost"> & { autoSendTo?: string[]; nativeHost?: boolean };
+export type ToolsConfig = Omit<Config, "autoSendTo" | "nativeHost" | "autoUpdate"> & { autoSendTo?: string[]; nativeHost?: boolean; autoUpdate?: boolean };
 
 /**
  * For tests. build: a dist/ folder whose build.json is taken as the running build (read now) and as the
@@ -141,6 +142,8 @@ export interface ToolsOptions {
   nativeHost?: Parameters<typeof nativeHostReport>[0];
   /** The extension ids counted as ours for get_version's twoCopies (#216); left out, EXTENSION_IDS. */
   trustedExtensionIds?: ExtensionIds;
+  /** The store, env and npm get_version's `updates` is read from (#304); left out, this process's. */
+  launcher?: { home: string; env: NodeJS.ProcessEnv; npmCli: string | null };
 }
 
 /**
@@ -216,7 +219,7 @@ export function registerTools(server: McpServer, bridge: ExtensionBridge, config
     {
       title: "Version and connection status",
       description:
-        "Shows the mcp-teams server version and build, the browser extension version (it has its own version line) and whether this server works with it (extensionSupported, and the missingFeatures it lacks), and whether Teams is reachable (which of its services have a session). transport: how that extension reaches the server (native or websocket), or none when no extension is connected; configuredTransport: the one the config asks for (native or websocket). restartNeeded: true means mcp-teams was updated on disk while this server still runs the old code: the user should reconnect it (in Claude Code: /mcp), and reload the extension if it changed too.",
+        "Shows the mcp-teams server version and build, the browser extension version (it has its own version line) and whether this server works with it (extensionSupported, and the missingFeatures it lacks), and whether Teams is reachable (which of its services have a session). transport: how that extension reaches the server (native or websocket), or none when no extension is connected; configuredTransport: the one the config asks for (native or websocket). restartNeeded: true means mcp-teams was updated on disk while this server still runs the old code: the user should reconnect it (in Claude Code: /mcp), and reload the extension if it changed too. updates: on when this server installs new releases in the background (they run from the next start), otherwise why not.",
       inputSchema: z.object({}),
     },
     safe(async (_, extra) => {
@@ -231,6 +234,8 @@ export function registerTools(server: McpServer, bridge: ExtensionBridge, config
         server: serverVersion,
         build: running.buildId,
         ...onDisk(),
+        // #304: whether this server updates itself in the background, or why not.
+        ...updateStatus(options.launcher?.home ?? CONFIG_DIR, options.launcher?.env ?? process.env, config, options.launcher?.npmCli),
         extension: bridge.extension?.version ?? null,
         browser: bridge.extension?.browser ?? null,
         // With several browsers connected, calls go to the one shown above (list_teams and
