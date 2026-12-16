@@ -1,5 +1,24 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-16, Mac: #405 and #398 merged; the flake loop passed the subreaper test, the npm exec test failed; #399 open)
+
+`main` = `22fa78a` (Merge #406) plus docs. The last release is still **0.3.127** with extension **1.10.3**. This section updates the "Next" list of the section below.
+
+**Merged:** #405 (the manual `flake-loop.yml` workflow) as `004496a`, and #398 (docs) as `f41dd4d`.
+
+**Flake loop** on `main` (`004496a`), run 49731907321, 50 runs per leg under CPU load:
+
+| | Node 20 | Node 24 |
+|---|---|---|
+| subreaper test (#399) | 50 / 50 passed | 50 / 50 passed |
+| "is gone within 5 s once the AI app above npm exec is killed" | 26 / 50 failed | 5 / 50 failed |
+
+So **#399 stays open**. The npm exec test did not wait for the server's ancestor start value before the kill (likely the same test race as the one #403 fixed, not proven by debug lines).
+
+**#406 merged as `22fa78a`** (Part of #399): that test now sets the debug flag and waits for `ancestor-start` before the kill, within the same 5 s budget.
+
+**Next:** run the loop again on `main` (`gh workflow run flake-loop.yml --ref main -f runs=50`). The result goes on #399; check the issue for it before doing anything here.
+
 ## Resume here (session of 2026-12-15, Mac, end: #403 merged; the subreaper flake is a test race, not the poll's timing; #399 open until ubuntu runs stay green)
 
 `main` = `f87bfe4` (Merge #403) plus docs. The last release is still **0.3.127** with extension **1.10.3**. #403 adds an opt-in debug flag and a test change; the flag is off by default, so nothing needs releasing on its own. This section **corrects the section below it** ("later: #401 merged"), whose suspect (the ancestor poll's timing) and "Next" list are superseded.
