@@ -12,7 +12,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { afterEach, describe, expect, it } from "vitest";
 import { LAUNCHER_FILE, LAUNCHER_FORMAT, packageDir, writePointer } from "../../src/launch.cjs";
 import { judgeLauncherCost } from "../helpers/launcherCost.js";
-import { DEAD_PID, fakeVersion, LAUNCH_BUDGET_MS, makeStore, removeTempDirs, seedRealVersion, tempDir } from "../helpers/launcherStore.js";
+import { DEAD_PID, fakeVersion, TEAMS_MCP_LAUNCH_BUDGET_MS, makeStore, removeTempDirs, seedRealVersion, tempDir } from "../helpers/launcherStore.js";
 import { requireBuild } from "../helpers/requireBuild.js";
 import { until } from "../helpers/timing.js";
 
@@ -28,7 +28,7 @@ const LAUNCHER_COST_SAMPLES = 5;
 /** When one launcher-cost sample gives up on initialize: only a hang, never a loaded machine. */
 const LAUNCHER_COST_CEILING_MS = 30_000;
 /** When a start that doesn't measure start-up time gives up on initialize: only a hang should fail it. */
-const SLOW_START_MS = 5 * LAUNCH_BUDGET_MS;
+const SLOW_START_MS = 5 * TEAMS_MCP_LAUNCH_BUDGET_MS;
 /** A process that runs launch.cjs on a store of fakes and exits. */
 const RUN_MS = 20_000;
 
