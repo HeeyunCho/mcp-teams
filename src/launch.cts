@@ -122,11 +122,14 @@ export function writePointer(home: string, p: Pointer): void {
   atomicWrite(join(home, "current"), JSON.stringify(p));
 }
 
-// Health (#304). A version that never gets as far as answering initialize is set aside.
+// Health (#304). A version that never records a good start is set aside. A client that sends
+// initialize counts once it sends notifications/initialized; a 2026-07-28 client, which sends no
+// initialize, on the first successful reply (a server/discover probe alone: when the session ends
+// without an initialize after it). ADR 0002 decision 3; src/index.ts.
 // The server can't report that itself (it swallows uncaught errors and stays alive), so the
 // launcher writes health/starting/<v>/<pid> before it imports v, and the server, in this same
-// process, moves it to health/running/<v>/<pid> and writes health/ok/<v> once initialize is
-// answered. A starting marker whose process is gone is a failed start.
+// process, moves it to health/running/<v>/<pid> and writes health/ok/<v> at the good start. A
+// starting marker whose process is gone is a failed start.
 
 /** After this many failed starts in a row, a version is set aside (health/bad/<v>) while another one is left. */
 export const MAX_FAILED_STARTS = 3;
@@ -175,7 +178,7 @@ function markerTime(file: string): number {
   }
 }
 
-/** When v last answered initialize (health/ok/<v>), or 0 when it never has. */
+/** When v last recorded a good start (health/ok/<v>), or 0 when it never has. */
 function okTime(home: string, v: string): number {
   const file = join(healthDir(home, "ok"), v);
   return existsSync(file) ? markerTime(file) : 0;
@@ -189,7 +192,7 @@ export function recordStart(home: string, v: string, pid: number = process.pid):
 }
 
 /**
- * Notes that this process, started from version v, has answered initialize: health/ok/<v>, and
+ * Notes a good start of this process, started from version v: health/ok/<v>, and
  * its starting marker becomes a running one (which keeps prune away from v while it runs). The
  * failed starts of v before it are forgotten, and so are the running markers of processes that
  * are gone, of any version.
@@ -215,14 +218,14 @@ export function recordOk(home: string, v: string, pid: number = process.pid, ali
   for (const m of gone) if (m.pid !== pid && !alive(m.pid)) rmSync(m.file, { force: true });
 }
 
-/** True while a process started from version v runs (starting, or past initialize). */
+/** True while a process started from version v runs (starting, or past its good start). */
 export function liveStarts(home: string, v: string, alive: (pid: number) => boolean = pidAlive): boolean {
   return [...markers(home, "starting", v), ...markers(home, "running", v)].some((m) => alive(m.pid));
 }
 
 /**
  * The starts of v that failed: their process is gone, they began more than START_GRACE_MS
- * ago (or are dated further than that ahead), and after v last answered initialize. The copies
+ * ago (or are dated further than that ahead), and after v last recorded a good start. The copies
  * an AI app spawned together with one that answered, and then killed while they were still
  * starting, were never failures of v.
  */
@@ -236,7 +239,7 @@ export function failedStarts(home: string, v: string, now: number = Date.now(), 
 }
 
 /**
- * Whether a start at time came after v last answered initialize at ok. By the times, except
+ * Whether a start at time came after v's last good start, at ok. By the times, except
  * when ok is dated more than START_GRACE_MS ahead (written while the clock was wrong): a start
  * dated before that, under the clock as it is now, was written since the clock was put right,
  * so after ok; otherwise no failure would count until the clock reached ok. A start dated far
@@ -333,7 +336,6 @@ export function resolveVersion(home: string): Resolved | null {
   }
   return { version: chosen.version, source: chosen.source };
 }
-
 
 /** A lock this old belongs to a process that died while installing: it is broken. */
 export const LOCK_STALE_MS = 10 * 60_000;
@@ -442,7 +444,6 @@ function readLock(file: string): { text: string; time: number } | null {
   }
 }
 
-
 /**
  * The commands of dist/index.js that end without serving MCP; anything else starts the server.
  * src/index.ts handles exactly these (a unit test holds the two together).
@@ -472,7 +473,7 @@ export async function main(argv: string[], home: string = process.env.TEAMS_MCP_
   }
   const hub = argv[0] === "hub";
   const entry = join(packageDir(home, found.version), "dist", hub ? "hub.js" : "index.js");
-  // Only a server start can fail as one: the host and the commands never answer initialize.
+  // Only a server start can fail as one: the host and the commands never record a good start.
   if (!hub && !SERVER_COMMANDS.has(argv[0] ?? "")) {
     try {
       recordStart(home, found.version);

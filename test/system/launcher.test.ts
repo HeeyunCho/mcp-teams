@@ -4,7 +4,7 @@
 // names, in its own process, and an AI app gets the server's answer to initialize with no network
 // on the way. Every home here is a temporary one with port 0 and nativeHost off.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
@@ -241,6 +241,88 @@ describe("#304: health through the launcher", { timeout: 90_000 }, () => {
     const starting = health(home, "starting", v);
     await until(() => readdirSync(starting).length === 0, MARKER_MOVE_MS, "the starting marker to move");
     expect(readdirSync(health(home, "running", v))).toHaveLength(1);
+  });
+
+  /**
+   * The launcher on the real build, spoken to line by line: `call` sends a request and returns its
+   * reply, so a test decides what a client says and leaves out.
+   */
+  function rawClient(home: string) {
+    const p = spawn(process.execPath, [LAUNCH], { env: serverEnv(home), stdio: ["pipe", "pipe", "ignore"] });
+    children.push(p);
+    let out = "";
+    p.stdout!.on("data", (d) => (out += d));
+    const write = (message: object) => p.stdin!.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
+    let id = 0;
+    const call = async (method: string, params?: object) => {
+      const mine = ++id;
+      write({ id: mine, method, params });
+      const reply = () => out.split("\n").slice(0, -1).map((l) => JSON.parse(l)).find((m) => m.id === mine);
+      await until(() => reply() !== undefined, SLOW_START_MS, `the answer to ${method}`);
+      return reply();
+    };
+    const end = async () => {
+      const exited = new Promise((resolve) => p.once("exit", resolve));
+      p.stdin!.end();
+      await exited;
+    };
+    return { call, notify: (method: string) => write({ method }), end };
+  }
+
+  const INITIALIZE = { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "0" } };
+  const DISCOVER = {
+    _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "test", version: "0" }, "io.modelcontextprotocol/clientCapabilities": {} },
+  };
+
+  // An app that rejects a release's initialize result never sends notifications/initialized.
+  it.each([false, true])("#304: a client that sends initialize records a good start only on notifications/initialized (after a server/discover probe: %s)", async (probe) => {
+    const home = makeStore();
+    const v = seedRealVersion(home);
+    point(home, v);
+    const client = rawClient(home);
+    if (probe) expect((await client.call("server/discover", DISCOVER)).result.supportedVersions).toContain("2026-07-28");
+    expect((await client.call("initialize", INITIALIZE)).result).toBeDefined();
+    expect((await client.call("ping")).result).toBeDefined(); // the server is past sending initialize's reply
+    expect(existsSync(health(home, "ok", v))).toBe(false);
+    client.notify("notifications/initialized");
+    await until(() => existsSync(health(home, "ok", v)), MARKER_MOVE_MS, "health/ok");
+    await client.end();
+  });
+
+  it("#304: a 2026-07-28 client that only asked server/discover records a good start when its session ends", async () => {
+    const home = makeStore();
+    const v = seedRealVersion(home);
+    point(home, v);
+    const client = rawClient(home);
+    expect((await client.call("server/discover", DISCOVER)).result).toBeDefined();
+    await client.end();
+    expect(existsSync(health(home, "ok", v))).toBe(true);
+  });
+
+  it.each([undefined, "2026-07-28" as const])("#304: a version whose server factory throws is left unrecorded (%s)", async (pin) => {
+    const home = makeStore();
+    // A copy of the build, not the link seedRealVersion makes: its tools.js is broken.
+    const v: string = JSON.parse(readFileSync("package.json", "utf8")).version;
+    const dir = packageDir(home, v);
+    for (const entry of ["package.json", "dist", "extension", "skills"]) cpSync(entry, join(dir, entry), { recursive: true });
+    const tools = join(dir, "dist", "tools.js");
+    const source = readFileSync(tools, "utf8");
+    const broken = source.replace(/export function registerTools\([^\n]*\{\n/, (start) => `${start}    throw new Error("broken release");\n`);
+    expect(broken).not.toBe(source);
+    writeFileSync(tools, broken);
+    const modules = join(dir, "node_modules");
+    symlinkSync(resolve("node_modules"), modules, "junction");
+    try {
+      point(home, v);
+      await expect(connect(LAUNCH, serverEnv(home), pin)).rejects.toThrow();
+      await clients.pop()!.close().catch(() => {});
+      expect(existsSync(health(home, "ok", v))).toBe(false);
+      expect(readdirSync(health(home, "starting", v))).toHaveLength(1);
+    } finally {
+      // The link itself, never what it points to.
+      if (process.platform === "win32") rmdirSync(modules);
+      else unlinkSync(modules);
+    }
   });
 
   it("#304: commands and the native host leave no starting marker (they never answer initialize)", () => {

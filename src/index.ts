@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
-import { McpServer } from "@modelcontextprotocol/server";
+import { McpServer, type Transport, type TransportSendOptions } from "@modelcontextprotocol/server";
 import { attachSkills, loadTeamsSkills } from "./skills.js";
 import { DRAIN_MAX_WAIT_MS, ExtensionBridge } from "./bridge.js";
 import { BUILD_DIR, CONFIG_DIR, CONFIG_PATH, RUNNING_BUILD, SERVER_VERSION, loadConfig } from "./config.js";
@@ -146,29 +146,47 @@ const icons = [icon("icon.svg", "image/svg+xml", ["any"]), icon("icon-128.png", 
 const skills = await loadTeamsSkills();
 // serveStdio builds the server for the protocol era the AI app opens with and passes it as `era`: a
 // 2026-07-28 client also gets the skills extension, a 2025 one the same tools as before and no skills.
-// #304 (ADR 0002 decision 3): under the launcher, this version started once the server has answered
-// its client, so the launcher's starting marker becomes a good start. The first result sent, not
-// oninitialized: a 2026-07-28 client sends no initialize (mcp-newoutlook src/index.ts hooks it).
+// #304 (ADR 0002 decision 3): under the launcher, this records that the version started. A client
+// that sends initialize counts only once it sends notifications/initialized (oninitialized, as in
+// mcp-newoutlook src/index.ts), so a release whose initialize result the app rejects is not marked
+// good. A 2026-07-28 client sends neither: it counts on the first successful reply. Its
+// server/discover probe alone may still be followed by initialize, so that reply counts only when
+// the session ends without one.
+const launched = process.env.TEAMS_MCP_LAUNCHED === SERVER_VERSION;
+let goodStart = false;
+let sendsInitialize = false;
+let probed = false;
+const recordGoodStart = () => {
+  if (goodStart) return;
+  goodStart = true;
+  try {
+    recordOk(CONFIG_DIR, SERVER_VERSION);
+  } catch (err) {
+    toStderr(`[mcp-teams] could not record a good start: ${(err as Error).message}`);
+  }
+};
 const transport = new StdioServerTransport();
-if (process.env.TEAMS_MCP_LAUNCHED === SERVER_VERSION) {
-  const send = transport.send.bind(transport);
-  let recorded = false;
-  transport.send = async (message) => {
-    await send(message);
-    if (recorded || !("result" in message)) return;
-    recorded = true;
-    try {
-      recordOk(CONFIG_DIR, SERVER_VERSION);
-    } catch (err) {
-      toStderr(`[mcp-teams] could not record a good start: ${(err as Error).message}`);
-    }
+if (launched) {
+  const send = transport.send.bind(transport) as Transport["send"];
+  transport.send = async (message: Parameters<Transport["send"]>[0], options?: TransportSendOptions) => {
+    await send(message, options);
+    if (sendsInitialize || !("result" in message)) return;
+    if ("supportedVersions" in message.result) probed = true;
+    else recordGoodStart();
   };
+  process.on("exit", () => {
+    if (probed && !sendsInitialize) recordGoodStart();
+  });
 }
 const stdio = serveStdio(
   ({ era }) => {
     const server = new McpServer({ name: "mcp-teams", version: SERVER_VERSION, icons });
     registerTools(server, bridge, config, { diagnostics });
     attachSkills(server, skills, era);
+    if (launched && era === "legacy") {
+      sendsInitialize = true;
+      server.server.oninitialized = recordGoodStart;
+    }
     return server;
   },
   { transport, onerror: (err) => toStderr("[mcp-teams] stdio:", err) },
