@@ -15,7 +15,7 @@ const { appendFileSync, mkdirSync, readFileSync, writeFileSync } = require("node
 const { join } = require("node:path");
 const opts = JSON.parse(readFileSync(join(__dirname, "npm.json"), "utf8"));
 const args = process.argv.slice(2);
-appendFileSync(join(__dirname, "calls.json"), JSON.stringify({ execPath: process.argv[0], args, ppid: process.ppid }) + "\\n");
+appendFileSync(join(__dirname, "calls.json"), JSON.stringify({ execPath: process.argv[0], args, ppid: process.ppid, cwd: process.cwd() }) + "\\n");
 if (opts.fail) { process.stderr.write(opts.fail); process.exit(1); }
 if (args[0] === "view") { console.log(JSON.stringify(opts.latest)); process.exit(0); }
 const prefix = args[args.indexOf("--prefix") + 1];
@@ -44,7 +44,7 @@ export function fakeNpm(opts: FakeNpmOptions = {}) {
     readFileSync(join(dir, "calls.json"), "utf8")
       .split("\n")
       .filter(Boolean)
-      .map((l) => JSON.parse(l) as { execPath: string; args: string[]; ppid: number });
+      .map((l) => JSON.parse(l) as { execPath: string; args: string[]; ppid: number; cwd: string });
   return { npmCli: join(dir, "npm-cli.cjs"), calls };
 }
 

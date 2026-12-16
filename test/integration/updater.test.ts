@@ -3,7 +3,7 @@
 // npm-cli.js with this Node into versions/<v>.tmp, checks what it got, and only then renames it into
 // place. Nothing here reaches the registry: the fake npm writes a fake package and records how it
 // was started.
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { isValidVersion, LAUNCHER_FILE, packageDir } from "../../src/launch.cjs";
@@ -107,17 +107,24 @@ describe("#304: installVersion", { timeout: 20_000 }, () => {
 describe("#304: latestVersion", { timeout: 20_000 }, () => {
   it("asks npm for the latest dist-tag", async () => {
     const npm = fakeNpm({ latest: "0.27.0" });
-    expect(await latestVersion(npm.npmCli)).toBe("0.27.0");
+    expect(await latestVersion(npm.npmCli, home)).toBe("0.27.0");
     expect(npm.calls()[0].args).toEqual(["view", "mcp-teams", "dist-tags.latest", "--json"]);
   });
 
+  // npm reads the .npmrc of the project around its working folder; the install (--prefix) reads none.
+  it("asks from the store, not from the folder this process started in", async () => {
+    const npm = fakeNpm({ latest: "0.27.0" });
+    await latestVersion(npm.npmCli, home);
+    expect(npm.calls()[0].cwd).toBe(realpathSync(home));
+  });
+
   it("rejects an answer that isn't an x.y.z version", async () => {
-    await expect(latestVersion(fakeNpm({ latest: "0.27.0-beta.1" }).npmCli)).rejects.toThrow();
-    await expect(latestVersion(fakeNpm({ latest: { latest: "0.27.0" } }).npmCli)).rejects.toThrow();
+    await expect(latestVersion(fakeNpm({ latest: "0.27.0-beta.1" }).npmCli, home)).rejects.toThrow();
+    await expect(latestVersion(fakeNpm({ latest: { latest: "0.27.0" } }).npmCli, home)).rejects.toThrow();
   });
 
   it("rejects when npm fails (offline, proxy)", async () => {
-    await expect(latestVersion(fakeNpm({ fail: "npm ERR! code ENOTFOUND" }).npmCli)).rejects.toThrow("ENOTFOUND");
+    await expect(latestVersion(fakeNpm({ fail: "npm ERR! code ENOTFOUND" }).npmCli, home)).rejects.toThrow("ENOTFOUND");
   });
 });
 

@@ -62,7 +62,7 @@ export async function checkForUpdate(
   deps: {
     npmCli: string;
     now?: () => number;
-    latestVersion?: (npmCli: string) => Promise<string>;
+    latestVersion?: (npmCli: string, home: string) => Promise<string>;
     installVersion?: (home: string, v: string, deps: { npmCli: string }) => Promise<void>;
     switchTo?: (home: string, v: string) => Promise<void> | void;
     prune?: (home: string, isInUse: (v: string) => boolean) => Promise<string[]>;
@@ -79,7 +79,7 @@ export async function checkForUpdate(
     // Again under the lock: another server may have just finished a check, and its state is the one to keep.
     state = readState(home);
     if (throttled(state, now())) return "throttled";
-    const latest = await (deps.latestVersion ?? latestVersion)(deps.npmCli);
+    const latest = await (deps.latestVersion ?? latestVersion)(deps.npmCli, home);
     const pointer = readPointer(home)?.version;
     const newest = pointer && compareVersions(pointer, running) > 0 ? pointer : running;
     let result: CheckResult = "up-to-date";

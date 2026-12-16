@@ -3,7 +3,7 @@
 // current version; after initialize the server asks npm (a fake, see helpers/fakeNpmPreload.mjs),
 // installs the newer "release" (a copy of the build under another version), selftests it for real,
 // and switches the pointer. Every home is temporary; nothing reaches a registry.
-import { cpSync, existsSync, readFileSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, realpathSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
@@ -29,7 +29,7 @@ const { appendFileSync, cpSync, readFileSync, symlinkSync, writeFileSync } = req
 const { join } = require("node:path");
 const args = process.argv.slice(2);
 appendFileSync(join(__dirname, "calls.json"), JSON.stringify(args) + "\\n");
-if (args[0] === "view") { console.log(JSON.stringify(${JSON.stringify(RELEASE)})); process.exit(0); }
+if (args[0] === "view") { writeFileSync(join(__dirname, "view-cwd"), process.cwd()); console.log(JSON.stringify(${JSON.stringify(RELEASE)})); process.exit(0); }
 const prefix = args[args.indexOf("--prefix") + 1];
 const v = args.find((a) => a.startsWith("mcp-teams@")).slice("mcp-teams@".length);
 const root = process.env.MT_FAKE_NPM_ROOT;
@@ -76,14 +76,19 @@ function setup() {
     npm_config_registry: "http://127.0.0.1:9/",
   } as Record<string, string>;
   const calls = () => readFileSync(join(npm, "calls.json"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as string[]);
-  return { home, running, env, calls };
+    // Where an AI app starts a server: a project with its own registry, which the check must not read.
+  const project = tempDir("mt-project-");
+  writeFileSync(join(project, "package.json"), "{}");
+  writeFileSync(join(project, ".npmrc"), "registry=http://project.invalid/\n");
+  const viewCwd = () => readFileSync(join(npm, "view-cwd"), "utf8");
+  return { home, running, env, calls, project, viewCwd };
 }
 
-async function connect(launcher: string, env: Record<string, string>) {
+async function connect(launcher: string, env: Record<string, string>, cwd?: string) {
   const client = new Client({ name: "test", version: "0" });
   clients.push(client);
   const preload = pathToFileURL(resolve("test/helpers/fakeNpmPreload.mjs")).href;
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: ["--import", preload, launcher], env, stderr: "ignore" }), { timeout: 30_000 });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: ["--import", preload, launcher], env, cwd, stderr: "ignore" }), { timeout: 30_000 });
   return client;
 }
 
@@ -94,12 +99,13 @@ const version = async (client: Client) => {
 
 describe("#304: the background update", { timeout: 150_000 }, () => {
   it("#304: a launcher-started server installs a newer release, which the next start runs", async () => {
-    const { home, running, env, calls } = setup();
-    const client = await connect(resolve("dist/launch.cjs"), env);
+    const { home, running, env, calls, project, viewCwd } = setup();
+    const client = await connect(resolve("dist/launch.cjs"), env, project);
     expect((await version(client)).updates).toBe("on");
     await until(() => readPointer(home)?.version === RELEASE, UPDATE_MS, "the pointer to name the release");
     expect(readPointer(home)?.previous).toBe(running);
     expect(calls().map((c) => c[0])).toEqual(["view", "install"]);
+    expect(viewCwd()).toBe(realpathSync(home));
     expect(calls()[1]).toEqual(["install", "--prefix", join(home, "versions", `${RELEASE}.tmp`), `mcp-teams@${RELEASE}`, "--ignore-scripts", "--omit=dev", "--no-audit", "--no-fund"]);
     expect(existsSync(join(home, "versions", `${RELEASE}.tmp`))).toBe(false);
     // Neither the check nor the selftest made an extension folder (ADR 0002 decision 7).

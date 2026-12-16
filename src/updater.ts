@@ -162,10 +162,16 @@ export async function runSelftest(pkgDir: string, opts: { timeoutMs?: number; rm
   }
 }
 
-/** Runs npm's own script with this Node, never through a shell. Rejects with the end of its stderr. */
-function npm(npmCli: string, args: string[], timeoutMs: number): Promise<string> {
+/**
+ * Runs npm's own script with this Node, never through a shell. Rejects with the end of its stderr.
+ * It runs in the store, never in the folder the server was started in: npm reads the .npmrc of the
+ * project around its working folder, and a project's registry must not decide where this package
+ * comes from. The store holds no package.json, node_modules or .npmrc of its own, so the user's
+ * ~/.npmrc (registry, proxy) applies as before.
+ */
+function npm(npmCli: string, args: string[], home: string, timeoutMs: number): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(process.execPath, [npmCli, ...args], { timeout: timeoutMs, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile(process.execPath, [npmCli, ...args], { cwd: home, timeout: timeoutMs, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) reject(new Error(`npm ${args[0]} failed: ${(String(stderr).trim() || err.message).slice(-500)}`));
       else resolve(String(stdout));
     });
@@ -179,8 +185,8 @@ export const LATEST_VERSION_TIMEOUT_MS = 30_000;
  * The release npm's `latest` dist-tag names. Asked through npm, not fetch, so the user's .npmrc
  * registry and proxy apply, as they do to the install that follows.
  */
-export async function latestVersion(npmCli: string, opts: { timeoutMs?: number } = {}): Promise<string> {
-  const out = await npm(npmCli, ["view", "mcp-teams", "dist-tags.latest", "--json"], opts.timeoutMs ?? LATEST_VERSION_TIMEOUT_MS);
+export async function latestVersion(npmCli: string, home: string, opts: { timeoutMs?: number } = {}): Promise<string> {
+  const out = await npm(npmCli, ["view", "mcp-teams", "dist-tags.latest", "--json"], home, opts.timeoutMs ?? LATEST_VERSION_TIMEOUT_MS);
   let v: unknown;
   try {
     v = JSON.parse(out);
@@ -233,7 +239,7 @@ export async function installVersion(home: string, v: string, deps: { npmCli: st
     v,
     async (tmp) => {
       mkdirSync(tmp, { recursive: true });
-      await npm(deps.npmCli, ["install", "--prefix", tmp, `mcp-teams@${v}`, "--ignore-scripts", "--omit=dev", "--no-audit", "--no-fund", ...(deps.npmArgs ?? [])], INSTALL_TIMEOUT_MS);
+      await npm(deps.npmCli, ["install", "--prefix", tmp, `mcp-teams@${v}`, "--ignore-scripts", "--omit=dev", "--no-audit", "--no-fund", ...(deps.npmArgs ?? [])], home, INSTALL_TIMEOUT_MS);
     },
     deps.selftest ?? runSelftest,
   );
