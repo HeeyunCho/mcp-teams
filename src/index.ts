@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
-import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { McpServer } from "@modelcontextprotocol/server";
 import { attachSkills, loadTeamsSkills } from "./skills.js";
 import { DRAIN_MAX_WAIT_MS, ExtensionBridge } from "./bridge.js";
-import { BUILD_DIR, CONFIG_PATH, RUNNING_BUILD, SERVER_VERSION, loadConfig } from "./config.js";
+import { BUILD_DIR, CONFIG_DIR, CONFIG_PATH, RUNNING_BUILD, SERVER_VERSION, loadConfig } from "./config.js";
 import { registerTools } from "./tools.js";
 import { setup } from "./setup.js";
 import { installedVersion, PACKAGED_EXTENSION_DIR, syncExtension, writePairing } from "./extension.js";
@@ -14,14 +14,16 @@ import { hubSocketPath, msFromEnv } from "./native.js";
 import { diagnosticLog, watchState } from "./serverLog.js";
 import { restartCheck } from "./buildInfo.js";
 import { loopDelayMonitor } from "./loopDelay.js";
-import { parentOfProcess, serverEnding, watchParent, watchStdout } from "./lifecycle.js";
+import { parentOfProcess, serverEnding, takeStartPpid, watchParent, watchStdout } from "./lifecycle.js";
+import { recordOk } from "./launch.cjs";
 
 const command = process.argv[2];
 const printsOnly = ["token", "version", "--version"].includes(command);
 
 // The parent that started this server and its own parent (npm exec's AI app under npx), recorded
 // first: the AI app may exit while the server starts (#234; see watchParent below).
-const startedBy = process.ppid;
+// Under launch.cjs, the pid it read before loading this module graph (#304).
+const startedBy = takeStartPpid(process.env, process.ppid);
 const underNpx = process.env.npm_command === "exec";
 const startedUnder = printsOnly || !underNpx ? Promise.resolve(null) : parentOfProcess(startedBy);
 
@@ -144,6 +146,24 @@ const icons = [icon("icon.svg", "image/svg+xml", ["any"]), icon("icon-128.png", 
 const skills = await loadTeamsSkills();
 // serveStdio builds the server for the protocol era the AI app opens with and passes it as `era`: a
 // 2026-07-28 client also gets the skills extension, a 2025 one the same tools as before and no skills.
+// #304 (ADR 0002 decision 3): under the launcher, this version started once the server has answered
+// its client, so the launcher's starting marker becomes a good start. The first result sent, not
+// oninitialized: a 2026-07-28 client sends no initialize (mcp-newoutlook src/index.ts hooks it).
+const transport = new StdioServerTransport();
+if (process.env.TEAMS_MCP_LAUNCHED === SERVER_VERSION) {
+  const send = transport.send.bind(transport);
+  let recorded = false;
+  transport.send = async (message) => {
+    await send(message);
+    if (recorded || !("result" in message)) return;
+    recorded = true;
+    try {
+      recordOk(CONFIG_DIR, SERVER_VERSION);
+    } catch (err) {
+      toStderr(`[mcp-teams] could not record a good start: ${(err as Error).message}`);
+    }
+  };
+}
 const stdio = serveStdio(
   ({ era }) => {
     const server = new McpServer({ name: "mcp-teams", version: SERVER_VERSION, icons });
@@ -151,7 +171,7 @@ const stdio = serveStdio(
     attachSkills(server, skills, era);
     return server;
   },
-  { onerror: (err) => toStderr("[mcp-teams] stdio:", err) },
+  { transport, onerror: (err) => toStderr("[mcp-teams] stdio:", err) },
 );
 
 // server.log stays current without tool calls (#143): every minute the hub reads the Teams state,
