@@ -71,7 +71,7 @@ describe("#123: get_version and the native host's registration", () => {
     expect((await version(true)).nativeHost).toEqual({
       registered: ["Chrome"],
       nodeMissing: [node],
-      hint: `The native host starts ${node}, which no longer exists (moved by nvm or fnm?), so the browser can't start it and the extension uses the local port. Run \`npx mcp-teams setup\` again.`,
+      hint: `The native host starts ${node}, which no longer exists (moved by nvm or fnm?), so the browser can't start it and the extension uses the local port. Run \`npx -y mcp-teams@latest setup\` again.`,
     });
   });
 
@@ -91,7 +91,7 @@ describe("#123: get_version and the native host's registration", () => {
   it("#123: on, registered nowhere: says setup registers it", async () => {
     expect((await version(true)).nativeHost).toEqual({
       registered: [],
-      hint: "The native host isn't registered with any browser, so the extension uses the local port. Run `npx mcp-teams setup` to register it.",
+      hint: "The native host isn't registered with any browser, so the extension uses the local port. Run `npx -y mcp-teams@latest setup` to register it.",
     });
   });
 });

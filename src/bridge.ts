@@ -423,7 +423,7 @@ const browserName = (browser: unknown) => (typeof browser === "string" && browse
 
 /** What to do about an old extension, for a copy mcp-teams installed and for a web store copy. */
 const UPDATE_EXTENSION =
-  "Update the extension: a copy mcp-teams installed updates with reload_extension (it loads the version mcp-teams put in its folder; run `npx mcp-teams setup` if it was loaded from another folder), and one from the Chrome Web Store or Edge Add-ons updates from the store (chrome://extensions, Update).";
+  "Update the extension: a copy mcp-teams installed updates with reload_extension (it loads the version mcp-teams put in its folder; run `npx -y mcp-teams@latest setup` if it was loaded from another folder), and one from the Chrome Web Store or Edge Add-ons updates from the store (chrome://extensions, Update).";
 
 /**
  * What a call fails with when it was never sent (it waited for a turn, or was refused before it
@@ -1925,7 +1925,7 @@ export class ExtensionBridge {
         if (!joined) {
           if (onSocket) {
             // No native host there (or not ours): the TCP logic runs next. Only a refused proof is worth saying.
-            if (code === 4401) this.listenError = "The mcp-teams native host on the hub socket rejected this server's token (run `npx mcp-teams setup` again).";
+            if (code === 4401) this.listenError = "The mcp-teams native host on the hub socket rejected this server's token (run `npx -y mcp-teams@latest setup` again).";
             return resolve(false);
           }
           // An ex-hub turning this server away as it hands over (#230): not a port problem, and the
@@ -2065,7 +2065,7 @@ export class ExtensionBridge {
       const reason =
         this.role === "none"
           ? (this.listenError ?? NOT_READ.connecting)
-          : `${NOT_READ.notConnected} Open Chrome or Edge with the mcp-teams extension installed (run \`mcp-teams setup\`).`;
+          : `${NOT_READ.notConnected} Open Chrome or Edge with the mcp-teams extension installed (run \`npx -y mcp-teams@latest setup\`).`;
       throw new Error(reason);
     }
     // The browser the hub picked (none on a peer). It can close, or be replaced by its own

@@ -303,7 +303,7 @@ describe("#123: a registration whose Node has gone", () => {
     expect(await nativeHostReport({ home, platform: "darwin" })).toEqual({
       registered: ["Chrome"],
       hubMissing: [hub],
-      hint: `The native host runs ${hub}, which no longer exists (an npx cache cleared, or the copy moved), so the browser can't start it and the extension uses the local port. Run \`npx mcp-teams setup\` again.`,
+      hint: `The native host runs ${hub}, which no longer exists (an npx cache cleared, or the copy moved), so the browser can't start it and the extension uses the local port. Run \`npx -y mcp-teams@latest setup\` again.`,
     });
   });
 
@@ -357,7 +357,7 @@ describe("#123: a registration whose Node has gone", () => {
     const report = (await nativeHostReport({ home, platform: "win32", env: winEnv(), regQuery: registry.regQuery }));
     expect(report).toMatchObject({ registered: ["Chrome"], keyMissing: ["Edge"] });
     expect(report.hint).toContain("Edge has no registry key for the native host (installed after setup?)");
-    expect(report.hint).toContain("Run `npx mcp-teams setup` again.");
+    expect(report.hint).toContain("Run `npx -y mcp-teams@latest setup` again.");
     // A key naming another file counts as missing too.
     registry.keys.set(CHROME_KEY, "C:\\elsewhere\\com.mcp_teams.hub.json");
     expect((await nativeHostReport({ home, platform: "win32", env: winEnv(), regQuery: registry.regQuery })).keyMissing).toEqual(["Chrome", "Edge"]);
