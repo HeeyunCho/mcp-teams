@@ -24,7 +24,7 @@ vi.mock("../src/extension.js", async (original) => ({
 }));
 vi.mock("../src/config.js", async (original) => ({
   ...(await original<typeof import("../src/config.js")>()),
-  loadConfig: () => ({ token: "fake-token" }),
+  loadConfig: () => ({ token: "fake-token", nativeHost: false }),
 }));
 
 // A fictional web store id (32 letters a–p).

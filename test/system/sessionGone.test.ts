@@ -35,7 +35,7 @@ afterEach(() => {
 function home() {
   const dir = mkdtempSync(join(tmpdir(), "mt-gone-"));
   dirs.push(dir);
-  writeFileSync(join(dir, "config.json"), JSON.stringify({ token: "tok", port: 0 }));
+  writeFileSync(join(dir, "config.json"), JSON.stringify({ token: "tok", port: 0, nativeHost: false }));
   const log = join(dir, "server.log");
   const exit = () => (existsSync(log) ? (readFileSync(log, "utf8").split("\n").find((l) => / exit /.test(l)) ?? null) : null);
   // Not under npx unless a test says so: running the tests through npx or npm sets npm_command.

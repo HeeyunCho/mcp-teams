@@ -36,7 +36,7 @@ afterEach(async () => {
 /** A config folder whose port is 0: the hub listens on a free port and keeps it. */
 function home(extraEnv: Record<string, string> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "mcp-teams-drain-"));
-  writeFileSync(join(dir, "config.json"), JSON.stringify({ token: "tok", port: 0 }));
+  writeFileSync(join(dir, "config.json"), JSON.stringify({ token: "tok", port: 0, nativeHost: false }));
   return { ...process.env, TEAMS_MCP_HOME: dir, ...extraEnv } as Record<string, string>;
 }
 
