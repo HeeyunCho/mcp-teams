@@ -29,6 +29,9 @@ export function readBuildInfo(dir: string): BuildInfo {
 /** Whether the build on disk differs from the running one, and if so, which it is (as get_version shows it). */
 export type RestartState = { restartNeeded: false } | { restartNeeded: true; onDisk: { version: string; build: string } };
 
+/** Whether two builds are not the same one: their ids or their versions differ. */
+export const differs = (a: BuildInfo, b: BuildInfo): boolean => a.buildId !== b.buildId || a.version !== b.version;
+
 /** The line added to every tool error while a restart is needed; null when none is. */
 export function restartHint(running: BuildInfo, state: RestartState): string | null {
   if (!state.restartNeeded) return null;
@@ -53,7 +56,7 @@ export function restartCheck(running: BuildInfo, dir: string, now: () => number 
     } catch {
       return { restartNeeded: false };
     }
-    return onDisk.buildId && (onDisk.buildId !== running.buildId || onDisk.version !== running.version)
+    return onDisk.buildId && differs(running, onDisk)
       ? { restartNeeded: true, onDisk: { version: onDisk.version, build: onDisk.buildId } }
       : { restartNeeded: false };
   };
