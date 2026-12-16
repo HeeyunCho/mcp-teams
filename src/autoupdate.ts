@@ -88,6 +88,8 @@ export async function checkForUpdate(
     // A release set aside (it failed to start, or was rolled back from) waits for a newer one.
     if (compareVersions(latest, newest) > 0 && !isBad(home, latest)) {
       if (!isValidVersion(home, latest)) await (deps.installVersion ?? installVersion)(home, latest, { npmCli: deps.npmCli });
+      // Not once abandoned: the lock is released, and the store may be another server's by now.
+      if (updateAbandoned()) return "abandoned";
       // Clears the bad marks too, when latest is newer than all of them (as switchTo does).
       await (deps.switchTo ?? switchToAsync)(home, latest);
       // Never this server's own version: once another session has switched, it can be older than

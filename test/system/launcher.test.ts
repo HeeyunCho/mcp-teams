@@ -400,8 +400,8 @@ describe("#304: health through the launcher", { timeout: 90_000 }, () => {
  * One server reaching the update check: once loaded it prints R and waits for a time on
  * stdin (sent when all of them are ready, so that all of them call at the same moment however
  * long each took to start), takes the lock of the built launcher, prints 1 if it got it, and
- * holds it a while: on Windows a lock whose owner has exited is free again, so the winner must
- * outlast a taker that the loaded machine lets call late.
+ * stays until the test ends it: on Windows a lock whose owner has exited is free again, so the
+ * winner must still be there when the others call, however late a loaded machine lets them.
  */
 const LOCK_TAKER = `
 const [launcher, home] = process.argv.slice(2);
@@ -411,7 +411,7 @@ let go = "";
 for await (const d of process.stdin) go += d;
 while (Date.now() < Number(go)) {}
 process.stdout.write(acquireLock(home) ? "1" : "0");
-setTimeout(() => {}, 2_000);
+setInterval(() => {}, 1_000);
 `;
 
 // 8 rounds of 3 node starts: seconds each on a loaded machine, over 2 min seen at 100% CPU (mcp-newoutlook #159).
@@ -434,7 +434,11 @@ describe("#304: acquireLock across processes", { timeout: 300_000 }, () => {
           p.stdout.on("data", (d) => (out += d).startsWith("R") && resolve());
           p.on("exit", (code) => reject(new Error(`lock taker exited (code ${code}) before it loaded`)));
         });
-        const result = new Promise<string>((resolve) => p.on("exit", () => resolve(out.slice(1))));
+        // R and the answer; a taker that exits without one answers with nothing.
+        const result = new Promise<string>((resolve) => {
+          p.stdout.on("data", () => out.length > 1 && resolve(out.slice(1)));
+          p.on("exit", () => resolve(out.slice(1)));
+        });
         return { p, ready, result };
       });
       // A loaded machine can take seconds to start them; they are told when to go only once
@@ -446,6 +450,7 @@ describe("#304: acquireLock across processes", { timeout: 300_000 }, () => {
       const go = String(Date.now() + 500);
       for (const t of takers) t.p.stdin.end(go);
       const outs = await Promise.all(takers.map((t) => t.result));
+      for (const t of takers) t.p.kill();
       holders.push(outs.filter((o) => o === "1").length);
     }
     expect(holders).toEqual(Array(8).fill(1));
