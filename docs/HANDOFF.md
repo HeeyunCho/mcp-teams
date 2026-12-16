@@ -1,5 +1,29 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-16, Mac, later: #399 and #397 closed; 0.4.0 released and verified on the Mac; #123's Windows check open; #304 in drafts)
+
+`main` = `351a515` (`chore(release): v0.4.0`) plus docs. The last release is **0.4.0** with extension **1.10.3**. This section supersedes the "Next" list of the section below.
+
+**Closed:** #399 (flake loop run 49854547652 on `22fa78a`: 50 / 50 on Node 20 and 24) and #397 (duplicate of #399).
+
+**#408 merged as `92de946`** (#123 PR 5: `nativeHost` on by default, `"nativeHost": false` opts out; the host switches to a new build by itself) and **0.4.0 released before the Windows check**, on the maintainer's instruction. **#123 stays open** for that check; its comments list the review leftovers.
+
+**Mac:** `npm i -g mcp-teams@0.4.0 --prefer-online` (build `35a9b42360b8`). The running 0.3.127 host has no switch code and did not hand over; `reload_extension` restarted it. After that `get_version` showed server and hub 0.4.0, `transport: "native"`, host registered for Chrome and Edge, chat session captured; `hub.log` had `pid=464 host version=0.4.0 role=serving`. The first `get_version` before the reload timed out, and the server's status call to the old host was aborted after 60 s (cause not found). The version switch itself can first be seen live at the next release.
+
+**#384** (Hub PC, bridge waiting for extension): cause not known; waiting on the Hub PC's logs. Now `ready-for-human`.
+
+**#304** (versioned launcher, 0.5.0), five slices, both drafts, neither merged (merged slices would ship with the next release):
+- **#409** (slice 1: store, `current` pointer, `launch.cjs` start path), base `main`, reviewed, its two should-fix items fixed.
+- **#410** (slice 2: updater, autoupdate, selftest), stacked on #409, not yet reviewed. Its builder reports a launcher test race in slice 1's test (unconfirmed; see the PR).
+- Left: rollback; one "what would my entry start now" function; setup moving the apps and the host to `launch.cjs` (the `feat!:`). Outlook source pinned at `91ddcfb`.
+
+**Waiting on the maintainer:**
+- [ ] Windows PC: `git pull`, `npm run build`, `setup`; Chrome and Edge start the host, `get_version` shows `native`, the permission warning appears (#123).
+- [ ] Hub PC `server.log` around 2026-12-15 11:00–12:00 UTC and which browser ran the extension; then update it (#384).
+- [ ] The Chrome Web Store review result.
+- [ ] `pairing.json` for sideloaded copies: keep (current) or retire.
+- [ ] May setup move this Mac's Claude entries to `launch.cjs` for 0.5.0? (So far: answer **n**.)
+
 ## Resume here (session of 2026-12-16, Mac: #405 and #398 merged; the flake loop passed the subreaper test, the npm exec test failed; #399 open)
 
 `main` = `22fa78a` (Merge #406) plus docs. The last release is still **0.3.127** with extension **1.10.3**. This section updates the "Next" list of the section below.
