@@ -833,9 +833,26 @@ describe("#123: the native host moves to another build", { timeout: 30_000 }, ()
     expect(relaying.exitCode).toBeUndefined();
     expect(relaying.received.filter((m) => m.type === "cancel")).toEqual([]);
 
-    click({ sent: true });
-    await expect(send).resolves.toEqual({ sent: true });
+    // Over the 64 KB a relaying host parses: it must still see the send as answered.
+    const answer = { sent: true, note: "x".repeat(100_000) };
+    click(answer);
+    await expect(send).resolves.toEqual(answer);
     expect(await relaying.exited).toBe(0);
     expect(first.exitCode).toBeUndefined();
+  });
+
+  it("#123: a relaying host doesn't wait for ever for a send its extension never answers: its time limit ends the wait", async () => {
+    h = await nativeHarness();
+    const b = build();
+    const first = await h.host({ env: env() });
+    const relaying = await h.host({ ...sendable, instance: "profile-2", browser: "Edge", hub: b.hub, env: env({ TEAMS_MCP_HUB_IDLE_LIMIT_MS: "500", TEAMS_MCP_HUB_DRAIN_MS: "300" }), silentFor: ["requestSend"] });
+    first.disconnect();
+    const server = await h.server();
+    await until(() => server.connected && server.extensions.length === 1, 8_000, "the relayed extension alone");
+    const send = expect(server.call("requestSend", SEND, 3_000)).rejects.toThrow(/timed out/);
+    await until(() => relaying.requests().some((r) => r.method === "requestSend"), 5_000, "the send window");
+    b.write({ buildId: "0000000000ff" });
+    await send;
+    expect(await relaying.exited).toBe(0);
   });
 });

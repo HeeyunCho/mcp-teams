@@ -108,11 +108,40 @@ const checkSoon = () => setImmediate(() => checker?.check());
 /**
  * The requests a relaying host passed to its extension that aren't answered yet, by id: what it
  * must not close (a send's confirmation window) or cut short. Kept when it moves to another
- * holder, or becomes the serving host, as the extension still has them.
+ * holder, or becomes the serving host, as the extension still has them. `end`: until when each is
+ * waited for. That is its deadline, when the extension withdraws it itself (and closes a send's
+ * window); a send has the bridge's cancel grace more, for a click just before.
  */
 const relayed = new Map<string, { send: boolean; end: number }>();
-const relayedIdle = () => ![...relayed.values()].some((r) => r.send || r.end > Date.now());
-const relayedSend = () => [...relayed.values()].some((r) => r.send);
+/** Whether a relayed request (only a send, with `sends`) is still waited for. */
+function relayedOpen(sends = false): boolean {
+  const now = Date.now();
+  for (const [id, r] of relayed) if (r.end <= now) relayed.delete(id);
+  return [...relayed.values()].some((r) => r.send || !sends);
+}
+
+/**
+ * Forgets the relayed request a frame of the extension's answers. A large frame isn't parsed for
+ * it: only an answer is that large here, and its id is at one end of the text.
+ */
+function noteAnswer(frame: Buffer) {
+  if (!relayed.size) return;
+  const msg = messageOf(frame);
+  if (msg) return void (msg.type === "response" && relayed.delete(msg.id));
+  const ends = frame.toString("latin1", 0, 256) + frame.toString("latin1", Math.max(0, frame.length - 256));
+  for (const id of relayed.keys()) if (ends.includes(`"id":"${id}"`)) relayed.delete(id);
+}
+
+/**
+ * A request of the holder's, from the start and end of its text (the bridge writes type, id and
+ * method first, and the deadline last), so a large one isn't parsed here; undefined for anything else.
+ */
+function requestOf(text: string): { id: string; method: string; deadline: number } | undefined {
+  const head = /^\{"type":"request","id":"([\w-]+)","method":"(\w+)"/.exec(text.slice(0, 256));
+  if (!head) return undefined;
+  const deadline = /"deadline":(\d+)(?:,"turn":true)?\}$/.exec(text.slice(-64));
+  return { id: head[1], method: head[2], deadline: Number(deadline?.[1] ?? 0) };
+}
 
 function startSwitch() {
   checker ??= versionSwitch({
@@ -187,14 +216,7 @@ const decoder = new FrameDecoder(
     const type = typeOf(frame);
     if (type === "hello") [hello, profile] = [frame, undefined];
     else if (type === "profile") profile = frame;
-    if (relayed.size) {
-      try {
-        const msg = messageOf(frame) ?? JSON.parse(frame.toString("utf8"));
-        if (msg?.type === "response") relayed.delete(msg.id);
-      } catch {
-        // not JSON: no answer
-      }
-    }
+    noteAnswer(frame);
     sink(frame);
   },
   MAX_FROM_EXTENSION_BYTES,
@@ -259,7 +281,7 @@ async function becomeHost(replay: Buffer[]): Promise<boolean> {
   }
   log("host", { version: SERVER_VERSION, role: "serving" });
   current = {
-    idle: () => bridge.idle && relayedIdle(),
+    idle: () => bridge.idle && !relayedOpen(),
     newerHost: () => bridge.relayingHostVersions.find((v) => isNewer(v, SERVER_VERSION)),
     handOver: () => bridge.handOver(DRAIN_MS),
   };
@@ -334,8 +356,8 @@ function relay(pending: Buffer[], relayedBefore: boolean): Promise<number> {
       const sleep = () => new Promise((r) => setTimeout(r, 25));
       const serving = () => ws.readyState === WebSocket.OPEN;
       const end = Date.now() + DRAIN_MS;
-      while (!relayedIdle() && Date.now() < end && serving()) await sleep();
-      while (relayedSend() && serving()) await sleep();
+      while (relayedOpen() && Date.now() < end && serving()) await sleep();
+      while (relayedOpen(true) && serving()) await sleep();
       if (!serving()) return;
       // Closed before the exit, so the holder has what was sent (at most a second more).
       const closed = new Promise((r) => (ws.on("close", r), setTimeout(r, 1_000)));
@@ -344,15 +366,12 @@ function relay(pending: Buffer[], relayedBefore: boolean): Promise<number> {
     };
     /** A message from the proven holder, for the extension. */
     const toExtension = (text: string) => {
-      let msg: any;
-      try {
-        msg = JSON.parse(text);
-      } catch {
-        msg = undefined;
-      }
-      if (msg?.type === "request" && typeof msg.id === "string") {
-        if (draining) return ws.send(JSON.stringify({ type: "response", id: msg.id, ok: false, error: NOT_SENT.switching }));
-        relayed.set(msg.id, { send: msg.method === "requestSend", end: Number(msg.deadline) || Date.now() + (Number(msg.timeoutMs) || 0) });
+      const request = requestOf(text);
+      if (request) {
+        const { id, method, deadline } = request;
+        if (draining) return ws.send(JSON.stringify({ type: "response", id, ok: false, error: NOT_SENT.switching }));
+        const send = method === "requestSend";
+        relayed.set(id, { send, end: deadline + (send ? DEFAULT_BRIDGE_OPTIONS.cancelGraceMs : 0) });
       }
       port.send(text);
     };
@@ -425,7 +444,7 @@ function relay(pending: Buffer[], relayedBefore: boolean): Promise<number> {
       const forExtension = { ...welcome, ...(typeof extensionNonce === "string" ? { proof: proof(config.token, proofRole("server", "native"), extensionNonce) } : {}), pairing: { token: config.token } };
       port.send(JSON.stringify(forExtension));
       // Relaying: the build on disk still decides when this host makes way (not a newer host: that is the holder's to see).
-      current = { idle: relayedIdle, handOver: drain };
+      current = { idle: () => !relayedOpen(), handOver: drain };
       startSwitch();
       for (const f of waiting.splice(0)) if (!isHello(f)) forward(f);
     });
