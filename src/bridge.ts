@@ -128,8 +128,8 @@ export interface Capabilities {
 /**
  * Protocol features this server supports, sent in welcome, peer-hello and peer-welcome.
  * - "checksSend": as the hub, it checks the browser it picks for a send (#22).
- * The native host adds "native" (NativeHostOptions.features, #123). Reserved, declared once it
- * ships (ADR 0001): "hostSwitch" (the hub can hand over to a newer build).
+ * The native host adds "native" and "hostSwitch" (it can hand over to another build,
+ * ADR 0001) through NativeHostOptions.features (#123).
  */
 export const SERVER_FEATURES: readonly string[] = Object.freeze(["checksSend"]);
 
@@ -905,6 +905,7 @@ export class ExtensionBridge {
   private hostWatch?: NodeJS.Timeout; // a server on TCP with a hubSocket: checks it for the host
   private checkingHost = false;
   private sockets = new Map<BridgeSocket, ExtensionInfo>(); // hub: the extensions
+  private relayVersions = new WeakMap<BridgeSocket, string>(); // the native host: what each relaying host runs (#123)
   private preferred?: BridgeSocket; // hub: the extension that last answered a call
   private hub?: BridgeSocket; // peer: the hub
   private peers = new Set<BridgeSocket>();
@@ -1458,6 +1459,8 @@ export class ExtensionBridge {
       }
     }
     this.sockets.set(ws, info);
+    // Only a relaying host says hello on the socket (servers say peer-hello), and names its version.
+    if (via === "socket" && typeof msg.host?.version === "string") this.relayVersions.set(ws, msg.host.version);
     this.accepted.add(ws);
     // Every connect, also a reconnect that leaves the count as it was; the version for skew (#96, #111).
     // #349: how its worker started (fresh: a reload, install, update or browser start; restart: a worker restart); only these two words.
@@ -2323,6 +2326,11 @@ export class ExtensionBridge {
 
   private get refusedWhileDraining() {
     return this.switching ? NOT_SENT.switching : NOT_SENT.hubClosing;
+  }
+
+  /** The native host: the versions of the relaying hosts connected to it (hosts before #123's PR 5 say none). */
+  get relayingHostVersions(): string[] {
+    return [...this.sockets.keys()].flatMap((s) => this.relayVersions.get(s) ?? []);
   }
 
   /** Hub: nothing accepted is unanswered, and the extension runs nothing for a peer that left. */

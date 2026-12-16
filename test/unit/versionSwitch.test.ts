@@ -75,7 +75,7 @@ describe("#123: the version switch", () => {
     const older = setup();
     older.write("000000000000", "0.3.0");
     older.clock.advance(70 * SEC);
-    expect(older.handOvers.map((h) => h.why.build)).toEqual(["000000000000"]);
+    expect(older.handOvers.map((h) => "build" in h.why && h.why.build)).toEqual(["000000000000"]);
     const same = setup();
     same.write(RUNNING.buildId, "0.4.1");
     same.clock.advance(70 * SEC);
@@ -91,7 +91,7 @@ describe("#123: the version switch", () => {
     clock.advance(2 * SEC); // the first one's 10 s: the check finds the next one instead
     expect(handOvers).toEqual([]);
     clock.advance(10 * SEC);
-    expect(handOvers.map((h) => h.why.build)).toEqual(["cccccccccccc"]);
+    expect(handOvers.map((h) => "build" in h.why && h.why.build)).toEqual(["cccccccccccc"]);
   });
 
   it("#123: a half-written or missing build.json is never handed over to", () => {
@@ -141,7 +141,7 @@ describe("#123: the version switch", () => {
     rebuilt.clock.advance(9 * MIN);
     rebuilt.write("cccccccccccc");
     rebuilt.clock.advance(90 * SEC);
-    expect(rebuilt.handOvers.map((h) => h.why.build)).toEqual(["cccccccccccc"]);
+    expect(rebuilt.handOvers.map((h) => "build" in h.why && h.why.build)).toEqual(["cccccccccccc"]);
 
     const reverted = setup();
     reverted.state.idle = false;
