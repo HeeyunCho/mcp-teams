@@ -1,5 +1,5 @@
 /**
- * `mcp-teams setup`: everything installation needs, in one command that can be run
+ * `npx -y mcp-teams@latest setup`: everything installation needs, in one command that can be run
  * again at any time. It registers the server with the local AI apps (after asking),
  * installs the extension folder, walks the user through the one manual step per browser
  * (Load unpacked) and waits until Teams answers.
@@ -53,7 +53,7 @@ const powershellNote = (line: string) => (line.startsWith("& ") ? " (PowerShell;
 export const NPX_COMMAND: ServerCommand = { command: "npx", args: ["-y", "mcp-teams@latest"] };
 
 /**
- * How AI apps start this server. Installed from npm (`npx mcp-teams setup`, or a
+ * How AI apps start this server. Installed from npm (`npx -y mcp-teams@latest setup`, or a
  * global install): through npx, so every start gets the latest release. A clone (a
  * developer copy): this Node and this copy.
  */
@@ -405,8 +405,8 @@ export function describeNativeHost({ installed, failed = [], missingHub, nonAsci
 
 /**
  * Registers the native host (ADR 0001) with the browsers found, so the extension can reach the hub
- * without the TCP port, which stays as the fallback. Only with "nativeHost": true (#123; PR 5
- * turns it on by default): off, setup leaves native messaging alone.
+ * without the TCP port, which stays as the fallback. On by default (#123); with
+ * "nativeHost": false, setup leaves native messaging alone.
  */
 function registerNativeHost(options: NativeHostOptions) {
   const said = describeNativeHost(installNativeHost(options), options.node);

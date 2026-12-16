@@ -4,9 +4,9 @@
 // temporary folder (a named pipe named after it on Windows).
 // Ported from mcp-newoutlook test/helpers/nativeHost.ts (commit ace7f02).
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { DEFAULT_BRIDGE_OPTIONS, ExtensionBridge, type BridgeOptions } from "../../src/bridge.js";
 import { SIDELOADED_ORIGIN } from "../../src/extension.js";
 import { FAST, TOKEN, type Handler, type Request } from "./bridgeHarness.js";
@@ -37,6 +37,8 @@ export interface NativeExtensionOptions {
   lingerMs?: number;
   /** Don't send hello (to look at a host before the extension says anything). */
   noHello?: boolean;
+  /** The dist/hub.js to run (default: this checkout's; a copy from copyBuild for the version switch). */
+  hub?: string;
   /** The nonce its hello carries, as the real extension's does, for the welcome's proof (left out: none). */
   nonce?: string;
   /** Env on top of the harness's. */
@@ -97,7 +99,7 @@ export function nativeExtension(home: string, socket: string, opts: NativeExtens
     version = "0.3.56",
     lingerMs = 30_000,
   } = opts;
-  const child: ChildProcessWithoutNullStreams = spawn(process.execPath, [HUB_JS, origin, ...(opts.args ?? [])], {
+  const child: ChildProcessWithoutNullStreams = spawn(process.execPath, [opts.hub ?? HUB_JS, origin, ...(opts.args ?? [])], {
     env: {
       ...process.env,
       TEAMS_MCP_HOME: home,
@@ -198,6 +200,31 @@ export function nativeExtension(home: string, socket: string, opts: NativeExtens
 }
 
 export type NativeExtension = ReturnType<typeof nativeExtension>;
+
+/**
+ * A copy of the built server in a temporary folder, whose dist/build.json a test may rewrite (#123,
+ * the version switch): a host started from it runs what build.json said then. Its dependencies
+ * are this checkout's (a link to node_modules; a junction on Windows).
+ */
+export function copyBuild() {
+  const root = mkdtempSync(join(tmpdir(), "mt-build-"));
+  cpSync("dist", join(root, "dist"), { recursive: true });
+  cpSync("package.json", join(root, "package.json"));
+  symlinkSync(resolve("node_modules"), join(root, "node_modules"), "junction");
+  const file = join(root, "dist", "build.json");
+  const built: { version: string; buildId: string } = JSON.parse(readFileSync(file, "utf8"));
+  return {
+    hub: join(root, "dist", "hub.js"),
+    built,
+    /** What `npm run build` of another checkout state (or a rollback) would leave in build.json. */
+    write: (info: { version?: string; buildId?: string }) => writeFileSync(file, JSON.stringify({ ...built, ...info })),
+    // The link first, so removing the folder can't reach into node_modules.
+    cleanup: () => {
+      rmSync(join(root, "node_modules"), { force: true });
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
+}
 
 /**
  * A temporary home (config.json with the pairing token, port 0 and the native host on; the hub

@@ -343,7 +343,7 @@ export async function nativeHostReport(o: ReadOptions = {}): Promise<NativeHostR
   const hosts = await registeredHosts(o);
   const registered = hosts.filter((h) => !h.keyMissing).map((h) => h.browser);
   if (!hosts.length) {
-    return { registered, hint: "The native host isn't registered with any browser, so the extension uses the local port. Run `npx mcp-teams setup` to register it." };
+    return { registered, hint: "The native host isn't registered with any browser, so the extension uses the local port. Run `npx -y mcp-teams@latest setup` to register it." };
   }
   const nodeMissing = gonePaths(hosts, (h) => [h.node, h.nodeExists]);
   const hubMissing = gonePaths(hosts, (h) => [h.hub, h.hubExists]);
@@ -359,7 +359,7 @@ export async function nativeHostReport(o: ReadOptions = {}): Promise<NativeHostR
     ...(nodeMissing.length ? { nodeMissing } : {}),
     ...(hubMissing.length ? { hubMissing } : {}),
     ...(keyMissing.length ? { keyMissing } : {}),
-    hint: `${why.join("; ")}, so the browser can't start it and the extension uses the local port. Run \`npx mcp-teams setup\` again.`,
+    hint: `${why.join("; ")}, so the browser can't start it and the extension uses the local port. Run \`npx -y mcp-teams@latest setup\` again.`,
   };
 }
 

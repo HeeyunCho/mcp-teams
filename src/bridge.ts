@@ -128,8 +128,8 @@ export interface Capabilities {
 /**
  * Protocol features this server supports, sent in welcome, peer-hello and peer-welcome.
  * - "checksSend": as the hub, it checks the browser it picks for a send (#22).
- * The native host adds "native" (NativeHostOptions.features, #123). Reserved, declared once it
- * ships (ADR 0001): "hostSwitch" (the hub can hand over to a newer build).
+ * The native host adds "native" and "hostSwitch" (it can hand over to another build,
+ * ADR 0001) through NativeHostOptions.features (#123).
  */
 export const SERVER_FEATURES: readonly string[] = Object.freeze(["checksSend"]);
 
@@ -164,6 +164,8 @@ interface Pending {
   socket?: BridgeSocket;
   /** Hub: the turn a queued call holds, given back while it waits out a throttle. */
   turn?: Turn;
+  /** A requestSend: it may have a confirmation window open, which a version switch never closes (#123). */
+  window?: boolean;
 }
 
 /** Hub: a queued call's turn on an extension. */
@@ -421,7 +423,7 @@ const browserName = (browser: unknown) => (typeof browser === "string" && browse
 
 /** What to do about an old extension, for a copy mcp-teams installed and for a web store copy. */
 const UPDATE_EXTENSION =
-  "Update the extension: a copy mcp-teams installed updates with reload_extension (it loads the version mcp-teams put in its folder; run `npx mcp-teams setup` if it was loaded from another folder), and one from the Chrome Web Store or Edge Add-ons updates from the store (chrome://extensions, Update).";
+  "Update the extension: a copy mcp-teams installed updates with reload_extension (it loads the version mcp-teams put in its folder; run `npx -y mcp-teams@latest setup` if it was loaded from another folder), and one from the Chrome Web Store or Edge Add-ons updates from the store (chrome://extensions, Update).";
 
 /**
  * What a call fails with when it was never sent (it waited for a turn, or was refused before it
@@ -443,6 +445,8 @@ export const NOT_SENT = Object.freeze({
    * way to a hub that said it had answered everything it accepted (its {type:"drained"} note).
    */
   hubClosing: "The mcp-teams hub is closing (the AI session that ran it ended); this call was not sent. Try again in a few seconds.",
+  /** A call that reaches the native host while it drains to move to a new version (#123). */
+  switching: "mcp-teams is moving to a new version; this call was not sent. Try again in a few seconds.",
   /**
    * A send on an extension that can't close its confirmation window when the send is withdrawn.
    * `browser`: the one it runs in (ExtensionInfo.browser), named when the extension said it.
@@ -901,6 +905,7 @@ export class ExtensionBridge {
   private hostWatch?: NodeJS.Timeout; // a server on TCP with a hubSocket: checks it for the host
   private checkingHost = false;
   private sockets = new Map<BridgeSocket, ExtensionInfo>(); // hub: the extensions
+  private relayVersions = new WeakMap<BridgeSocket, string>(); // the native host: what each relaying host runs (#123)
   private preferred?: BridgeSocket; // hub: the extension that last answered a call
   private hub?: BridgeSocket; // peer: the hub
   private peers = new Set<BridgeSocket>();
@@ -922,6 +927,9 @@ export class ExtensionBridge {
   private steppingDown = false;
   /** Hub: its session ended and it drains before closing (#112); it starts no new call. */
   private draining = false;
+  /** Hub: draining for a version switch (handOver), and past its bound: nothing more is sent. */
+  private switching = false;
+  private switchDue = false;
   /** Hub: calls being run (from run() until they settle), the hub's own and its peers'. */
   private active = 0;
   private alive = new WeakSet<BridgeSocket>(); // hub: extensions and peers that answered the last ping
@@ -1451,6 +1459,8 @@ export class ExtensionBridge {
       }
     }
     this.sockets.set(ws, info);
+    // Only a relaying host says hello on the socket (servers say peer-hello), and names its version.
+    if (via === "socket" && typeof msg.host?.version === "string") this.relayVersions.set(ws, msg.host.version);
     this.accepted.add(ws);
     // Every connect, also a reconnect that leaves the count as it was; the version for skew (#96, #111).
     // #349: how its worker started (fresh: a reload, install, update or browser start; restart: a worker restart); only these two words.
@@ -1661,7 +1671,7 @@ export class ExtensionBridge {
       }
     };
     // Draining (#112): never run, so the peer may say it was not sent.
-    if (this.draining) return reply({ ok: false, error: NOT_SENT.hubClosing });
+    if (this.draining) return reply({ ok: false, error: this.refusedWhileDraining });
     let calls = this.peerCalls.get(ws);
     if (!calls) this.peerCalls.set(ws, (calls = new Map()));
     const ac = new AbortController();
@@ -1915,7 +1925,7 @@ export class ExtensionBridge {
         if (!joined) {
           if (onSocket) {
             // No native host there (or not ours): the TCP logic runs next. Only a refused proof is worth saying.
-            if (code === 4401) this.listenError = "The mcp-teams native host on the hub socket rejected this server's token (run `npx mcp-teams setup` again).";
+            if (code === 4401) this.listenError = "The mcp-teams native host on the hub socket rejected this server's token (run `npx -y mcp-teams@latest setup` again).";
             return resolve(false);
           }
           // An ex-hub turning this server away as it hands over (#230): not a port problem, and the
@@ -2027,7 +2037,7 @@ export class ExtensionBridge {
   /** A call from `session` (null: this server's own, else the peer it came from). */
   private async run<T>(session: BridgeSocket | null, method: string, params: unknown = {}, timeoutMs = 60_000, signal?: AbortSignal, deadline?: number): Promise<T> {
     // A hub that drains before it closes starts no new call (#112), its own session's included.
-    if (this.draining) throw new Error(NOT_SENT.hubClosing);
+    if (this.draining) throw new Error(this.refusedWhileDraining);
     const counted = this.role === "hub";
     if (counted) this.active++;
     try {
@@ -2055,7 +2065,7 @@ export class ExtensionBridge {
       const reason =
         this.role === "none"
           ? (this.listenError ?? NOT_READ.connecting)
-          : `${NOT_READ.notConnected} Open Chrome or Edge with the mcp-teams extension installed (run \`mcp-teams setup\`).`;
+          : `${NOT_READ.notConnected} Open Chrome or Edge with the mcp-teams extension installed (run \`npx -y mcp-teams@latest setup\`).`;
       throw new Error(reason);
     }
     // The browser the hub picked (none on a peer). It can close, or be replaced by its own
@@ -2095,6 +2105,7 @@ export class ExtensionBridge {
       const turn: Turn = { queue: await this.takeTurn(target, session, end, signal), session, end, held: true };
       try {
         if (signal?.aborted) throw new Error(NOT_SENT.cancelled);
+        if (this.switchDue) throw new Error(NOT_SENT.switching);
         // A turn that came at (or after) the call's time limit: sending now would only wait 0 ms
         // and report a lost call for a request nobody waited for (#188).
         if (end <= Date.now()) throw new Error(NOT_SENT.waitedOut(turn.queue.max));
@@ -2108,6 +2119,7 @@ export class ExtensionBridge {
         else if (turn.held) turn.queue.release(session);
       }
     } else {
+      if (this.switchDue) throw new Error(NOT_SENT.switching);
       result = await this.send<T>(target, method, params, timeoutMs, signal, deadline);
     }
     // A list call sent elsewhere for its Teams tab doesn't move the other calls with it.
@@ -2211,6 +2223,7 @@ export class ExtensionBridge {
         reject: (e) => (done(), reject(e)),
         timer,
         grace: POSTS.has(method),
+        window: method === "requestSend",
         socket: this.role === "hub" ? target : undefined,
         turn,
       });
@@ -2309,6 +2322,45 @@ export class ExtensionBridge {
       p.reject(new Error(reason));
       this.pending.delete(id);
     }
+  }
+
+  private get refusedWhileDraining() {
+    return this.switching ? NOT_SENT.switching : NOT_SENT.hubClosing;
+  }
+
+  /** The native host: the versions of the relaying hosts connected to it (hosts before #123's PR 5 say none). */
+  get relayingHostVersions(): string[] {
+    return [...this.sockets.keys()].flatMap((s) => this.relayVersions.get(s) ?? []);
+  }
+
+  /** Hub: nothing accepted is unanswered, and the extension runs nothing for a peer that left. */
+  get idle(): boolean {
+    return !this.busy && !this.keptTurns.size;
+  }
+
+  /**
+   * The native host drains to move to a new version (#123 decision 13): new calls get "try again",
+   * calls in flight have maxWaitMs, and what still runs then is cancelled. A send is different: its
+   * confirmation window is always waited for, never closed (its own time limit still applies). Then
+   * the bridge closes, as drainAndClose does.
+   */
+  async handOver(maxWaitMs = DRAIN_MAX_WAIT_MS) {
+    if (this.closed) return;
+    this.draining = this.switching = true;
+    const sleep = () => new Promise((r) => setTimeout(r, 25));
+    const serving = () => !this.closed && this.role === "hub";
+    const end = Date.now() + maxWaitMs;
+    while (!this.idle && Date.now() < end && serving()) await sleep();
+    if (!this.idle && serving()) {
+      this.switchDue = true;
+      for (const [id, p] of this.pending) {
+        if (!p.window && p.socket) this.withdraw(id, p.socket, new Error(LOST_CALL.updated));
+      }
+      // At least one tick, so the calls just cancelled are answered to their peers.
+      do await sleep();
+      while ([...this.pending.values()].some((p) => p.window) && serving());
+    }
+    await this.drainAndClose(0);
   }
 
   /**

@@ -64,7 +64,7 @@ describe("#143: many processes appending to one log", () => {
 describe("#143: a real server's server.log", () => {
   it("records start, role, the extension coming and going, the Teams state, a failed call and the exit, with no message text", async () => {
     const home = tempDir();
-    writeFileSync(join(home, "config.json"), JSON.stringify({ token: "tok", port: 0 }));
+    writeFileSync(join(home, "config.json"), JSON.stringify({ token: "tok", port: 0, nativeHost: false }));
     const client = new Client({ name: "test", version: "0" });
     const transport = new StdioClientTransport({
       command: process.execPath,
@@ -115,7 +115,7 @@ describe("#143: a real server's server.log", () => {
 
   it("logs the Teams state going stale as the hub, with no tool call at all (the 2026-11-11 night)", async () => {
     const home = tempDir();
-    writeFileSync(join(home, "config.json"), JSON.stringify({ token: "tok", port: 0 }));
+    writeFileSync(join(home, "config.json"), JSON.stringify({ token: "tok", port: 0, nativeHost: false }));
     const client = new Client({ name: "test", version: "0" });
     await client.connect(
       new StdioClientTransport({
@@ -166,7 +166,7 @@ describe("#143: a real server's server.log", () => {
   // to the closed stderr, which threw again: thousands of lines until the drain bound ended it.
   it("#215: a client that closed stdout and stderr gets one line at most and a prompt stdout-closed exit", async () => {
     const home = tempDir();
-    writeFileSync(join(home, "config.json"), JSON.stringify({ token: "tok", port: 0 }));
+    writeFileSync(join(home, "config.json"), JSON.stringify({ token: "tok", port: 0, nativeHost: false }));
     const p = spawn(process.execPath, ["dist/index.js"], { stdio: "pipe", env: { ...process.env, TEAMS_MCP_HOME: home } });
     const exited = new Promise<number | null>((done) => p.on("exit", (code) => done(code)));
     p.stdin.on("error", () => {}); // the server may be gone when the test closes stdin
@@ -189,7 +189,7 @@ describe("#143: a real server's server.log", () => {
 
   it("#182: a slow status read's line gives the server's event-loop delay and utilisation", async () => {
     const home = tempDir();
-    writeFileSync(join(home, "config.json"), JSON.stringify({ token: "tok", port: 0 }));
+    writeFileSync(join(home, "config.json"), JSON.stringify({ token: "tok", port: 0, nativeHost: false }));
     const client = new Client({ name: "test", version: "0" });
     await client.connect(
       new StdioClientTransport({

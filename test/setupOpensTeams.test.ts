@@ -22,7 +22,7 @@ vi.mock("../src/extension.js", async (original) => ({
 }));
 vi.mock("../src/config.js", async (original) => ({
   ...(await original<typeof import("../src/config.js")>()),
-  loadConfig: () => ({ token: "fake-token" }),
+  loadConfig: () => ({ token: "fake-token", nativeHost: false }),
 }));
 
 describe("setup with no Teams tab open", () => {

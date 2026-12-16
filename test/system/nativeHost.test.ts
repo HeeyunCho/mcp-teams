@@ -5,12 +5,12 @@
 import { statSync } from "node:fs";
 import type { Socket } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { PRE_WELCOME_MAX_BYTES, proof, socketTransport, type BridgeSocket } from "../../src/bridge.js";
+import { NOT_SENT, PRE_WELCOME_MAX_BYTES, proof, socketTransport, type BridgeSocket } from "../../src/bridge.js";
 import { SERVER_VERSION } from "../../src/config.js";
 import { SIDELOADED_ORIGIN, trustedOrigins } from "../../src/extension.js";
 import { fakeExtension, TOKEN } from "../helpers/bridgeHarness.js";
 import { getVersion } from "../helpers/getVersion.js";
-import { nativeHarness, REAL_HEARTBEAT } from "../helpers/nativeHost.js";
+import { copyBuild, nativeHarness, REAL_HEARTBEAT } from "../helpers/nativeHost.js";
 import { keyedProfile } from "../helpers/profile.js";
 import { requireBuild } from "../helpers/requireBuild.js";
 import { stall, until } from "../helpers/timing.js";
@@ -715,5 +715,144 @@ describe("#123: the native host", { timeout: 30_000 }, () => {
     expect(responses()[1]).toMatch(/ ok=false bytes=\d+ ms=\d+/);
     expect(h.logText()).toMatch(/ host version=\S+ /);
     expect(h.logText()).not.toMatch(/Contoso|secret-chat|Sam Roe|not found|budget|test-token/);
+  });
+});
+
+// The version switch (#123 decisions 5, 12 and 13), on a copy of the build whose build.json the
+// test rewrites. The waits are shortened by env; the host's own are 60 s, 10 s, 10 min and 5 s.
+describe("#123: the native host moves to another build", { timeout: 30_000 }, () => {
+  let builds: ReturnType<typeof copyBuild>[] = [];
+  const build = () => {
+    const b = copyBuild();
+    builds.push(b);
+    return b;
+  };
+  afterEach(async () => {
+    // Before the outer cleanup removes the hosts' home: they run from these folders.
+    await h?.cleanup();
+    h = undefined;
+    for (const b of builds.splice(0)) b.cleanup();
+  });
+
+  const STABLE_MS = 1_000;
+  const env = (more: Record<string, string> = {}) => ({ ...REAL_HEARTBEAT, TEAMS_MCP_HUB_CHECK_MS: "200", TEAMS_MCP_HUB_STABLE_MS: String(STABLE_MS), ...more });
+  const SEND = { conversation: "19:sam-roe@contoso.example", text: "Hi Sam" };
+  const sendable = { version: "0.3.56" };
+
+  it("#123 decision 12: an idle serving host exits once the new build.json has settled; the next one stays", async () => {
+    h = await nativeHarness();
+    const b = build();
+    const ext = await h.host({ hub: b.hub, env: env() });
+    const server = await h.server();
+    await until(() => server.connected, 5_000, "the peer seeing the extension");
+
+    const written = performance.now();
+    b.write({ buildId: "0000000000ff" });
+    expect(await ext.exited).toBe(0);
+    expect(performance.now() - written).toBeGreaterThanOrEqual(STABLE_MS - 100);
+    expect(h.logText()).toMatch(/ switch reason=build .*build=0000000000ff drain=no/);
+    expect(h.logText()).toMatch(/ exit reason=new build/);
+    expect(h.logText()).not.toMatch(/port closed by the hub/);
+
+    // Chrome starts the host again: the new build, which the server joins, and which stays.
+    const next = await h.host({ hub: b.hub, env: env() });
+    await until(() => server.hubIsHost && server.connected, 8_000, "the server on the new host");
+    await expect(server.call("listChats", {}, 5_000)).resolves.toEqual({ ok: true });
+    await sleep(STABLE_MS + 500);
+    expect(next.exitCode).toBeUndefined();
+  });
+
+  it("#123 decision 12: a server of a newer version joining makes it look at build.json at once, not at the next minute", async () => {
+    h = await nativeHarness();
+    const b = build();
+    const ext = await h.host({ hub: b.hub, env: { ...REAL_HEARTBEAT, TEAMS_MCP_HUB_STABLE_MS: String(STABLE_MS) } });
+    b.write({ buildId: "0000000000ff" });
+    await h.server("999.0.0");
+    // With the check every 60 s alone, this would outlast the test's timeout.
+    expect(await ext.exited).toBe(0);
+    expect(h.logText()).toMatch(/ switch reason=build /);
+  });
+
+  it("#123 decision 13: a send window that is open outlasts the drain: never cancelled, its answer delivered, then the host exits", async () => {
+    h = await nativeHarness();
+    const b = build();
+    let click!: (v: unknown) => void;
+    const clicked = new Promise((r) => (click = r));
+    const ext = await h.host({ ...sendable, hub: b.hub, env: env({ TEAMS_MCP_HUB_IDLE_LIMIT_MS: "500", TEAMS_MCP_HUB_DRAIN_MS: "300" }), handle: (req) => (req.method === "requestSend" ? clicked : { ok: true }) });
+    const server = await h.server();
+    await until(() => server.connected, 5_000, "the peer seeing the extension");
+    const send = server.call("requestSend", SEND, 60_000);
+    await until(() => ext.requests().some((r) => r.method === "requestSend"), 5_000, "the send window");
+
+    b.write({ buildId: "0000000000ff" });
+    await until(() => / switch reason=build .*drain=yes/.test(h!.logText()), 8_000, "the drain");
+    await expect(server.call("listChats", {}, 5_000)).rejects.toThrow(NOT_SENT.switching);
+    await sleep(1_000); // well past the drain bound
+    expect(ext.exitCode).toBeUndefined();
+    expect(ext.received.filter((m) => m.type === "cancel")).toEqual([]);
+
+    click({ sent: true });
+    await expect(send).resolves.toEqual({ sent: true });
+    expect(await ext.exited).toBe(0);
+    expect(ext.received.filter((m) => m.type === "cancel")).toEqual([]);
+  });
+
+  it("#123 decision 5: a serving host hands over to a relaying host of a newer version", async () => {
+    h = await nativeHarness();
+    const older = build();
+    older.write({ version: "0.0.1", buildId: "000000000001" });
+    const first = await h.host({ hub: older.hub, env: env() });
+    const second = await h.host({ instance: "profile-2", browser: "Edge", env: env() });
+    expect(await first.exited).toBe(0);
+    expect(h.logText()).toMatch(/ switch reason=newer-host /);
+    await until(() => h!.logText().split(" role=serving").length === 3, 8_000, "the newer host serving");
+    expect(second.exitCode).toBeUndefined();
+    const server = await h.server();
+    await until(() => server.connected, 8_000, "the peer seeing the extension");
+    await expect(server.call("listChats", {}, 5_000)).resolves.toEqual({ ok: true });
+  });
+
+  it("#123: a relaying host moves to a new build too, but not while its own send window is open", async () => {
+    h = await nativeHarness();
+    const b = build();
+    const first = await h.host({ env: env() });
+    let click!: (v: unknown) => void;
+    const clicked = new Promise((r) => (click = r));
+    const relaying = await h.host({ ...sendable, instance: "profile-2", browser: "Edge", hub: b.hub, env: env({ TEAMS_MCP_HUB_IDLE_LIMIT_MS: "500", TEAMS_MCP_HUB_DRAIN_MS: "300" }), handle: (req) => (req.method === "requestSend" ? clicked : { ok: true }) });
+    // Only the relaying host's browser is left, so the calls go there.
+    first.disconnect();
+    const server = await h.server();
+    await until(() => server.connected && server.extensions.length === 1, 8_000, "the relayed extension alone");
+    const send = server.call("requestSend", SEND, 60_000);
+    await until(() => relaying.requests().some((r) => r.method === "requestSend"), 5_000, "the send window");
+
+    b.write({ buildId: "0000000000ff" });
+    await until(() => / switch reason=build .*drain=yes/.test(h!.logText()), 8_000, "the relaying host's drain");
+    await expect(server.call("listChats", {}, 5_000)).rejects.toThrow(NOT_SENT.switching);
+    await sleep(1_000);
+    expect(relaying.exitCode).toBeUndefined();
+    expect(relaying.received.filter((m) => m.type === "cancel")).toEqual([]);
+
+    // Over the 64 KB a relaying host parses: it must still see the send as answered.
+    const answer = { sent: true, note: "x".repeat(100_000) };
+    click(answer);
+    await expect(send).resolves.toEqual(answer);
+    expect(await relaying.exited).toBe(0);
+    expect(first.exitCode).toBeUndefined();
+  });
+
+  it("#123: a relaying host doesn't wait for ever for a send its extension never answers: its time limit ends the wait", async () => {
+    h = await nativeHarness();
+    const b = build();
+    const first = await h.host({ env: env() });
+    const relaying = await h.host({ ...sendable, instance: "profile-2", browser: "Edge", hub: b.hub, env: env({ TEAMS_MCP_HUB_IDLE_LIMIT_MS: "500", TEAMS_MCP_HUB_DRAIN_MS: "300" }), silentFor: ["requestSend"] });
+    first.disconnect();
+    const server = await h.server();
+    await until(() => server.connected && server.extensions.length === 1, 8_000, "the relayed extension alone");
+    const send = expect(server.call("requestSend", SEND, 3_000)).rejects.toThrow(/timed out/);
+    await until(() => relaying.requests().some((r) => r.method === "requestSend"), 5_000, "the send window");
+    b.write({ buildId: "0000000000ff" });
+    await send;
+    expect(await relaying.exited).toBe(0);
   });
 });

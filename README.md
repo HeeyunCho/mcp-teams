@@ -86,7 +86,7 @@ You can edit the message in the window before clicking *Send* (a message to othe
 
 If the AI stops waiting (it cancels, times out or loses its connection) while the window is open, the window closes and nothing is posted. If you had already clicked *Send* but no answer came back, the AI is told the message may have been posted and to check the chat before sending again, so it doesn't post twice. If Teams accepted the message but its answer, or the time in it, can't be read, the send is still reported as sent, with `time: null` and a `timeNote` saying the time isn't confirmed.
 
-A send only goes to an extension that can close that window: one that declares the `cancelSend` feature, or, for an extension that declares no features (every one up to 0.3.79), one of 0.2.13 or newer. Otherwise the send is refused: `send_message` says nothing was sent and asks to update the extension. With several browsers, a send goes through when the browser picked for it can close the window. If the bridge is held by another AI session running a version from before this check, that server doesn't check the browser it picks, so this session's sends are refused unless every connected browser can. The server keeps the installed folder up to date, so `reload_extension` (or reloading it on the Extensions page) is usually enough; run `npx mcp-teams setup` if it was loaded from another folder. A copy installed from the Chrome Web Store or Edge Add-ons updates from the store instead.
+A send only goes to an extension that can close that window: one that declares the `cancelSend` feature, or, for an extension that declares no features (every one up to 0.3.79), one of 0.2.13 or newer. Otherwise the send is refused: `send_message` says nothing was sent and asks to update the extension. With several browsers, a send goes through when the browser picked for it can close the window. If the bridge is held by another AI session running a version from before this check, that server doesn't check the browser it picks, so this session's sends are refused unless every connected browser can. The server keeps the installed folder up to date, so `reload_extension` (or reloading it on the Extensions page) is usually enough; run `npx -y mcp-teams@latest setup` if it was loaded from another folder. A copy installed from the Chrome Web Store or Edge Add-ons updates from the store instead.
 
 ### Notes to yourself: `send_to_self`
 
@@ -182,7 +182,7 @@ When Teams switches to another account or tenant, the extension follows Teams' f
 You need [Node.js](https://nodejs.org) 20 or later, and Chrome or Edge. Then, in a terminal:
 
 ```sh
-npx mcp-teams setup
+npx -y mcp-teams@latest setup
 ```
 
 `setup` does the rest and can be run again at any time:
@@ -210,7 +210,7 @@ AI apps start the server with no arguments, as a stdio MCP server. In a terminal
 
 | Command | What it does |
 |---|---|
-| `npx mcp-teams setup` | Registers the server with your AI apps, installs or updates the extension, and waits until Teams answers (see above). `--yes` skips the question. |
+| `npx -y mcp-teams@latest setup` | Registers the server with your AI apps, installs or updates the extension, and waits until Teams answers (see above). `--yes` skips the question. |
 | `npx mcp-teams reload-extension` | Updates the installed extension folder (if setup made one), then reloads the extension through the running bridge and prints the version before and after. |
 | `npx mcp-teams version` | Prints the server's version (`--version` works too). |
 | `npx mcp-teams token` | Prints the pairing token from `config.json`, for pasting into the extension's popup (Advanced, Pairing token) when a copy has no `pairing.json` and the native host can't hand the token over. |
@@ -238,11 +238,13 @@ A server that is already running keeps its code when the copy on disk changes (`
 | `token` | — | random, generated once; the server, its peers and the extension prove to each other that they know it |
 | `port` | `TEAMS_MCP_PORT` | `47393` (also set it in the extension popup) |
 | `autoSendTo` | — | `[]`: every send shows the confirmation window |
-| `nativeHost` | — | `false`: the extension reaches the server over the TCP port only |
+| `nativeHost` | — | `true`: the browser starts the hub for the extension (native messaging); the TCP port is the fallback |
 
 The folder itself is `~/.mcp-teams` unless `TEAMS_MCP_HOME` names another one.
 
-`"nativeHost": true` turns on the native host ([ADR 0001](docs/adr/0001-where-the-hub-lives.md)). It is still being rolled out, so it is off by default. With it on, `npx mcp-teams setup` registers a native messaging host (`com.mcp_teams.hub`) with Chrome and Edge, and the browser starts the hub for the extension itself, so the hub no longer lives in one AI session. Servers then join that hub over `~/.mcp-teams/hub.sock` (on Windows, a named pipe `\\.\pipe\mcp-teams-<user>-<hash>`), and the host logs to `~/.mcp-teams/hub.log`. The TCP port stays as the fallback, and `"nativeHost": false` goes back to TCP only. Run setup again after changing it, then restart the AI sessions.
+The native host ([ADR 0001](docs/adr/0001-where-the-hub-lives.md)) is on by default. With it on, `npx -y mcp-teams@latest setup` registers a native messaging host (`com.mcp_teams.hub`) with Chrome and Edge, and the browser starts the hub for the extension itself, so the hub no longer lives in one AI session. Servers then join that hub over `~/.mcp-teams/hub.sock` (on Windows, a named pipe `\\.\pipe\mcp-teams-<user>-<hash>`), and the host logs to `~/.mcp-teams/hub.log`. The TCP port stays as the fallback, and `"nativeHost": false` goes back to TCP only. When the build on disk changes (an update or a rollback, told by the build id in `dist/build.json`), the running host moves to it without restarting the browser or an AI app: it exits once it is idle and the browser starts the new one, and a call made in that second or two fails with "try again". If it is not idle for 10 minutes it stops taking new calls first; an open send confirmation window is always waited for, never closed. Run setup again after changing it, then restart the AI sessions.
+
+Run setup as `npx -y mcp-teams@latest setup`, the same package spec your AI apps start. The host runs from the copy setup ran from, and npx keeps a separate copy for each spec: one set up with plain `npx mcp-teams` is never updated, so the host would stay on that version.
 
 `autoSendTo` is a list of your own email addresses (or UPNs), compared without regard to case or surrounding spaces, e.g. `"autoSendTo": ["you@example.com"]`. With it, `send_message` posts without the confirmation window when the message goes to you alone: your notes-to-self chat, a chat whose only member is you, or `to` with just your own address. The extension decides this itself after resolving the target: it looks up your Teams profile and posts without asking only if one of your own addresses is on the list. Anything else (other people, group chats you are in, meetings, channels, a chat or Teams profile it can't look up) shows the window as usual. The result then says `autoSent: true`. A send that began before Teams had shown who is signed in never goes without the window. A `to` send then first waits for Teams' session, as any lookup does, and so learns who is signed in. Every send in that case shows the window only when its lookups reveal the account, and the window is for that account. Otherwise it is refused ("Teams hasn't shown who is signed in yet"): reload the Teams tab and send again. A send whose lookups spanned a switch of the signed-in account (even a switch back) posts nothing and opens no window ("changed while this send was being prepared"): check who is signed in and send again. A value that isn't a list of email addresses stops the server with an error. Restart the AI session after changing it.
 

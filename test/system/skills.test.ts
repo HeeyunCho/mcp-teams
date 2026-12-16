@@ -51,7 +51,7 @@ const identifiersIn = (line: string): string[] =>
     return [...m[1].split("."), ...inBraces.filter((x) => /^[a-z][A-Za-z0-9_]*$/.test(x))];
   });
 const home = mkdtempSync(join(tmpdir(), "mcp-teams-skills-"));
-writeFileSync(join(home, "config.json"), JSON.stringify({ token: "tok", port: 0 }));
+writeFileSync(join(home, "config.json"), JSON.stringify({ token: "tok", port: 0, nativeHost: false }));
 
 const connect = async (pin?: "2026-07-28") => {
   const client = new Client({ name: "test", version: "0" }, pin ? { versionNegotiation: { mode: { pin } } } : undefined);

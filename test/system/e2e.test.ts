@@ -60,7 +60,7 @@ const call = async (name: string, args: Record<string, unknown> = {}) => {
 beforeAll(async () => {
   // Port 0: the server's bridge listens on a free port and keeps it; get_version reports it.
   // A port picked and freed here could be taken before the server binds it (#23).
-  writeFileSync(join(home, "config.json"), JSON.stringify({ token: "tok", port: 0 }));
+  writeFileSync(join(home, "config.json"), JSON.stringify({ token: "tok", port: 0, nativeHost: false }));
   client = new Client({ name: "test", version: "0" });
   await client.connect(
     new StdioClientTransport({

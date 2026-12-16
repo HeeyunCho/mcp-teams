@@ -33,4 +33,4 @@ mcp-teams reaches Teams through a browser extension that works in the user's sig
 
 `reload_extension` reloads the extension from disk and waits for it to reconnect, returning the version before and after. Use it after an update or when the extension is in a bad state, not as a first step for every error.
 
-Do not ask the user for tokens or to edit config files unless `get_version` points there. The pairing token is set up by `npx mcp-teams setup`.
+Do not ask the user for tokens or to edit config files unless `get_version` points there. The pairing token is set up by `npx -y mcp-teams@latest setup`.
