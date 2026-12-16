@@ -6,7 +6,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { rm as rmAsync } from "node:fs/promises";
-import { connect, createServer, type AddressInfo, type Server } from "node:net";
+import { createServer, type AddressInfo, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -99,6 +99,7 @@ function selftest(env: Record<string, string>) {
 }
 
 describe("#304: selftest", { timeout: 60_000 }, () => {
+  // A bridge that started would find the port taken and connect to its holder, so no connection means no bridge.
   it("#304: selftest answers initialize and tools/list, without the bridge or the extension folder", async () => {
     const { env, home, tcp, hub } = await live();
     const unchanged = oldExtension(home);
@@ -110,23 +111,6 @@ describe("#304: selftest", { timeout: 60_000 }, () => {
     expect(tcp.connections).toBe(0);
     expect(hub.connections).toBe(0);
     unchanged();
-  });
-
-  it("#304: selftest binds no bridge port", async () => {
-    const { env } = await live();
-    const free = createServer();
-    await new Promise<void>((ready) => free.listen(0, "127.0.0.1", ready));
-    const { port } = free.address() as AddressInfo;
-    await new Promise((r) => free.close(r));
-    const server = selftest({ ...env, TEAMS_MCP_PORT: String(port) });
-    await server.initialize();
-    await sleep(500);
-    const listening = await new Promise<boolean>((done) => {
-      const s = connect(port, "127.0.0.1");
-      s.once("connect", () => (s.destroy(), done(true)));
-      s.once("error", () => done(false));
-    });
-    expect(listening).toBe(false);
   });
 
   it("#304: selftest exits 0 within 2 s of stdin closing", async () => {

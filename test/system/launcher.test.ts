@@ -268,7 +268,12 @@ describe("#304: health through the launcher", { timeout: 90_000 }, () => {
       p.stdin!.end();
       await exited;
     };
-    return { call, notify: (method: string) => write({ method }), end };
+    const kill = async () => {
+      const exited = new Promise((resolve) => p.once("exit", resolve));
+      p.kill("SIGKILL");
+      await exited;
+    };
+    return { call, notify: (method: string) => write({ method }), end, kill };
   }
 
   const INITIALIZE = { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "0" } };
@@ -291,14 +296,35 @@ describe("#304: health through the launcher", { timeout: 90_000 }, () => {
     await client.end();
   });
 
-  it("#304: a 2026-07-28 client that only asked server/discover records a good start when its session ends", async () => {
+  // A probe says nothing about the real session, so it is neither a good start nor a failed one.
+  it("#304: a session that only asked server/discover records neither a good start nor a failed one", async () => {
     const home = makeStore();
     const v = seedRealVersion(home);
     point(home, v);
     const client = rawClient(home);
     expect((await client.call("server/discover", DISCOVER)).result).toBeDefined();
     await client.end();
-    expect(existsSync(health(home, "ok", v))).toBe(true);
+    expect(existsSync(health(home, "ok", v))).toBe(false);
+    expect(readdirSync(health(home, "starting", v))).toHaveLength(0);
+  });
+
+  // A pinned or auto-negotiating 2026-07-28 client probes with one server and then starts the real one.
+  it("#304: a release that answers the probe and dies in the real session is set aside after 3 tries", async () => {
+    const home = makeStore();
+    const v = seedRealVersion(home);
+    fakeVersion(home, "0.0.1");
+    point(home, v);
+    for (let i = 0; i < 3; i++) {
+      const probe = rawClient(home);
+      await probe.call("server/discover", DISCOVER);
+      await probe.end();
+      const real = rawClient(home);
+      await real.call("server/discover", DISCOVER);
+      await real.kill();
+    }
+    // The grace period for a start whose process is gone, shortened (test only).
+    spawnSync(process.execPath, [LAUNCH], { env: { ...serverEnv(home), TEAMS_MCP_START_GRACE_MS: "1" }, encoding: "utf8", timeout: RUN_MS });
+    expect(existsSync(health(home, "bad", v))).toBe(true);
   });
 
   it.each([undefined, "2026-07-28" as const])("#304: a version whose server factory throws is left unrecorded (%s)", async (pin) => {

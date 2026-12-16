@@ -15,7 +15,7 @@ import { diagnosticLog, watchState } from "./serverLog.js";
 import { restartCheck } from "./buildInfo.js";
 import { loopDelayMonitor } from "./loopDelay.js";
 import { parentOfProcess, serverEnding, takeStartPpid, watchParent, watchStdout } from "./lifecycle.js";
-import { recordOk } from "./launch.cjs";
+import { forgetStart, recordOk } from "./launch.cjs";
 import { scheduleUpdateCheck } from "./autoupdate.js";
 
 const command = process.argv[2];
@@ -169,9 +169,10 @@ console.error(
 // #304 (ADR 0002 decision 3): under the launcher, this records that the version started. A client
 // that sends initialize counts only once it sends notifications/initialized (oninitialized, as in
 // mcp-newoutlook src/index.ts), so a release whose initialize result the app rejects is not marked
-// good. A 2026-07-28 client sends neither: it counts on the first successful reply. Its
-// server/discover probe alone may still be followed by initialize, so that reply counts only when
-// the session ends without one.
+// good. A 2026-07-28 client sends neither: it counts on the first successful reply that is not to
+// server/discover. A pinned or auto-negotiating client probes with one server before it starts the
+// real one, so a session that only answered the probe and ends cleanly takes its starting marker
+// back: its good start would hide the real session's failure.
 const launched = process.env.TEAMS_MCP_LAUNCHED === SERVER_VERSION;
 let goodStart = false;
 let sendsInitialize = false;
@@ -201,8 +202,13 @@ if (launched) {
     if ("supportedVersions" in message.result) probed = true;
     else recordGoodStart();
   };
-  process.on("exit", () => {
-    if (probed && !sendsInitialize) recordGoodStart();
+  process.on("exit", (code) => {
+    if (code !== 0 || !probed || sendsInitialize || goodStart) return;
+    try {
+      forgetStart(CONFIG_DIR, SERVER_VERSION);
+    } catch {
+      // the marker stays and counts as a failed start unless a good one follows
+    }
   });
 }
 const stdio = serveStdio(
