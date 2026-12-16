@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { badVersions, installedVersions, isBad, LAUNCHER_FILE, LAUNCHER_FORMAT, markBad, packageDir, readPointer, recordOk, recordStart, writePointer } from "../../src/launch.cjs";
 import { atomicWriteAsync, findNpmCli, prune, renameWithRetry, satisfiesEngines, switchTo, switchToAsync } from "../../src/updater.js";
-import { DEAD_PID, fakeVersion, makeStore, removeTempDirs } from "../helpers/launcherStore.js";
+import { DEAD_PID, fakeVersion, makeStore, removeTempDirs, tempDir } from "../helpers/launcherStore.js";
 
 let home: string;
 beforeEach(() => {
@@ -144,6 +144,17 @@ describe("#304: findNpmCli", () => {
 
   it("finds npm in ../lib/node_modules on macOS and Linux", () => {
     expect(findNpmCli("/usr/local/bin/node", only("/usr/local/lib/node_modules/npm/bin/npm-cli.js"))).toBe("/usr/local/lib/node_modules/npm/bin/npm-cli.js");
+  });
+
+  // The layout of Homebrew's node formula, under /usr/local (Intel) and /opt/homebrew (Apple Silicon):
+  // Node reports its Cellar path as execPath, and the keg's own lib/node_modules has no npm.
+  it.each(["usr/local", "opt/homebrew"])("finds npm in Homebrew's prefix (%s), from the node in the Cellar", (at) => {
+    const prefix = join(tempDir("mt-brew-"), at);
+    const keg = join(prefix, "Cellar", "node", "24.5.0");
+    const npmCli = join(prefix, "lib", "node_modules", "npm", "bin", "npm-cli.js");
+    for (const dir of [join(keg, "bin"), join(keg, "lib", "node_modules", "corepack"), join(npmCli, "..")]) mkdirSync(dir, { recursive: true });
+    writeFileSync(npmCli, "");
+    expect(findNpmCli(join(keg, "bin", "node"))).toBe(npmCli);
   });
 
   it("is null when npm is in neither place", () => {

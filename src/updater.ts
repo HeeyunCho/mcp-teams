@@ -36,13 +36,17 @@ export { acquireLock, LOCK_STALE_MS } from "./launch.cjs";
 /**
  * npm's own script, run with this Node (never npm.cmd: Windows refuses to spawn a .cmd without
  * a shell, and an AI app started from the GUI has no PATH). Next to node.exe on Windows, in
- * ../lib/node_modules on macOS and Linux. Null when npm isn't there: updates are then off.
+ * ../lib/node_modules on macOS and Linux. Homebrew's node is <prefix>/Cellar/<formula>/<v>/bin/node
+ * (execPath is never the link in <prefix>/bin) and its npm is in <prefix>/lib/node_modules, the one
+ * the user's own `npm` runs, with the builtin npmrc that names the prefix. Null when npm isn't
+ * there: updates are then off.
  */
 export function findNpmCli(execPath: string = process.execPath, exists: (path: string) => boolean = existsSync): string | null {
   // By the path's own shape, so that both cases can be checked on any platform.
   const path = execPath.includes("\\") ? win32 : posix;
   const dir = path.dirname(execPath);
   const candidates = [path.join(dir, "node_modules", "npm", "bin", "npm-cli.js"), path.join(dir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js")];
+  if (path.basename(path.resolve(dir, "../../..")) === "Cellar") candidates.push(path.join(dir, "../../../..", "lib", "node_modules", "npm", "bin", "npm-cli.js"));
   return candidates.find((p) => exists(p)) ?? null;
 }
 
