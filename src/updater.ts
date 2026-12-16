@@ -6,7 +6,7 @@
 // Copied from mcp-newoutlook src/updater.ts (commit 91ddcfb), with its fixes. The selftest speaks
 // MCP itself: the SDK's client is not a dependency of the published package. seedFromRunningCopy
 // comes with setup, a later slice of #304.
-import { execFile, spawn } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync } from "node:fs";
 import { readFile, rename as renameAsync, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -32,6 +32,46 @@ import {
 
 // The update lock lives in the launcher, whose rollback will take it too.
 export { acquireLock, LOCK_STALE_MS } from "./launch.cjs";
+
+/** This process's npm and selftest children, and the update/lock it holds: what abandonUpdate cleans up. */
+const children = new Set<ChildProcess>();
+const locks = new Set<() => void>();
+let abandoned = false;
+
+/** Whether abandonUpdate was called: nothing more is started, and what was cut off didn't fail. */
+export const updateAbandoned = () => abandoned;
+
+function track(child: ChildProcess): void {
+  children.add(child);
+  const gone = () => void children.delete(child);
+  child.once("exit", gone).once("error", gone);
+}
+
+/** Has abandonUpdate release this lock too. Returns the release to call instead of it. */
+export function releaseOnAbandon(release: () => void): () => void {
+  locks.add(release);
+  return () => {
+    if (locks.delete(release)) release();
+  };
+}
+
+/**
+ * For a server that is ending: kills the npm (or selftest) it is running, then releases
+ * update/lock. Left alone, npm would outlive the server, without the timeout that was the
+ * server's, and the lock would keep every other server from checking until it went stale.
+ * Synchronous, so it also works as a process "exit" handler. It can't run when the process is
+ * killed outright (SIGKILL, TerminateProcess) or dies without "exit" (a fatal error, a signal
+ * with no handler).
+ */
+export function abandonUpdate(): void {
+  abandoned = true;
+  for (const child of children) child.kill("SIGKILL");
+  children.clear();
+  for (const release of locks) release();
+  locks.clear();
+}
+
+process.on("exit", abandonUpdate);
 
 /**
  * npm's own script, run with this Node (never npm.cmd: Windows refuses to spawn a .cmd without
@@ -92,6 +132,7 @@ const SELFTEST_EXIT_MS = 2_000;
  */
 async function askForTools(args: string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<number> {
   const child = spawn(process.execPath, args, { env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+  track(child);
   const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()).once("error", () => resolve()));
   let stderr = "";
   child.stderr.on("data", (d) => (stderr = (stderr + d).slice(-500)));
@@ -171,10 +212,12 @@ export async function runSelftest(pkgDir: string, opts: { timeoutMs?: number; rm
  */
 function npm(npmCli: string, args: string[], home: string, timeoutMs: number): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(process.execPath, [npmCli, ...args], { cwd: home, timeout: timeoutMs, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+    if (abandoned) return reject(new Error("the update was abandoned"));
+    const child = execFile(process.execPath, [npmCli, ...args], { cwd: home, timeout: timeoutMs, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) reject(new Error(`npm ${args[0]} failed: ${(String(stderr).trim() || err.message).slice(-500)}`));
       else resolve(String(stdout));
     });
+    track(child);
   });
 }
 
@@ -220,7 +263,8 @@ async function stageVersion(home: string, v: string, fill: (tmp: string) => Prom
     await fill(tmp);
     await checkCandidate(join(tmp, "node_modules", "mcp-teams"), v, selftest);
   } catch (err) {
-    await removeTree(tmp);
+    // Not once abandoned: the lock is released, and another server may be filling this .tmp by now.
+    if (!abandoned) await removeTree(tmp);
     throw err;
   }
   await renameWithRetry(tmp, dest);

@@ -359,7 +359,10 @@ export const LOCK_STALE_MS = 10 * 60_000;
  * Takes update/lock, so that of the servers that reach the update check at the same moment
  * exactly one installs. Returns the function that releases it, or null when another process
  * holds it. A lock older than LOCK_STALE_MS, or dated more than that ahead (by the time in it,
- * or by its age on disk when it can't be read), is broken.
+ * or by its age on disk when it can't be read), is broken. So is, on Windows, one whose owner is
+ * gone: a killed server runs no handler to release it, and Windows ended its npm with it (libuv
+ * puts a child in a job object that closes with its parent). On macOS and Linux such an npm runs
+ * on, maybe still writing versions/<v>.tmp, so there only age breaks the lock.
  *
  * Several servers may find the same stale lock. If each deleted it, a late one would delete the
  * fresh lock an earlier one had just made. Moving the lock aside to look at it has the same
@@ -367,7 +370,8 @@ export const LOCK_STALE_MS = 10 * 60_000;
  * exclusive (lock.break, created with "wx"): the one breaker reads the lock again and replaces
  * it only if it still holds the stale text it saw. The others give up for this round.
  */
-export function acquireLock(home: string, now: number = Date.now()): (() => void) | null {
+export function acquireLock(home: string, now: number = Date.now(), opts: { childrenEndWithOwner?: boolean } = {}): (() => void) | null {
+  const { childrenEndWithOwner = process.platform === "win32" } = opts;
   const file = join(home, "update", "lock");
   mkdirSync(dirname(file), { recursive: true });
   const text = JSON.stringify({ pid: process.pid, time: now });
@@ -381,7 +385,7 @@ export function acquireLock(home: string, now: number = Date.now()): (() => void
   };
   if (createLock(file, text)) return release;
   const seen = readLock(file);
-  if (seen === null || !lockStale(seen.time, now)) return null;
+  if (seen === null || !(lockStale(seen.time, now) || (childrenEndWithOwner && ownerGone(seen.text)))) return null;
   const breaker = `${file}.break`;
   if (!createLock(breaker, text)) {
     // Left by a server that died while breaking (it takes microseconds): removed for the next round.
@@ -412,6 +416,16 @@ export function acquireLock(home: string, now: number = Date.now()): (() => void
  */
 function lockStale(time: number, now: number): boolean {
   return Math.abs(now - time) > LOCK_STALE_MS;
+}
+
+/** Whether the lock's text names a process that no longer exists; false when it names none. */
+function ownerGone(text: string): boolean {
+  try {
+    const { pid } = JSON.parse(text);
+    return Number.isInteger(pid) && pid > 0 && !pidAlive(pid);
+  } catch {
+    return false;
+  }
 }
 
 /** A lock.break older than this was left by a server that died while breaking a stale lock. */

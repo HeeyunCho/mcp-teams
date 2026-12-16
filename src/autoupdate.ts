@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "./config.js";
 import { compareVersions, isBad, isValidVersion, readPointer } from "./launch.cjs";
-import { acquireLock, atomicWriteAsync, findNpmCli, installVersion, latestVersion, prune, switchToAsync } from "./updater.js";
+import { acquireLock, atomicWriteAsync, findNpmCli, installVersion, latestVersion, prune, releaseOnAbandon, switchToAsync, updateAbandoned } from "./updater.js";
 
 /** How often the registry is asked, when the last check went well. */
 export const UPDATE_INTERVAL_MS = 12 * 3_600_000;
@@ -46,7 +46,7 @@ function readState(home: string): UpdateState {
 /** What of the config says whether to update; autoUpdate left out is on. */
 type UpdateConfig = Partial<Pick<Config, "autoUpdate">>;
 
-export type CheckResult = "throttled" | "locked" | "up-to-date" | "installed" | "failed";
+export type CheckResult = "throttled" | "locked" | "up-to-date" | "installed" | "failed" | "abandoned";
 
 /**
  * One background check: asks npm for the latest release and, when it is newer than both this
@@ -73,9 +73,11 @@ export async function checkForUpdate(
   let release: (() => void) | null = null;
   let state = readState(home);
   try {
+    if (updateAbandoned()) return "abandoned";
     if (throttled(state, now())) return "throttled";
     release = (deps.acquireLock ?? acquireLock)(home, now());
     if (!release) return "locked";
+    release = releaseOnAbandon(release);
     // Again under the lock: another server may have just finished a check, and its state is the one to keep.
     state = readState(home);
     if (throttled(state, now())) return "throttled";
@@ -99,6 +101,8 @@ export async function checkForUpdate(
     await writeState(home, { lastCheckAt: done, nextCheckAt: nextCheckAfter(0, done), failures: 0, lastError: null, latest });
     return result;
   } catch (err) {
+    // The server is ending and cut the check off itself (abandonUpdate): the next one asks at once.
+    if (updateAbandoned()) return "abandoned";
     const message = (err as Error)?.message ?? String(err);
     console.error(`[mcp-teams ${running}] update check failed: ${message}`);
     const failures = state.failures + 1;
@@ -133,8 +137,8 @@ const RECHECK_MS = 3_600_000;
 /**
  * Starts the background checks of a server that has answered initialize, unless updates are
  * off. The timers are unref'd: they never keep the process alive, and a check that is still
- * running when the session ends is simply cut off (an install only ever writes .tmp folders
- * until its final rename).
+ * running when the session ends is cut off by abandonUpdate (an install only ever writes .tmp
+ * folders until its final rename).
  */
 export function scheduleUpdateCheck(
   home: string,

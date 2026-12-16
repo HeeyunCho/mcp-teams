@@ -400,7 +400,8 @@ describe("#304: health through the launcher", { timeout: 90_000 }, () => {
  * One server reaching the update check: once loaded it prints R and waits for a time on
  * stdin (sent when all of them are ready, so that all of them call at the same moment however
  * long each took to start), takes the lock of the built launcher, prints 1 if it got it, and
- * holds it a bit.
+ * holds it a while: on Windows a lock whose owner has exited is free again, so the winner must
+ * outlast a taker that the loaded machine lets call late.
  */
 const LOCK_TAKER = `
 const [launcher, home] = process.argv.slice(2);
@@ -410,7 +411,7 @@ let go = "";
 for await (const d of process.stdin) go += d;
 while (Date.now() < Number(go)) {}
 process.stdout.write(acquireLock(home) ? "1" : "0");
-setTimeout(() => {}, 300);
+setTimeout(() => {}, 2_000);
 `;
 
 // 8 rounds of 3 node starts: seconds each on a loaded machine, over 2 min seen at 100% CPU (mcp-newoutlook #159).

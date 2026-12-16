@@ -17,6 +17,7 @@ import { loopDelayMonitor } from "./loopDelay.js";
 import { parentOfProcess, serverEnding, takeStartPpid, watchParent, watchStdout } from "./lifecycle.js";
 import { forgetStart, recordOk } from "./launch.cjs";
 import { scheduleUpdateCheck } from "./autoupdate.js";
+import { abandonUpdate } from "./updater.js";
 
 const command = process.argv[2];
 const printsOnly = ["token", "version", "--version"].includes(command);
@@ -249,9 +250,15 @@ if (diagnostics) {
 // process exits soon after the bound even if a connection is slow to close.
 const drainMsFromEnv = process.env.TEAMS_MCP_DRAIN_MS ? Number(process.env.TEAMS_MCP_DRAIN_MS) : NaN;
 const drainMs = Number.isFinite(drainMsFromEnv) && drainMsFromEnv >= 0 ? drainMsFromEnv : DRAIN_MAX_WAIT_MS; // 0: no drain
+// Either way of ending first abandons a running update (#304): the app may kill this process before
+// it exits by itself, and npm would be left running and update/lock held.
 const ending = serverEnding({
-  close: () => bridge.close(),
+  close: () => {
+    abandonUpdate();
+    return bridge.close();
+  },
   drain: async () => {
+    abandonUpdate();
     await stdio.close().catch(() => {});
     await bridge.drainAndClose(drainMs);
   },

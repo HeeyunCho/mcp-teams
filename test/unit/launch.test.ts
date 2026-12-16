@@ -298,9 +298,24 @@ describe("#304: acquireLock", () => {
     again!();
   });
 
+  // Windows ends a server's npm with the server, so a killed server's lock protects nothing. On macOS
+  // and Linux npm may run on after a killed server, and only age breaks the lock.
+  it("breaks a young lock whose owner is gone only where its npm went with it", () => {
+    const now = Date.now();
+    lockFile(JSON.stringify({ pid: DEAD_PID, time: now }));
+    expect(acquireLock(home, now, { childrenEndWithOwner: false })).toBeNull();
+    expect(acquireLock(home, now, { childrenEndWithOwner: true })).toBeTypeOf("function");
+  });
+
+  it("keeps a young lock whose owner is alive, also where its npm would go with it", () => {
+    const now = Date.now();
+    lockFile(JSON.stringify({ pid: process.pid, time: now }));
+    expect(acquireLock(home, now, { childrenEndWithOwner: true })).toBeNull();
+  });
+
   it("breaks a lock older than 10 minutes, and keeps a younger one", () => {
     const now = Date.now();
-    lockFile(JSON.stringify({ pid: 999_999, time: now - 9 * MIN }));
+    lockFile(JSON.stringify({ pid: process.pid, time: now - 9 * MIN }));
     expect(acquireLock(home, now)).toBeNull();
     lockFile(JSON.stringify({ pid: 999_999, time: now - 11 * MIN }));
     expect(acquireLock(home, now)).toBeTypeOf("function");
@@ -308,7 +323,7 @@ describe("#304: acquireLock", () => {
 
   it("breaks a lock dated more than 10 minutes ahead (written while the clock was wrong), and keeps one a little ahead", () => {
     const now = Date.now();
-    lockFile(JSON.stringify({ pid: 999_999, time: now + 9 * MIN }));
+    lockFile(JSON.stringify({ pid: process.pid, time: now + 9 * MIN }));
     expect(acquireLock(home, now)).toBeNull();
     lockFile(JSON.stringify({ pid: 999_999, time: now + 24 * 60 * MIN }));
     expect(acquireLock(home, now)).toBeTypeOf("function");
