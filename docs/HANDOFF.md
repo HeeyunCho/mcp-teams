@@ -1,6 +1,61 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-15, Mac, end: #403 merged; the subreaper flake is a test race, not the poll's timing; #399 open until ubuntu runs stay green)
+
+`main` = `f87bfe4` (Merge #403) plus docs. The last release is still **0.3.127** with extension **1.10.3**. #403 adds an opt-in debug flag and a test change; the flag is off by default, so nothing needs releasing on its own. This section **corrects the section below it** ("later: #401 merged"), whose suspect (the ancestor poll's timing) and "Next" list are superseded.
+
+**#403 merged as `f87bfe4`** (Part of #399): with `TEAMS_MCP_DEBUG_ANCESTOR=1` the ancestor poll writes `ancestor-start`, `ancestor-look` (look result, start, failures, next wait in `ms=`) and `ancestor-fire` lines to `server.log`; with the flag unset behaviour and log output are unchanged. The Linux subreaper test sets the flag. A fresh review found no blockers; its main point was applied: the debug write now runs after the next timer is armed, and a throwing sink is ignored (a unit test covers it; it fails without the guard). It is documented in `docs/testing.md`.
+
+**The subreaper test failed a third time**, in #403's own first CI run (run 49634885333, attempt 1, ubuntu / **Node 20**, **5209 ms** against 5 s), and this time the debug lines said why: `ancestor-start start=4626` at the start, then `ancestor-look look=4626 start=4626 failures=0 ms=1500` every 1.5 s, never firing. **4626 was the helper (the subreaper), the client was 4627.** The test had killed the client before the server's startup grandparent lookup finished, so the server's start value was the subreaper itself, which the poll cannot tell from "still under the app". That is the **accepted gap** from #387 and #391, hit as a **test race**; the poll ran every 1.5 s and was never late. So it is **not** the ancestor poll's timing. The two earlier failures (Node 20, 5296 ms, run 49580299276; Node 24, 5324 ms, run 49626027069) had no debug lines, so they are probably the same race but that is not proven.
+
+**The fix** (in #403, `test/system/sessionGone.test.ts`): before `t0` and the kill, the test waits (up to 5 s, through `untilWithContext`) for `ancestor-start .*start=<client pid>` in `server.log`. The 5 s budget, the assertions and the skip conditions are unchanged. #403's rerun after the fix was green on all four test legs and the gate.
+
+**#399** stays **open** (`ready-for-agent`, `bug`) until ubuntu runs stay green. The check that settles it is a loop run of `test/system/sessionGone.test.ts` on ubuntu Node 20 and 24 under CPU load; see the next section if a workflow for it is already merged.
+
+**Next:**
+1. Run the loop (50 runs, Node 20 and 24, with load) once and record the pass count on #399; close #399 if it is clean, otherwise read the failure dumps (the `ancestor-*` lines now say what the poll saw).
+2. **Waiting on the maintainer:** the Chrome Web Store review result; whether `nativeHost` should be on for the Windows PC; the Hub PC items from the 2026-12-11 section.
+
+## Resume here (session of 2026-12-15, Mac, later: #401 merged; the subreaper test flaked again on Node 24; #399 ready-for-agent)
+
+**Superseded** by the section above: the suspect named here (the ancestor poll's timing) was wrong; the flake is a test race, and its "Next" list is done.
+
+`main` = `383f72f` (Merge #401) plus docs. The last release is still **0.3.127** with extension **1.10.3**. #401 is test-only, so nothing is unreleased that matters. This section adds to the Mac section below it; nothing in that one is superseded except its "Next" item 1 (#399 is now triaged).
+
+**#401 merged as `383f72f`** (Part of #399): on a timeout the Linux subreaper test in `test/system/sessionGone.test.ts` also reports the helper's stdout and stderr and the wrapper's ppid from `/proc/<wrapper>/stat` at the kill and at the timeout (`test/helpers/procPpid.ts`, unit test `test/unit/procPpid.test.ts`). No change under `src/`, no change to the 5 s budget or the assertions. The test skips on the Mac, so only ubuntu CI exercises it.
+
+**The subreaper test flaked a second time**, in #401's own CI (run 49626027069, attempt 1, ubuntu / Node 24, job 152833925556): `timed out waiting for the server under the subreaped npm exec to exit`, **5324 ms** against 5 s; the rerun of the failed jobs passed and #401 was merged on it. The first failure was Node 20, 5296 ms (run 49580299276 attempt 1, in #395). **What the new diagnostics showed:** the helper printed only `helper=4610 client=4611` (no prctl failure, no early death); the wrapper's ppid was 4611 (the client) at the kill and 4610 (the helper) at the timeout; the server was still alive per `ps`; `server.log` had only `start` and `role=hub via=tcp`. So the wrapper was adopted by the helper and the server did not stop within 5 s: **the ancestor poll's timing is the suspect**, not the helper or the reparenting. Both failures overran by about 0.3 s.
+
+**#399** is open, labelled `ready-for-agent` (it keeps `bug`), with a triage comment and a comment with the second failure.
+
+**Next:**
+1. A debug line from the ancestor poll in `src/lifecycle.ts` (start value, each lookup result, next delay) written to `server.log` only behind an env flag, with the subreaper test setting the flag so its timeout dump shows it; test first; do not widen the 5 s budget. See the update below if a PR for it is already open.
+2. A ubuntu loop run of the subreaper test (for example 50 runs, ideally under CPU load) to tell a flake from a real miss, then decide whether `src/lifecycle.ts` needs a change. Two failures in a handful of CI runs is enough to treat it as a real but rare miss; it can fail a release, because `version.yml` runs `npm test` before it bumps (a rerun is safe).
+3. **Waiting on the maintainer:** the Chrome Web Store review result; whether `nativeHost` should be on for the Windows PC; the Hub PC items from the 2026-12-11 section.
+
+## Resume here (session of 2026-12-15, Mac, end: Mac on 0.3.127; #381's live check passed; #387, #391 and #381 closed; #399 filed)
+
+`main` = `5a4203f` (Merge #395) plus docs. The last release is **0.3.127** with extension **1.10.3**. Nothing is merged and unreleased except docs. No code PR is open. This section supersedes the "Next" list of the section below.
+
+**Mac is on 0.3.127:** `npm i -g mcp-teams@0.3.127 --prefer-online`; `/usr/local/lib/node_modules/mcp-teams/dist/build.json` says 0.3.127 (build `df33f71f79b7`). The manager did not log `launch target changed name=teams`; it stopped the idle server (`idleMs=120000`) and the next connect started 0.3.127. `get_version`: server 0.3.127, extension 1.10.3, `restartNeeded: false`, `transport: "native"`, native host registered for Chrome and Edge.
+
+**#381's live check passed (with `"nativeHost": true`):** after `reload_extension`, `get_version` showed `transport: "native"`; `~/.mcp-teams/server.log` has no `role=hub via=tcp` line around the reload (the last is from 2026-12-13; the lines around it say `via=socket`); the extension was back in about **0.6 s** (`count=0` at 19:07:10.275, `count=1 transport=native` at 19:07:10.904), against about 5 s before. The old 0.3.126 hub then closed (`hub-closed code=1006`) and the server rejoined as `role=peer via=socket hub=0.3.127`. #381 is closed with this result.
+
+**#395 was merged as `5a4203f`** (2026-12-15 16:25:54Z; the ancestor poll backs off after 3 failed lookups, up to 30 s, and resets on success). A fresh post-merge review found no blockers; nits only (a zero or negative `ancestorFailuresBeforeBackoff` doubles the wait after every success; `ancestorMaxMs` below the base interval is not clamped; no test for `stop()` during an in-flight lookup).
+
+**Closed:** **#387** (fixed by #388, #390, #393, #395), **#391** (fixed by #393) and **#381**. The accepted gap, written on both: a start value learned after the app already died is the subreaper (or PID 1) itself, so that orphan is not noticed; the other watchers (stdin EOF, ppid change, parent gone) still apply.
+
+**New issue #399 (`needs-triage`):** the Linux subreaper system test failed once on ubuntu Node 20 in #395's CI (attempt 1 of run 49580299276, 5296 ms against 5 s; the rerun passed). The dump showed the wrapper adopted by the helper and the server still alive. Suggested: log the helper's output, the wrapper's ppid at the kill and at the timeout, and a debug line from the ancestor poll, then loop the test on ubuntu.
+
+**Left over:** `.claude/worktrees/agent-a9029951688bab2d0` (an empty `.omc` folder, not a registered worktree) is still there for the maintainer to delete. The ruleset "Protect main" still requires the gate `test`.
+
+**Next:**
+1. Triage **#399** (diagnostics first; do not widen the 5 s budget).
+2. **Waiting on the maintainer:** the Chrome Web Store review result; whether `nativeHost` should be on for the Windows PC (setup would write the manifest and `mcp-teams-hub.bat` in `%LOCALAPPDATA%\mcp-teams` and the `HKCU` keys for Chrome and Edge); the Hub PC items from the 2026-12-11 section.
+
 ## Resume here (session of 2026-12-15, Windows PC, after the release: #395 and #396 merged; the subreaper test flaked once, #397; Mac update to do)
+
+**Note added at merge (2026-12-16):** this section was written before the two Mac sections that closed #381 and worked on #399, and is placed in that order. #397, filed here, is the same flake as #399; the sections above supersede its diagnosis and the "Next" list here.
 
 `main` = `5a4203f` (Merge #395). The last release is still **0.3.127** (`5027ed6`, tag `v0.3.127`) with extension **1.10.3**. **Unreleased on `main`:** **#395** (the #387 ancestor poll backoff, a change to `src/lifecycle.ts`) and docs. A `version.yml` run with `level=auto` would cut **0.3.128**: there is no `feat:` or breaking commit since `v0.3.127`, and nothing under `extension/` has changed since `ext-v1.10.3`, so the extension would stay 1.10.3 with no `ext-v` tag. It has **not** been run, and needs the maintainer's OK. This PC runs the 0.3.127 build (`dist/build.json` build `df33f71f79b7`), built before #395; nothing was built or installed after the merges.
 
@@ -27,7 +82,7 @@
 
 ## Resume here (session of 2026-12-15, Windows PC, very end: 0.3.127 released; #395 open; Mac update and #381's live check to do)
 
-`main` = `5027ed6` (`chore(release): v0.3.127`, after Merge #394 at `7d7a1e8`). The last release is **0.3.127** with extension **1.10.3** (no `ext-v` tag was made). Nothing is merged and unreleased except docs. One PR is open: **#395** (below). This section supersedes the three "0.3.127 not released" sections below it (each now has a **Superseded** note). **Update:** #395 merged afterwards as `5a4203f`; see the newest section above.
+`main` = `5027ed6` (`chore(release): v0.3.127`, after Merge #394 at `7d7a1e8`). The last release is **0.3.127** with extension **1.10.3** (no `ext-v` tag was made). Nothing is merged and unreleased except docs. One PR is open: **#395** (below). This section supersedes the three "0.3.127 not released" sections below it (each now has a **Superseded** note). **Update:** #395 merged afterwards as `5a4203f`; see the "after the release" section above.
 
 **Released:** `version.yml` run **49578896426** (`level=auto`, from `main` at `7d7a1e8`) was green in every step, including `npm test`, the bump, the commit and tag, the build and the publish. It pushed **`5027ed6` `chore(release): v0.3.127`** (only `package.json` and `package-lock.json` changed) and the tag **`v0.3.127`**; there is no new `ext-v` tag, and `extension/manifest.json` still says 1.10.3. `npm view mcp-teams dist-tags.latest --prefer-online` shows **0.3.127**. It carries #385 (the #381 native-host wait), #388 (the #234 ancestor poll every 1.5 s and the `/proc` parent lookup), #390 (the #387 startup-null ancestor poll) and #393 (the #391 subreaper fix). The release was run only after #394 merged, because the workflow pushes to `main` and a moved `main` makes its push fail.
 

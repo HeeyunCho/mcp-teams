@@ -1,0 +1,140 @@
+# Loops test/system/sessionGone.test.ts to tell whether the #399 flake is gone: the Linux test "is gone
+# within 5 s once npm exec is adopted by a subreaper instead of PID 1 (#391)". Run by hand only; it is
+# not part of CI and never touches the required check `test` (docs/testing.md, "Flake loop").
+#
+#   gh workflow run flake-loop.yml --ref <branch> -f runs=50
+#   gh run watch
+name: Flake loop
+
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: "How many times to run the file, per Node version"
+        type: string
+        default: "50"
+      load:
+        description: "CPU-load workers kept busy during the loop (empty = one per core, 0 = none)"
+        type: string
+        default: ""
+      test_filter:
+        description: "Optional vitest -t name filter (empty = the whole file)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  loop:
+    name: sessionGone x ${{ inputs.runs }} (ubuntu-latest, Node ${{ matrix.node-version }})
+    strategy:
+      # One Node version failing doesn't cancel the other.
+      fail-fast: false
+      matrix:
+        node-version: [20, 24]
+    runs-on: ubuntu-latest
+    # Each run of the file takes roughly 10-30 s, so 50 runs fit well inside this.
+    timeout-minutes: 60
+    env:
+      RUNS: ${{ inputs.runs }}
+      LOAD: ${{ inputs.load }}
+      TEST_FILTER: ${{ inputs.test_filter }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - run: npm ci
+
+      # The system tests start dist/index.js, so build first (as `npm test` does).
+      - run: npm run build
+
+      - name: Loop the test file
+        shell: bash
+        run: |
+          set -u
+          FILE=test/system/sessionGone.test.ts
+          # The inputs reach this script only as environment variables, never pasted into it.
+          case "$RUNS" in ''|*[!0-9]*) echo "::error::runs must be a whole number, got '$RUNS'"; exit 2;; esac
+          [ "$RUNS" -ge 1 ] || { echo "::error::runs must be at least 1"; exit 2; }
+          LOAD="${LOAD:-$(nproc)}"
+          case "$LOAD" in ''|*[!0-9]*) echo "::error::load must be a whole number, got '$LOAD'"; exit 2;; esac
+
+          # CPU load: busy node loops, killed when the step ends however it ends.
+          LOAD_PIDS=()
+          cleanup() { [ "${#LOAD_PIDS[@]}" -gt 0 ] && kill "${LOAD_PIDS[@]}" 2>/dev/null; return 0; }
+          trap cleanup EXIT
+          for _ in $(seq 1 "$LOAD"); do
+            node -e 'for(;;);' &
+            LOAD_PIDS+=($!)
+          done
+          echo "node $(node -v), $RUNS runs, $LOAD load workers, filter: '${TEST_FILTER:-<none>}'"
+
+          # Same flags as `npm test`; --testTimeout etc. come from vitest.config.ts.
+          ARGS=(run "$FILE" --fileParallelism=false)
+          [ -n "$TEST_FILTER" ] && ARGS+=(-t "$TEST_FILTER")
+
+          # Reads one vitest JSON report and prints: <subreaper passed> <failed> <skipped> <seen>
+          count_subreaper() {
+            node -e '
+              const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+              const c = { passed: 0, failed: 0, skipped: 0, seen: 0 };
+              for (const f of r.testResults ?? []) for (const t of f.assertionResults ?? []) {
+                if (!/subreaper/i.test(t.fullName ?? t.title ?? "")) continue;
+                c.seen++;
+                if (t.status === "passed") c.passed++;
+                else if (t.status === "failed") c.failed++;
+                else c.skipped++;
+              }
+              console.log(c.passed, c.failed, c.skipped, c.seen);
+            ' "$1"
+          }
+
+          OUT="$RUNNER_TEMP/flake-loop"; mkdir -p "$OUT"
+          file_pass=0; file_fail=0; sub_pass=0; sub_fail=0; sub_skip=0; sub_missing=0
+          for i in $(seq 1 "$RUNS"); do
+            json="$OUT/run-$i.json"; log="$OUT/run-$i.log"
+            if npx vitest "${ARGS[@]}" --reporter=default --reporter=json --outputFile.json="$json" >"$log" 2>&1; then
+              file_pass=$((file_pass + 1)); status=pass
+            else
+              file_fail=$((file_fail + 1)); status=FAIL
+            fi
+            read -r p f s seen < <(count_subreaper "$json" 2>/dev/null || echo "0 0 0 0")
+            sub_pass=$((sub_pass + p)); sub_fail=$((sub_fail + f)); sub_skip=$((sub_skip + s))
+            [ "$seen" -eq 0 ] && sub_missing=$((sub_missing + 1))
+            echo "run $i/$RUNS: file $status, subreaper pass=$p fail=$f skip=$s"
+            if [ "$status" = FAIL ]; then
+              echo "::group::run $i failed (full output: ps, helper output, wrapper ppid, server.log)"
+              cat "$log"
+              echo "::endgroup::"
+            fi
+          done
+
+          problem=""
+          [ "$file_fail" -gt 0 ] && problem="$file_fail of $RUNS runs failed. "
+          [ "$sub_skip" -gt 0 ] && problem="${problem}The subreaper test was SKIPPED $sub_skip times; it must run on ubuntu. "
+          if [ -z "$TEST_FILTER" ] && [ "$sub_missing" -gt 0 ]; then
+            problem="${problem}The subreaper test was not in the report of $sub_missing runs (reporter or test name changed?). "
+          fi
+
+          {
+            echo "### sessionGone loop: Node ${{ matrix.node-version }}, ubuntu-latest"
+            echo
+            echo "Load workers: $LOAD. Filter: \`${TEST_FILTER:-none}\`."
+            echo
+            echo "| | runs | passed | failed | skipped |"
+            echo "|---|---:|---:|---:|---:|"
+            echo "| whole file | $RUNS | $file_pass | $file_fail | |"
+            echo "| subreaper test (#399) | $((sub_pass + sub_fail + sub_skip)) | $sub_pass | $sub_fail | $sub_skip |"
+            echo
+            if [ -n "$problem" ]; then echo "**Problem:** $problem"; else echo "No failures and no skips."; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ -n "$problem" ]; then
+            echo "::error::$problem"
+            exit 1
+          fi

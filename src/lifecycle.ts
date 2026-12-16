@@ -99,6 +99,13 @@ export interface ParentWatch {
   ancestorFailuresBeforeBackoff?: number;
   /** The longest wait between ancestor lookups while they keep failing; it also bounds how late an orphan is noticed then. */
   ancestorMaxMs?: number;
+  /**
+   * Debug lines from the ancestor poll (#399), for server.log: ancestor-start (the start value, when
+   * known or learned), ancestor-look (each lookup: a PID, null or rejected, the failure count and the
+   * next wait in ms) and ancestor-fire. Unset (the default; index.ts sets it only under
+   * TEAMS_MCP_DEBUG_ANCESTOR=1): nothing is built or written, and the poll is the same.
+   */
+  debug?: (event: string, fields: Record<string, string | number>) => void;
 }
 
 /**
@@ -125,6 +132,7 @@ export function watchParent({
   ancestorEveryMs = 1_500,
   ancestorFailuresBeforeBackoff = 3,
   ancestorMaxMs = 30_000,
+  debug,
 }: ParentWatch): () => void {
   // Started under PID 1 (a container's init, launchd): there is no parent to lose.
   if (parent <= 1) return () => {};
@@ -150,28 +158,46 @@ export function watchParent({
     if (done || !underNpx || (first !== null && first <= 1)) return;
     let start = first;
     let failures = 0;
+    // The debug sink must never change the poll's timing or decisions: it runs after a timer is armed
+    // (the fire line, which precedes the stop, is the one exception) and a throw from it is ignored.
+    const note: NonNullable<typeof debug> = (event, fields) => {
+      try {
+        debug?.(event, fields);
+      } catch {
+        // diagnostics only
+      }
+    };
     // One lookup at a time: the next is armed only after the last one settled (so lookups never overlap),
     // after ancestorEveryMs, or longer once ancestorFailuresBeforeBackoff failed in a row: doubled per
     // further failure up to ancestorMaxMs. A success resets both. An orphan is noticed late only while
     // lookups fail, and then by at most ancestorMaxMs.
     const look = async () => {
-      const now = await parentOf(parent).catch(() => null);
+      let rejected = false;
+      let learned = false;
+      const now = await parentOf(parent).catch(() => ((rejected = true), null));
       if (done) return;
       if (now === null) failures++;
       else {
         failures = 0;
         if (start === null) {
           start = now;
-          if (now <= 1) return;
-        } else if (now !== start) return gone();
+          if (now <= 1) return note("ancestor-start", { start: now });
+          learned = true;
+        } else if (now !== start) {
+          note("ancestor-fire", { start, look: now });
+          return gone();
+        }
       }
       const over = failures - ancestorFailuresBeforeBackoff;
       const wait = over < 0 ? ancestorEveryMs : Math.min(ancestorMaxMs, ancestorEveryMs * 2 ** Math.min(over + 1, 30));
       ancestor = setTimeout(look, wait);
       ancestor.unref();
+      if (learned) note("ancestor-start", { start: now! });
+      note("ancestor-look", { look: rejected ? "rejected" : (now ?? "null"), start: start ?? "null", failures, ms: wait });
     };
     ancestor = setTimeout(look, ancestorEveryMs);
     ancestor.unref();
+    note("ancestor-start", { start: start ?? "null" });
   });
   watcher.unref();
   return () => ((done = true), stop());
