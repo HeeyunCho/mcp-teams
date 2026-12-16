@@ -241,7 +241,8 @@ describe("#304: health through the launcher", { timeout: 90_000 }, () => {
     // The marker moves to running/ just after ok/ is written, not with it.
     const starting = health(home, "starting", v);
     await until(() => readdirSync(starting).length === 0, MARKER_MOVE_MS, "the starting marker to move");
-    expect(readdirSync(health(home, "running", v))).toHaveLength(1);
+    // A pinned client's probe starts a sibling server first: its dead marker is removed just after ours moves.
+    await until(() => readdirSync(health(home, "running", v)).length === 1, MARKER_MOVE_MS, "the probe's dead marker to be removed");
   });
 
   /**
