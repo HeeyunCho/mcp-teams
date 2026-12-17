@@ -6,19 +6,20 @@
 
 **#304, both still drafts, neither merged** (merging ships with the next release):
 - **#409** at `9d43b94`: the test helper's `LAUNCH_BUDGET_MS` is now `TEAMS_MCP_LAUNCH_BUDGET_MS`; the PR body no longer says "stacked on #408" and has the load-loop result for `test/system/launcher.test.ts` (20 / 20 runs passed, 4 parallel x 5 rounds, Node 24). CI green.
-- **#410** at `db92653` (it contains #409 `9d43b94`), CI green on ubuntu and windows, Node 20 and 24. The three should-fix items of the full review are fixed, test first:
+- **#410** at `4d78722` (it contains #409 `9d43b94`), CI green. Draft. The three should-fix items of the full review are fixed, test first:
   - `npm view` and `npm install` run with the store (`~/.mcp-teams`) as cwd, so a project `.npmrc` in the server's folder is not read.
   - A server that exits mid-check kills its npm and selftest and releases `update/lock`; on Windows a lock whose owner is dead is taken over at once. SIGKILL or a fatal crash still leaves npm running on macOS and Linux (lock stays 10 minutes).
   - `findNpmCli` now finds npm on a Homebrew install (the prefix copy). `/opt/homebrew` is covered only by a fake layout; this Mac's `node` is not from Homebrew.
   - Also fixed: a relative `TEAMS_MCP_HOME` no longer breaks the install (`--prefix` is absolute).
-  - A fresh review of these fixes found no blockers; its nits are open (below).
+  - The two nits of the first re-review are fixed too: an abandoned install starts no selftest and renames nothing after the lock is released (`5fd681d`); `npm view` gets an explicit `--prefix <store>/versions`, so a store inside a project never reads that project's `.npmrc` (`6bb65c0`).
+  - Later review rounds, each fixed test first with a fresh review of the fix: (1) the rename retry loop kept renaming after the session ended, now it stops (`3787c8c`); (2) `stageVersion` ran destructive steps before any abandon check, now it checks at the top and after each `removeTree` (`2c5c36c`); (3) `switchToAsync` could write the launcher and pointer after the lock was released, now a switch cut off by the session ending writes nothing and its check prunes and records nothing (`4d78722`). The reviews found no blockers.
 
-**Open nits on #410** (comment of 2026-12-17 on the PR):
-- [ ] `src/updater.ts`: a session ending between npm's exit and its callback can still start the selftest and the final rename after the lock is released (guard on `abandoned`).
-- [ ] `src/updater.ts`: a `TEAMS_MCP_HOME` inside a project still lets `npm view` read that project's `.npmrc` (pass `--prefix` / `--userconfig`).
+**Still open on #410** (comments of 2026-12-17 on the PR):
+- [ ] **should-fix, in work:** `prune()` in `src/updater.ts` needs an `abandonedCheck()` at the top of each loop iteration and before `renameSync` (its floor can come from a stale pointer); `atomicWriteAsync` needs an abandon check in its retry loop and between `writeFile` and `rename`, and must unlink the temp file when abandoned. Also run `switched()` before the third `abandonedCheck()` in `switchToAsync`, and extend `test/unit/abandonSwitch.test.ts` (it reaches only the first checkpoint, so it would pass with the 2nd and 3rd check deleted).
+- [ ] should-fix or accept: `fs.rm` has no abort signal, so an abandon during `removeTree` lets the delete run on while another server fills the same `.tmp`; the harm is a failed install, not a bad one. Only the top check in `stageVersion` is tested.
 - [ ] `src/launch.cts`: lock takeover by pid check could take a live lock on a store seen by two pid namespaces (WSL and Windows on one home).
-- [ ] Not changed: `install --prefix` skips the global npm config, `npm view` reads it.
-- [ ] Earlier review nits still open: the selftest never runs the new `launch.cjs`; an abandoned install can leave a `.tmp` for an older version that nothing removes; `get_version` may say "npm not found" to npx users; `prune` rebuilds the health layout that `launch.cts` owns; `docs/testing.md` is slightly incomplete.
+- [ ] Not changed: `install --prefix` moves npm's global config path, so `view` and `install` now both read `<prefix>/etc/npmrc`; the user's global npm config is skipped.
+- [ ] Nits: the selftest never runs the new `launch.cjs`; an abandoned install can leave a `.tmp` for an older version that nothing removes; `get_version` may say "npm not found" to npx users; `prune` rebuilds the health layout that `launch.cts` owns; `docs/testing.md` is slightly incomplete; `test/helpers/fakeNpm.ts` `lingerMs` grandchild has no `windowsHide` and can poll forever; the one-test-per-file isolation relies on vitest file isolation; `autoupdate.ts:95` fires only for an injected `switchTo` (harmless).
 
 **#304 left:** rollback; one "what would my entry start now" function; setup moving the apps and the host to `launch.cjs` (the `feat!:`, 0.5.0).
 
