@@ -4,7 +4,7 @@
 // place. Nothing here reaches the registry: the fake npm writes a fake package and records how it
 // was started.
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join, relative as relativePath } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { isValidVersion, LAUNCHER_FILE, packageDir } from "../../src/launch.cjs";
 import { installVersion, latestVersion, prune, switchTo } from "../../src/updater.js";
@@ -30,6 +30,16 @@ describe("#304: installVersion", { timeout: 20_000 }, () => {
     expect(call.args).toEqual(["install", "--prefix", join(home, "versions", "0.27.0.tmp"), "mcp-teams@0.27.0", "--ignore-scripts", "--omit=dev", "--no-audit", "--no-fund"]);
     // Started directly by this process: a shell (cmd.exe, sh) would sit in between.
     expect(call.ppid).toBe(process.pid);
+  });
+
+  // TEAMS_MCP_HOME may be relative; npm runs with the store as its cwd, so a relative --prefix would land inside it.
+  it("installs into the store when its path is relative to the working directory", async () => {
+    const relative = relativePath(process.cwd(), home);
+    expect(isAbsolute(relative)).toBe(false);
+    const npm = fakeNpm();
+    await installVersion(relative, "0.27.0", { npmCli: npm.npmCli, selftest: passes });
+    expect(isValidVersion(home, "0.27.0")).toBe(true);
+    expect(npm.calls()[0].args).toContain(join(home, "versions", "0.27.0.tmp"));
   });
 
   it("leaves a valid versions/<v> and no .tmp folder", async () => {

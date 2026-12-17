@@ -10,7 +10,7 @@ import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync } from "node:fs";
 import { readFile, rename as renameAsync, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, posix, win32 } from "node:path";
+import { basename, dirname, join, posix, resolve, win32 } from "node:path";
 import type { SELFTEST_ENV } from "./config.js";
 import {
   atomicWrite,
@@ -283,7 +283,7 @@ export async function installVersion(home: string, v: string, deps: { npmCli: st
     v,
     async (tmp) => {
       mkdirSync(tmp, { recursive: true });
-      await npm(deps.npmCli, ["install", "--prefix", tmp, `mcp-teams@${v}`, "--ignore-scripts", "--omit=dev", "--no-audit", "--no-fund", ...(deps.npmArgs ?? [])], home, INSTALL_TIMEOUT_MS);
+      await npm(deps.npmCli, ["install", "--prefix", resolve(tmp), `mcp-teams@${v}`, "--ignore-scripts", "--omit=dev", "--no-audit", "--no-fund", ...(deps.npmArgs ?? [])], home, INSTALL_TIMEOUT_MS);
     },
     deps.selftest ?? runSelftest,
   );
