@@ -214,7 +214,8 @@ export async function runSelftest(pkgDir: string, opts: { timeoutMs?: number; rm
  * It runs in the store, never in the folder the server was started in: npm reads the .npmrc of the
  * project around its working folder, and a project's registry must not decide where this package
  * comes from. The store holds no package.json, node_modules or .npmrc of its own, so the user's
- * ~/.npmrc (registry, proxy) applies as before.
+ * ~/.npmrc (registry, proxy) applies as before. A store inside a project still has that project
+ * around it: latestVersion gives npm a --prefix inside the store, as the install has.
  */
 function npm(npmCli: string, args: string[], home: string, timeoutMs: number): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -235,7 +236,10 @@ export const LATEST_VERSION_TIMEOUT_MS = 30_000;
  * registry and proxy apply, as they do to the install that follows.
  */
 export async function latestVersion(npmCli: string, home: string, opts: { timeoutMs?: number } = {}): Promise<string> {
-  const out = await npm(npmCli, ["view", "mcp-teams", "dist-tags.latest", "--json"], home, opts.timeoutMs ?? LATEST_VERSION_TIMEOUT_MS);
+  // --prefix puts npm's project folder in <store>/versions (absolute: npm runs with the store as its cwd), so it never
+  // walks up from the store into the .npmrc of a project the store may sit in (TEAMS_MCP_HOME). No --userconfig: the
+  // prefix leaves the user's ~/.npmrc (or NPM_CONFIG_USERCONFIG) as npm itself resolves it, which is what must apply.
+  const out = await npm(npmCli, ["view", "mcp-teams", "dist-tags.latest", "--json", "--prefix", join(resolve(home), "versions")], home, opts.timeoutMs ?? LATEST_VERSION_TIMEOUT_MS);
   let v: unknown;
   try {
     v = JSON.parse(out);

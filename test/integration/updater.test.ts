@@ -3,13 +3,14 @@
 // npm-cli.js with this Node into versions/<v>.tmp, checks what it got, and only then renames it into
 // place. Nothing here reaches the registry: the fake npm writes a fake package and records how it
 // was started.
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative as relativePath } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { isValidVersion, LAUNCHER_FILE, packageDir } from "../../src/launch.cjs";
-import { installVersion, latestVersion, prune, switchTo } from "../../src/updater.js";
+import { findNpmCli, installVersion, latestVersion, prune, switchTo } from "../../src/updater.js";
 import { fakeNpm, passes } from "../helpers/fakeNpm.js";
-import { fakeVersion, makeStore, removeTempDirs } from "../helpers/launcherStore.js";
+import { fakeVersion, makeStore, removeTempDirs, tempDir } from "../helpers/launcherStore.js";
 
 /** What is in the store's versions/ folder (installs and .tmp folders alike). */
 const versionFolders = () => (existsSync(join(home, "versions")) ? readdirSync(join(home, "versions")) : []);
@@ -119,7 +120,38 @@ describe("#304: latestVersion", { timeout: 20_000 }, () => {
   it("asks npm for the latest dist-tag", async () => {
     const npm = fakeNpm({ latest: "0.27.0" });
     expect(await latestVersion(npm.npmCli, home)).toBe("0.27.0");
-    expect(npm.calls()[0].args).toEqual(["view", "mcp-teams", "dist-tags.latest", "--json"]);
+    const { args } = npm.calls()[0];
+    expect(args.slice(0, 4)).toEqual(["view", "mcp-teams", "dist-tags.latest", "--json"]);
+    expect(args.slice(4)).toEqual(["--prefix", join(home, "versions")]);
+  });
+
+  // A store inside a project (TEAMS_MCP_HOME) must not let npm walk up into the project's .npmrc,
+  // while the user's own ~/.npmrc still applies. What the fake npm was given is replayed on the real
+  // npm's `config get registry` (reads configuration only, no registry call), in the folder it ran in.
+  it("does not read the .npmrc of a project around the store, but the user's", async (ctx) => {
+    const realNpm = findNpmCli();
+    if (!realNpm) ctx.skip("no npm beside this Node");
+    const project = tempDir("mt-proj-");
+    writeFileSync(join(project, "package.json"), "{}");
+    writeFileSync(join(project, ".npmrc"), "registry=https://project.example/\n");
+    const store = join(project, "store");
+    mkdirSync(store);
+    const userHome = tempDir("mt-user-");
+    writeFileSync(join(userHome, ".npmrc"), "registry=https://user.example/\n");
+    const npm = fakeNpm({ latest: "0.27.0" });
+    await latestVersion(npm.npmCli, store);
+    const { args, cwd } = npm.calls()[0];
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^npm_config_/i.test(k)));
+    const registry = execFileSync(process.execPath, [realNpm!, "config", "get", "registry", ...args.slice(4)], { cwd, env: { ...env, HOME: userHome, USERPROFILE: userHome }, encoding: "utf8" });
+    expect(registry.trim()).toBe("https://user.example/");
+  });
+
+  it("asks with an absolute --prefix when the store path is relative", async (ctx) => {
+    const relative = relativePath(process.cwd(), home);
+    if (isAbsolute(relative)) ctx.skip("the store has no path relative to the working directory");
+    const npm = fakeNpm({ latest: "0.27.0" });
+    await latestVersion(npm.npmCli, relative);
+    expect(npm.calls()[0].args.slice(4)).toEqual(["--prefix", join(home, "versions")]);
   });
 
   // npm reads the .npmrc of the project around its working folder; the install (--prefix) reads none.
