@@ -355,8 +355,9 @@ export async function switchToAsync(home: string, v: string): Promise<void> {
   await atomicWriteAsync(join(home, LAUNCHER_FILE), launcher);
   abandonedCheck();
   await atomicWriteAsync(join(home, "current"), JSON.stringify(nextPointer(home, v)));
-  abandonedCheck();
+  // The pointer names v now, so its marks are settled even if the session ended just after the write.
   switched(home, v);
+  abandonedCheck();
 }
 
 const notInstalled = (home: string, v: string) => `mcp-teams ${v} is not installed in ${join(home, "versions")}`;
@@ -390,6 +391,8 @@ export async function atomicWriteAsync(path: string, text: string, deps: { renam
     try {
       // In the try, so a write cut short (e.g. a full disk) also removes its temp file.
       if (attempt === 0) await writeFile(tmp, text);
+      // Before every rename, a retry's too: once the session ended the lock is released and path may be another server's.
+      abandonedCheck();
       await rename(tmp, path);
       return;
     } catch (err) {
@@ -418,6 +421,8 @@ export async function prune(home: string, isInUse: (v: string) => boolean = () =
   const removed: string[] = [];
   const kept = (v: string) => compareVersions(v, floor) >= 0 || isInUse(v) || liveStarts(home, v);
   for (const v of installedVersions(home)) {
+    // Nothing is looked at or renamed once the session ended: the lock is released, so the store may be another server's.
+    abandonedCheck();
     if (kept(v)) continue;
     const dir = join(home, "versions", v);
     const doomed = `${dir}.tmp`;
@@ -425,8 +430,11 @@ export async function prune(home: string, isInUse: (v: string) => boolean = () =
       await removeTree(doomed, 0);
       // Again right before the rename, in the same tick: a start of v may have begun during the await.
       if (kept(v)) continue;
+      abandonedCheck();
       renameSync(dir, doomed);
     } catch {
+      // The check's own throw ends the prune; any other failure keeps just this version.
+      abandonedCheck();
       continue;
     }
     removed.push(v);
