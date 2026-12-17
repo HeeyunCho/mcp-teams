@@ -1,5 +1,37 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-17, Mac: #410 review fixes done; #409 and #410 still drafts; Dependabot alert 16 fixed by #413)
+
+`main` = `f77539e` (merge of #413) plus docs; the last release is still **0.4.0** (extension **1.10.3**), nothing was released today. Other sections stay valid except where this one says otherwise; in particular the "not yet reviewed" for #410 below is out of date: both drafts were reviewed (comments on the PRs).
+
+**#304, both still drafts, neither merged** (merging ships with the next release):
+- **#409** at `9d43b94`: the test helper's `LAUNCH_BUDGET_MS` is now `TEAMS_MCP_LAUNCH_BUDGET_MS`; the PR body no longer says "stacked on #408" and has the load-loop result for `test/system/launcher.test.ts` (20 / 20 runs passed, 4 parallel x 5 rounds, Node 24). CI green.
+- **#410** at `db92653` (it contains #409 `9d43b94`), CI green on ubuntu and windows, Node 20 and 24. The three should-fix items of the full review are fixed, test first:
+  - `npm view` and `npm install` run with the store (`~/.mcp-teams`) as cwd, so a project `.npmrc` in the server's folder is not read.
+  - A server that exits mid-check kills its npm and selftest and releases `update/lock`; on Windows a lock whose owner is dead is taken over at once. SIGKILL or a fatal crash still leaves npm running on macOS and Linux (lock stays 10 minutes).
+  - `findNpmCli` now finds npm on a Homebrew install (the prefix copy). `/opt/homebrew` is covered only by a fake layout; this Mac's `node` is not from Homebrew.
+  - Also fixed: a relative `TEAMS_MCP_HOME` no longer breaks the install (`--prefix` is absolute).
+  - A fresh review of these fixes found no blockers; its nits are open (below).
+
+**Open nits on #410** (comment of 2026-12-17 on the PR):
+- [ ] `src/updater.ts`: a session ending between npm's exit and its callback can still start the selftest and the final rename after the lock is released (guard on `abandoned`).
+- [ ] `src/updater.ts`: a `TEAMS_MCP_HOME` inside a project still lets `npm view` read that project's `.npmrc` (pass `--prefix` / `--userconfig`).
+- [ ] `src/launch.cts`: lock takeover by pid check could take a live lock on a store seen by two pid namespaces (WSL and Windows on one home).
+- [ ] Not changed: `install --prefix` skips the global npm config, `npm view` reads it.
+- [ ] Earlier review nits still open: the selftest never runs the new `launch.cjs`; an abandoned install can leave a `.tmp` for an older version that nothing removes; `get_version` may say "npm not found" to npx users; `prune` rebuilds the health layout that `launch.cts` owns; `docs/testing.md` is slightly incomplete.
+
+**#304 left:** rollback; one "what would my entry start now" function; setup moving the apps and the host to `launch.cjs` (the `feat!:`, 0.5.0).
+
+**Dependabot alert 16** (vite, critical, development scope) is fixed: #413 locked vite at 8.3.7 (rolldown 1.2.19), lockfile only, merged as `f77539e`. mcp-teams was never exposed: vite is only vitest's optional peer, nothing starts a vite dev server, and it is not in the published package.
+
+**Waiting on the maintainer** (the checklist of the section below still stands):
+- [ ] Windows PC check for #123 (`git pull`, `npm run build`, `setup`; Chrome and Edge start the host, `get_version` shows `native`, the permission warning appears).
+- [ ] Hub PC `server.log` around 2026-12-15 11:00-12:00 UTC and which browser ran the extension (#384).
+- [ ] The Chrome Web Store review result.
+- [ ] `pairing.json` for sideloaded copies: keep (current) or retire.
+- [ ] May setup move this Mac's Claude entries to `launch.cjs` for 0.5.0? (So far: answer **n**.)
+- [ ] Confirm the rewrite of ADR 0002 decision 3 (when a start counts as good) in #409.
+
 ## Resume here (session of 2026-12-16, Mac, later: #399 and #397 closed; 0.4.0 released and verified on the Mac; #123's Windows check open; #304 in drafts)
 
 `main` = `351a515` (`chore(release): v0.4.0`) plus docs. The last release is **0.4.0** with extension **1.10.3**. This section supersedes the "Next" list of the section below.
