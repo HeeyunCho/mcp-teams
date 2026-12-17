@@ -33,9 +33,10 @@ describe("#304: installVersion", { timeout: 20_000 }, () => {
   });
 
   // TEAMS_MCP_HOME may be relative; npm runs with the store as its cwd, so a relative --prefix would land inside it.
-  it("installs into the store when its path is relative to the working directory", async () => {
+  it("installs into the store when its path is relative to the working directory", async (ctx) => {
     const relative = relativePath(process.cwd(), home);
-    expect(isAbsolute(relative)).toBe(false);
+    // On Windows a store on another drive than the working directory has no relative path.
+    if (isAbsolute(relative)) ctx.skip("the store has no path relative to the working directory");
     const npm = fakeNpm();
     await installVersion(relative, "0.27.0", { npmCli: npm.npmCli, selftest: passes });
     expect(isValidVersion(home, "0.27.0")).toBe(true);
