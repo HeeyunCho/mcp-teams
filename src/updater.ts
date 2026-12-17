@@ -37,6 +37,7 @@ export { acquireLock, LOCK_STALE_MS } from "./launch.cjs";
 const children = new Set<ChildProcess>();
 const locks = new Set<() => void>();
 let abandoned = false;
+const ABANDONED = "the update was abandoned";
 
 /** Whether abandonUpdate was called: nothing more is started, and what was cut off didn't fail. */
 export const updateAbandoned = () => abandoned;
@@ -98,6 +99,11 @@ export function satisfiesEngines(range: string | undefined, nodeVersion: string 
   const m = range?.trim().match(/^>=\s*(\d+)(?:\.(\d+))?(?:\.(\d+))?$/);
   if (!m) return true;
   return compareVersions(nodeVersion, [m[1], m[2] ?? "0", m[3] ?? "0"].join(".")) >= 0;
+}
+
+/** Throws the error an abandoned update ends with, for work that must not start once the lock is released. */
+function abandonedCheck(): void {
+  if (abandoned) throw new Error(ABANDONED);
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -212,7 +218,7 @@ export async function runSelftest(pkgDir: string, opts: { timeoutMs?: number; rm
  */
 function npm(npmCli: string, args: string[], home: string, timeoutMs: number): Promise<string> {
   return new Promise((resolve, reject) => {
-    if (abandoned) return reject(new Error("the update was abandoned"));
+    if (abandoned) return reject(new Error(ABANDONED));
     const child = execFile(process.execPath, [npmCli, ...args], { cwd: home, timeout: timeoutMs, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) reject(new Error(`npm ${args[0]} failed: ${(String(stderr).trim() || err.message).slice(-500)}`));
       else resolve(String(stdout));
@@ -261,12 +267,16 @@ async function stageVersion(home: string, v: string, fill: (tmp: string) => Prom
   }
   try {
     await fill(tmp);
+    // npm may have exited just before the session ended, its callback still to come: the lock is gone.
+    abandonedCheck();
     await checkCandidate(join(tmp, "node_modules", "mcp-teams"), v, selftest);
   } catch (err) {
     // Not once abandoned: the lock is released, and another server may be filling this .tmp by now.
     if (!abandoned) await removeTree(tmp);
     throw err;
   }
+  // The session may have ended during the selftest (which abandonUpdate cuts off, or which had just passed).
+  abandonedCheck();
   await renameWithRetry(tmp, dest);
 }
 

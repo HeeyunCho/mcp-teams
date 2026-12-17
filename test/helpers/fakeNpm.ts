@@ -26,6 +26,15 @@ mkdirSync(join(dir, "dist"), { recursive: true });
 writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "mcp-teams", version: v, engines: opts.engines }));
 writeFileSync(join(dir, "dist", "index.js"), "");
 writeFileSync(join(dir, "dist", "launch.cjs"), "// launcher of " + v + "\\n");
+if (opts.lingerMs) {
+  // A grandchild keeps npm's stdout pipe open after npm itself is gone: the caller sees npm's
+  // "exit" but not its "close" until then. It writes npm-exited once npm is really gone.
+  const code = "const { writeFileSync } = require('node:fs');" +
+    "const ppid = " + process.pid + ";" +
+    "const alive = () => { try { process.kill(ppid, 0); return true; } catch { return false; } };" +
+    "const t = setInterval(() => { if (alive()) return; clearInterval(t); writeFileSync(" + JSON.stringify(join(__dirname, "npm-exited")) + ", ''); setTimeout(() => {}, " + opts.lingerMs + "); }, 10);";
+  require("node:child_process").spawn(process.execPath, ["-e", code], { detached: true, stdio: ["ignore", "inherit", "inherit"] }).unref();
+}
 `;
 
 export interface FakeNpmOptions {
@@ -33,6 +42,8 @@ export interface FakeNpmOptions {
   engines?: { node: string };
   latest?: unknown;
   fail?: string;
+  /** The fake npm exits at once, but its stdout stays open this long (so its "close" comes late). */
+  lingerMs?: number;
 }
 
 export function fakeNpm(opts: FakeNpmOptions = {}) {
@@ -45,7 +56,7 @@ export function fakeNpm(opts: FakeNpmOptions = {}) {
       .split("\n")
       .filter(Boolean)
       .map((l) => JSON.parse(l) as { execPath: string; args: string[]; ppid: number; cwd: string });
-  return { npmCli: join(dir, "npm-cli.cjs"), calls };
+  return { npmCli: join(dir, "npm-cli.cjs"), calls, exitedMarker: join(dir, "npm-exited") };
 }
 
 /** A selftest that always passes. */
