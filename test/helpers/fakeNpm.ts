@@ -33,7 +33,7 @@ if (opts.lingerMs) {
     "const ppid = " + process.pid + ";" +
     "const alive = () => { try { process.kill(ppid, 0); return true; } catch { return false; } };" +
     "const t = setInterval(() => { if (alive()) return; clearInterval(t); writeFileSync(" + JSON.stringify(join(__dirname, "npm-exited")) + ", ''); setTimeout(() => {}, " + opts.lingerMs + "); }, 10);";
-  require("node:child_process").spawn(process.execPath, ["-e", code], { detached: true, stdio: ["ignore", "inherit", "inherit"] }).unref();
+  require("node:child_process").spawn(process.execPath, ["-e", code], { detached: true, windowsHide: true, stdio: ["ignore", "inherit", "inherit"] }).unref();
 }
 `;
 

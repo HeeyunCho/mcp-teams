@@ -123,6 +123,8 @@ export async function renameWithRetry(from: string, to: string, opts: { tries?: 
     } catch (err) {
       if (attempt >= tries || !RETRIED.has((err as NodeJS.ErrnoException).code ?? "")) throw err;
       await sleep(Math.min(delayMs * 2 ** (attempt - 1), 2_000));
+      // The session may have ended during the wait: the lock is released, so no more renames.
+      abandonedCheck();
     }
   }
 }
@@ -296,6 +298,7 @@ export async function installVersion(home: string, v: string, deps: { npmCli: st
     home,
     v,
     async (tmp) => {
+      abandonedCheck();
       mkdirSync(tmp, { recursive: true });
       await npm(deps.npmCli, ["install", "--prefix", resolve(tmp), `mcp-teams@${v}`, "--ignore-scripts", "--omit=dev", "--no-audit", "--no-fund", ...(deps.npmArgs ?? [])], home, INSTALL_TIMEOUT_MS);
     },
