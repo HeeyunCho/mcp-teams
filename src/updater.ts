@@ -349,8 +349,13 @@ export function switchTo(home: string, v: string): void {
 /** switchTo for a running server: the same writes, with the retries waiting on timers so MCP calls aren't held up. */
 export async function switchToAsync(home: string, v: string): Promise<void> {
   if (!isValidVersion(home, v)) throw new Error(notInstalled(home, v));
-  await atomicWriteAsync(join(home, LAUNCHER_FILE), await readFile(join(packageDir(home, v), "dist", LAUNCHER_FILE), "utf8"));
+  // Nothing is written once the session ended (abandonUpdate): the lock is released, so the store may be another server's.
+  const launcher = await readFile(join(packageDir(home, v), "dist", LAUNCHER_FILE), "utf8");
+  abandonedCheck();
+  await atomicWriteAsync(join(home, LAUNCHER_FILE), launcher);
+  abandonedCheck();
   await atomicWriteAsync(join(home, "current"), JSON.stringify(nextPointer(home, v)));
+  abandonedCheck();
   switched(home, v);
 }
 
@@ -441,4 +446,8 @@ export async function prune(home: string, isInUse: (v: string) => boolean = () =
  * (while Windows reports a file busy) wait on timers. A link inside, a junction too, is
  * removed, never followed.
  */
+// fs.rm has no abort signal: a delete that is running when the session ends (abandonUpdate) runs on
+// through the drain window, and may remove files another server just wrote into the same .tmp. Accepted:
+// that server's own checks (checkCandidate, selftest) then fail its install, which is retried later;
+// a half-deleted .tmp is removed again at the start of the next install.
 const removeTree = (path: string, maxRetries = 3) => rm(path, { recursive: true, force: true, maxRetries });

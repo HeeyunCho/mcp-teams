@@ -92,6 +92,7 @@ export async function checkForUpdate(
       if (updateAbandoned()) return "abandoned";
       // Clears the bad marks too, when latest is newer than all of them (as switchTo does).
       await (deps.switchTo ?? switchToAsync)(home, latest);
+      if (updateAbandoned()) return "abandoned";
       // Never this server's own version: once another session has switched, it can be older than
       // both current and previous. prune also skips every version a live process was started
       // from (its start marker), so other sessions' versions are kept as well.
@@ -99,6 +100,7 @@ export async function checkForUpdate(
       console.error(`[mcp-teams ${running}] installed ${latest}; it runs from the next start${removed.length ? ` (removed ${removed.join(", ")})` : ""}`);
       result = "installed";
     }
+    if (updateAbandoned()) return "abandoned";
     const done = now();
     await writeState(home, { lastCheckAt: done, nextCheckAt: nextCheckAfter(0, done), failures: 0, lastError: null, latest });
     return result;
