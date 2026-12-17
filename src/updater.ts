@@ -266,10 +266,14 @@ const INSTALL_TIMEOUT_MS = 5 * 60_000;
 async function stageVersion(home: string, v: string, fill: (tmp: string) => Promise<void> | void, selftest: typeof runSelftest): Promise<void> {
   const dest = join(home, "versions", v);
   const tmp = `${dest}.tmp`;
+  // Nothing below may touch the store once the session ended: the lock is released, so these folders may be another server's.
+  abandonedCheck();
   await removeTree(tmp);
+  abandonedCheck();
   if (existsSync(dest)) {
     await renameWithRetry(dest, tmp);
     await removeTree(tmp);
+    abandonedCheck();
   }
   try {
     await fill(tmp);

@@ -1,5 +1,6 @@
 // #304: the session ends while the rename waits to retry (Windows: antivirus holds a file). A file
-// of its own: once abandoned, the process stays so.
+// of its own: once abandoned, the process stays so (the flag is per process, and vitest isolates each
+// test file in its own worker; --no-isolate would break this).
 import { expect, it } from "vitest";
 import { abandonUpdate, renameWithRetry } from "../../src/updater.js";
 
