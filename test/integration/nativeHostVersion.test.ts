@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ExtensionBridge } from "../../src/bridge.js";
+import { DEFAULT_BRIDGE_OPTIONS, ExtensionBridge } from "../../src/bridge.js";
 import { installNativeHost } from "../../src/nativehost.js";
 import type { registerTools } from "../../src/tools.js";
 import { FAST, fakeExtension, TOKEN } from "../helpers/bridgeHarness.js";
@@ -132,7 +132,9 @@ describe("#195: get_version reports the native host refusing an extension on the
     const path = tempSocket();
     const host = await started(new ExtensionBridge(0, TOKEN, "1.0.0", { ...FAST, hostSocket: path, features: ["native"], socketNeedsProof: false }));
     await until(() => host.port > 0, 3_000, "the host's TCP listener");
-    const server = await started(new ExtensionBridge(host.port, TOKEN, "1.0.0", { ...FAST, hubSocket: path }));
+    // The production join timeout, not FAST's 500 ms: a socket join with the token proof must finish
+    // before the hubIsHost assertion, and a thin window flakes under load.
+    const server = await started(new ExtensionBridge(host.port, TOKEN, "1.0.0", { ...FAST, hubSocket: path, joinTimeoutMs: DEFAULT_BRIDGE_OPTIONS.joinTimeoutMs }));
     expect(server.hubIsHost).toBe(true);
     const nativeOn = (b: ExtensionBridge) => getVersion(b, { port: b.port, token: TOKEN, nativeHost: true }, { nativeHost: where() });
     expect((await nativeOn(server)).nativeHost).not.toHaveProperty("refusedOnPort");

@@ -11,7 +11,7 @@ import { basename, join } from "node:path";
 import { PassThrough } from "node:stream";
 import WebSocket, { WebSocketServer } from "ws";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ExtensionBridge, proof, type BridgeOptions } from "../../src/bridge.js";
+import { DEFAULT_BRIDGE_OPTIONS, ExtensionBridge, proof, type BridgeOptions } from "../../src/bridge.js";
 import { EXTENSION_ID, SIDELOADED_ORIGIN } from "../../src/extension.js";
 import { FrameDecoder, NativePort } from "../../src/native.js";
 import { fakeExtension, FAST, TOKEN } from "../helpers/bridgeHarness.js";
@@ -380,7 +380,9 @@ describe("#123: servers and the hub socket", () => {
     nativeExtension(hub);
     await until(() => hub.connected && hub.port > 0, 3_000, "the host with its extension");
     const { port } = await rawHolder(); // a port nobody serves: the server must not need it
-    const s = await server(port, "0.3.56", { hubSocket: path });
+    // The production join timeout, not FAST's 500 ms: a socket join with the token proof must finish
+    // before the role assertion, and a thin window flakes under load.
+    const s = await server(port, "0.3.56", { hubSocket: path, joinTimeoutMs: DEFAULT_BRIDGE_OPTIONS.joinTimeoutMs });
     expect(s.role).toBe("peer");
     expect(s.hubIsHost).toBe(true);
     await until(() => s.connected);
