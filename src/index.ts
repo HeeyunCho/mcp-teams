@@ -96,9 +96,19 @@ if (command === "selftest") {
   // bridge (it could become the hub, or make the live hub step down as a newer peer), never touches
   // the extension folder and records no health. The bridge's constructor opens no socket.
   const bridge = new ExtensionBridge(config.port, config.token, SERVER_VERSION);
-  process.stdin.on("close", () => process.exit(0));
-  serveStdio(({ era }) => createServer(bridge, era), { onerror: (err) => toStderr("[mcp-teams] stdio:", err) });
-  // Nothing below runs for a selftest: it ends when stdin closes.
+  const stdio = serveStdio(({ era }) => createServer(bridge, era), { onerror: (err) => toStderr("[mcp-teams] stdio:", err) });
+  // #410: it is an MCP server process, so it ends like one. The bridge never started, so closing is closing stdio.
+  const ending = serverEnding({
+    close: () => stdio.close().catch(() => {}),
+    drain: () => stdio.close().catch(() => {}),
+    drainMs: 0,
+    exit: (code) => process.exit(code),
+    setReason: () => {},
+  });
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => void ending.signal(signal));
+  process.stdin.on("close", () => void ending.sessionGone("stdin-closed"));
+  watchParent({ parent: startedBy, underNpx, grandparent: startedUnder, onGone: () => void ending.sessionGone("parent-gone") });
+  // Nothing below runs for a selftest: it ends when stdin closes, its parent is gone or a signal comes.
   await new Promise<never>(() => {});
 }
 

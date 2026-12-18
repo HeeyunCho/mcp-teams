@@ -3,15 +3,15 @@
 // updater runs on a freshly installed version. It must answer MCP without touching the bridge (it
 // could become the hub, or make the live hub step down as a newer peer) or the installed extension
 // folder. Runs the built files.
-import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { rm as rmAsync } from "node:fs/promises";
 import { createServer, type AddressInfo, type Server } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SELFTEST_ENV } from "../../src/config.js";
-import { packageDir } from "../../src/launch.cjs";
+import { packageDir, START_PPID_ENV } from "../../src/launch.cjs";
 import { runSelftest } from "../../src/updater.js";
 import { fakeVersion, makeStore, removeTempDirs, tempDir } from "../helpers/launcherStore.js";
 import { requireBuild } from "../helpers/requireBuild.js";
@@ -25,7 +25,19 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 let sentinels: Server[] = [];
 let children: ChildProcess[] = [];
+let strayFds: number[] = [];
+let strayPids: number[] = []; // selftests the tests started themselves, killed even when a test fails
 afterEach(async () => {
+  for (const pid of strayPids) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // already gone
+    }
+  }
+  strayPids = [];
+  for (const fd of strayFds) closeSync(fd);
+  strayFds = [];
   await Promise.all(
     children.map((p) => {
       if (p.exitCode !== null || p.signalCode !== null) return;
@@ -122,6 +134,72 @@ describe("#304: selftest", { timeout: 60_000 }, () => {
     server.p.stdin!.end();
     expect(await Promise.race([exited, sleep(10_000).then(() => "still running" as const)])).toBe(0);
     expect(Date.now() - closedAt).toBeLessThan(2_000);
+  });
+
+  // Node cannot catch these signals on Windows: kill() there is TerminateProcess, so there is no handler to test.
+  // On the unchanged code Node's default action ends the process (code null, signal "SIGTERM"): the handled,
+  // clean exit is what the test asserts, as a server that closes its connections first.
+  for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
+    it.skipIf(process.platform === "win32")(`#410: selftest exits 0, handled, within 3.5 s of ${signal}`, async () => {
+      const { env } = await live();
+      const server = selftest(env);
+      await server.initialize();
+      await server.call("tools/list"); // it is serving
+      const exited = new Promise<[number | null, NodeJS.Signals | null]>((done) => server.p.once("exit", (code, sig) => done([code, sig])));
+      const sentAt = Date.now();
+      server.p.kill(signal);
+      expect(await Promise.race([exited, sleep(10_000).then(() => "still running" as const)])).toEqual([0, null]);
+      expect(Date.now() - sentAt).toBeLessThan(3_500);
+    });
+  }
+
+  // The wrapper is the selftest's parent. Its stdin is a FIFO this test holds open (read and write) and the
+  // selftest inherits it, so killing the wrapper does not close the selftest's stdin: only the parent watch can
+  // end it. (A stdio "pipe" would not do: Node closes the test's end of it when the child exits.) No FIFOs on Windows.
+  it.skipIf(process.platform === "win32")("#410: selftest exits when its parent is gone, with stdin still open", async () => {
+    const { env } = await live();
+    // As under an AI app, not under npx (then the grandparent is watched), and not handed a start parent.
+    delete env.npm_command;
+    delete env[START_PPID_ENV];
+    const script = join(tempDir("mt-wrapper-"), "wrapper.cjs");
+    writeFileSync(
+      script,
+      `const { spawn } = require("node:child_process");
+const child = spawn(process.execPath, [process.argv[2], "selftest"], { stdio: ["inherit", "pipe", "ignore"] });
+console.log(child.pid);
+child.stdout.pipe(process.stdout); // its answers, so the test sees when it serves
+setInterval(() => {}, 1000);
+`,
+    );
+    const fifo = join(dirname(script), "stdin");
+    execFileSync("mkfifo", [fifo]);
+    const held = openSync(fifo, "r+");
+    strayFds.push(held);
+    const wrapper = spawn(process.execPath, [script, resolve("dist/index.js")], { env, stdio: [held, "pipe", "ignore"] });
+    children.push(wrapper);
+    let out = "";
+    wrapper.stdout!.on("data", (d) => (out += d));
+    await until(() => out.includes("\n"), 10_000, "the selftest's pid");
+    const pid = Number(out.trim());
+    strayPids.push(pid);
+    const alive = () => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    await until(alive, 5_000, "the selftest to be running");
+    // Once it answers it is serving and its parent watch is armed (a wrapper killed before the selftest recorded
+    // its parent would leave it under PID 1, with nothing to watch).
+    writeSync(held, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "0" } } }) + "\n");
+    await until(() => out.includes('"id":1'), 20_000, "the selftest's answer");
+    const killed = new Promise((done) => wrapper.once("exit", done));
+    wrapper.kill("SIGKILL");
+    await killed;
+    // The watch polls every 1.5 s.
+    await until(() => !alive(), 6_000, "the selftest to end after its parent");
   });
 
   it("#304: launch.cjs selftest writes no health marker (it is not a server start)", async () => {
