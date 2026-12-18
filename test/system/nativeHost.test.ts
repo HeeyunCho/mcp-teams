@@ -88,7 +88,7 @@ describe("#123: the native host", { timeout: 30_000 }, () => {
     await h.host({ env: REAL_HEARTBEAT, handle: (req) => ({ chats: [{ id: "19:alex-doe@contoso.example" }], method: req.method }) });
     // These two servers must finish a whole connect/challenge/peer-hello/peer-welcome join before the
     // role assertions below, so they keep the production join window, not the harness's 500 ms (it
-    // flaked on a loaded windows-latest runner).
+    // flaked once on windows-latest, CI run 50319259194).
     const server = await h.server(undefined, { joinTimeoutMs: DEFAULT_BRIDGE_OPTIONS.joinTimeoutMs });
     expect(server.role).toBe("peer");
     expect(server.hubIsHost).toBe(true);
