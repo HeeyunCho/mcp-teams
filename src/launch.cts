@@ -182,10 +182,11 @@ function markerTime(file: string): number {
 /** A marker left by a process of another pid namespace, or by a build that wrote none, is judged by its age. */
 export const FOREIGN_MARKER_MAX_AGE_MS = 24 * 3600 * 1000;
 
-/** The pid namespace a marker names: the second word of its text, or null in the old format (a plain time) or when it is gone. */
+/** The pid namespace a marker names: all of its text after the time (a host name may hold spaces), or null in the old format (a plain time) or when it is gone. */
 function markerNamespace(file: string): string | null {
   try {
-    return readFileSync(file, "utf8").trim().split(/\s+/)[1] ?? null;
+    const ns = readFileSync(file, "utf8").trim().replace(/^\S+\s*/, "").trim();
+    return ns === "" ? null : ns;
   } catch {
     return null;
   }

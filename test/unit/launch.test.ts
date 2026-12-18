@@ -296,6 +296,50 @@ describe("#304: health markers", () => {
     expect(liveStarts(home, "0.31.0", dead, HERE, now)).toBe(false);
   });
 
+  // A host name (or any ns) may hold spaces: the namespace is all of the text after the time, not its second word.
+  it("a namespace with spaces matches itself, and not a namespace that shares its first word", () => {
+    const now = Date.now();
+    const SPACED = "linux:my host";
+    started("0.27.0", DEAD_PID, now - 1 * SEC, SPACED);
+    expect(liveStarts(home, "0.27.0", dead, SPACED, now)).toBe(false);
+    expect(liveStarts(home, "0.27.0", dead, "linux:other host", now)).toBe(true);
+    // Its first word alone is another namespace, and so is a longer one that starts with it.
+    expect(liveStarts(home, "0.27.0", dead, "linux:my", now)).toBe(true);
+    started("0.28.0", DEAD_PID, now - 1 * SEC, "linux:my other");
+    expect(liveStarts(home, "0.28.0", dead, SPACED, now)).toBe(true);
+    // Through failedStarts too: a dead same-namespace start counts, at once, not after 24 h.
+    started("0.29.0", DEAD_PID, now - 200 * SEC, SPACED);
+    expect(failedStarts(home, "0.29.0", now, dead, SPACED)).toBe(1);
+    expect(failedStarts(home, "0.29.0", now, dead, "linux:other host")).toBe(0);
+  });
+
+  // The 24 h bound itself: alive up to but not at MAX age, and the constant is 24 h, not a shorter one.
+  it("liveStarts keeps a foreign marker alive until its age is exactly FOREIGN_MARKER_MAX_AGE_MS, which is 24 h", () => {
+    const now = Date.now();
+    started("0.27.0", DEAD_PID, now - (FOREIGN_MARKER_MAX_AGE_MS - 1), FOREIGN);
+    expect(liveStarts(home, "0.27.0", dead, HERE, now)).toBe(true);
+    started("0.28.0", DEAD_PID, now - FOREIGN_MARKER_MAX_AGE_MS, FOREIGN);
+    expect(liveStarts(home, "0.28.0", dead, HERE, now)).toBe(false);
+    // Spelled out, so the constant cannot be shortened unnoticed.
+    expect(FOREIGN_MARKER_MAX_AGE_MS).toBe(DAY);
+    started("0.29.0", DEAD_PID, now - 23 * 3600 * SEC, FOREIGN);
+    expect(liveStarts(home, "0.29.0", dead, HERE, now)).toBe(true);
+    started("0.30.0", DEAD_PID, now - 25 * 3600 * SEC, FOREIGN);
+    expect(liveStarts(home, "0.30.0", dead, HERE, now)).toBe(false);
+  });
+
+  it("failedStarts and recordOk judge the 24 h bound the same way (alive one ms short of it, gone at it)", () => {
+    const now = Date.now();
+    started("0.27.0", DEAD_PID, now - (FOREIGN_MARKER_MAX_AGE_MS - 1), FOREIGN);
+    started("0.27.0", DEAD_PID + 1, now - 23 * 3600 * SEC, FOREIGN);
+    expect(failedStarts(home, "0.27.0", now, dead, HERE)).toBe(0);
+    started("0.27.0", DEAD_PID + 2, now - FOREIGN_MARKER_MAX_AGE_MS, FOREIGN);
+    expect(failedStarts(home, "0.27.0", now, dead, HERE)).toBe(1);
+    recordStart(home, "0.27.0", 4100);
+    recordOk(home, "0.27.0", 4100, dead, HERE, now);
+    expect(startingFiles("0.27.0")).toEqual([String(DEAD_PID), String(DEAD_PID + 1)]);
+  });
+
   // The real default pidNamespace(), no override: markers say where they were written, and it is stable.
   it("writes `<time> <ns>` into starting and running markers under the default namespace, and judges a dead pid of it gone", () => {
     const text = (kind: string, v: string, pid: number) => readFileSync(join(home, "health", kind, v, String(pid)), "utf8");
