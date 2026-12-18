@@ -14,7 +14,8 @@
 // It runs the version in this same process (import(), not spawn): an AI app on Windows ends a
 // server by killing its pid, which would orphan a child still holding the stdio handles and,
 // as the hub, the bridge port.
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -364,17 +365,22 @@ export const LOCK_STALE_MS = 10 * 60_000;
  * puts a child in a job object that closes with its parent). On macOS and Linux such an npm runs
  * on, maybe still writing versions/<v>.tmp, so there only age breaks the lock.
  *
+ * The lock text is {pid, time, ns}. ns names the pid namespace of the owner (pidNamespace()): Windows
+ * and WSL may share one home, and a pid from the other side means nothing here. "Owner gone" is
+ * judged only for a lock whose ns equals ours; one with another ns, or none (written before ns
+ * existed), is foreign, and only age breaks it. opts.namespace overrides ours, for tests.
+ *
  * Several servers may find the same stale lock. If each deleted it, a late one would delete the
  * fresh lock an earlier one had just made. Moving the lock aside to look at it has the same
  * gap: while a fresh lock is away, a third server can create its own. So breaking is itself
  * exclusive (lock.break, created with "wx"): the one breaker reads the lock again and replaces
  * it only if it still holds the stale text it saw. The others give up for this round.
  */
-export function acquireLock(home: string, now: number = Date.now(), opts: { childrenEndWithOwner?: boolean } = {}): (() => void) | null {
-  const { childrenEndWithOwner = process.platform === "win32" } = opts;
+export function acquireLock(home: string, now: number = Date.now(), opts: { childrenEndWithOwner?: boolean; namespace?: string } = {}): (() => void) | null {
+  const { childrenEndWithOwner = process.platform === "win32", namespace = pidNamespace() } = opts;
   const file = join(home, "update", "lock");
   mkdirSync(dirname(file), { recursive: true });
-  const text = JSON.stringify({ pid: process.pid, time: now });
+  const text = JSON.stringify({ pid: process.pid, time: now, ns: namespace });
   const release = () => {
     // Only our own: after ours was broken as stale, the file may be someone else's.
     try {
@@ -385,7 +391,7 @@ export function acquireLock(home: string, now: number = Date.now(), opts: { chil
   };
   if (createLock(file, text)) return release;
   const seen = readLock(file);
-  if (seen === null || !(lockStale(seen.time, now) || (childrenEndWithOwner && ownerGone(seen.text)))) return null;
+  if (seen === null || !(lockStale(seen.time, now) || (childrenEndWithOwner && ownerGone(seen.text, namespace)))) return null;
   const breaker = `${file}.break`;
   if (!createLock(breaker, text)) {
     // Left by a server that died while breaking (it takes microseconds): removed for the next round.
@@ -418,14 +424,39 @@ function lockStale(time: number, now: number): boolean {
   return Math.abs(now - time) > LOCK_STALE_MS;
 }
 
-/** Whether the lock's text names a process that no longer exists; false when it names none. */
-function ownerGone(text: string): boolean {
+/**
+ * Whether the lock's text names a process of this pid namespace that no longer exists; false when
+ * it names none, and when it was written from another namespace (or by a version that wrote none):
+ * its pid means nothing here.
+ */
+function ownerGone(text: string, namespace: string): boolean {
   try {
-    const { pid } = JSON.parse(text);
-    return Number.isInteger(pid) && pid > 0 && !pidAlive(pid);
+    const { pid, ns } = JSON.parse(text);
+    return ns === namespace && Number.isInteger(pid) && pid > 0 && !pidAlive(pid);
   } catch {
     return false;
   }
+}
+
+let ownNamespace: string | undefined;
+
+/**
+ * Names the pid namespace this process lives in, computed once: the platform plus, on Linux, the
+ * link of /proc/self/ns/pid (WSL and a container differ from the host there), else the host name.
+ * Two processes that share a home but not this value (Windows and WSL on one home) cannot tell
+ * whether the other's pid is alive.
+ */
+function pidNamespace(): string {
+  if (ownNamespace === undefined) {
+    let id: string;
+    try {
+      id = readlinkSync("/proc/self/ns/pid");
+    } catch {
+      id = hostname();
+    }
+    ownNamespace = `${process.platform}:${id}`;
+  }
+  return ownNamespace;
 }
 
 /** A lock.break older than this was left by a server that died while breaking a stale lock. */

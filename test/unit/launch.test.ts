@@ -302,9 +302,25 @@ describe("#304: acquireLock", () => {
   // and Linux npm may run on after a killed server, and only age breaks the lock.
   it("breaks a young lock whose owner is gone only where its npm went with it", () => {
     const now = Date.now();
+    lockFile(JSON.stringify({ pid: DEAD_PID, time: now, ns: "win32:this-host" }));
+    expect(acquireLock(home, now, { childrenEndWithOwner: false, namespace: "win32:this-host" })).toBeNull();
+    expect(acquireLock(home, now, { childrenEndWithOwner: true, namespace: "win32:this-host" })).toBeTypeOf("function");
+  });
+
+  // WSL and Windows may share one home, and a pid written from the other pid namespace means nothing here.
+  it("keeps a young lock written from another pid namespace, though its pid looks dead here", () => {
+    const now = Date.now();
+    lockFile(JSON.stringify({ pid: DEAD_PID, time: now, ns: "win32:other-host" }));
+    expect(acquireLock(home, now, { childrenEndWithOwner: true, namespace: "win32:this-host" })).toBeNull();
+  });
+
+  // A lock from before the namespace was written says nothing about where its pid lives.
+  it("keeps a young lock without a namespace though its pid looks dead, and breaks it once older than 10 minutes", () => {
+    const now = Date.now();
     lockFile(JSON.stringify({ pid: DEAD_PID, time: now }));
-    expect(acquireLock(home, now, { childrenEndWithOwner: false })).toBeNull();
-    expect(acquireLock(home, now, { childrenEndWithOwner: true })).toBeTypeOf("function");
+    expect(acquireLock(home, now, { childrenEndWithOwner: true, namespace: "win32:this-host" })).toBeNull();
+    lockFile(JSON.stringify({ pid: DEAD_PID, time: now - 11 * MIN }));
+    expect(acquireLock(home, now, { childrenEndWithOwner: true, namespace: "win32:this-host" })).toBeTypeOf("function");
   });
 
   it("keeps a young lock whose owner is alive, also where its npm would go with it", () => {
