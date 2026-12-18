@@ -455,11 +455,9 @@ export async function prune(home: string, isInUse: (v: string) => boolean = () =
  * (while Windows reports a file busy) wait on timers. A link inside, a junction too, is
  * removed, never followed.
  */
-// fs.rm has no abort signal: a delete that is running when the session ends (abandonUpdate) runs on
-// through the drain window, and may remove files another server just wrote into the same .tmp. Accepted:
-// that server's own checks (checkCandidate, selftest) then fail its install, which is retried later;
-// a half-deleted .tmp is removed again at the start of the next install.
-// Accepted (#304): fs.rm takes no abort signal, so an abandon during a removal lets the delete run on while
-// another server, holding the lock now, may fill the same .tmp. The harm is a failed install (that server's
-// checkCandidate or selftest catches it), never a bad one. The callers check abandonedCheck right after.
+// Accepted (#304): fs.rm has no abort signal. A delete that is running when the session ends (abandonUpdate)
+// runs on through the drain window, and may remove files another server, holding the lock now, just wrote into
+// the same .tmp. That server's own checks (checkCandidate, selftest) then fail its install, which is retried
+// later: in practice a failed install, not a bad one. A half-deleted .tmp is removed again at the start of the
+// next install. stageVersion checks abandonedCheck right after each removeTree.
 const removeTree = (path: string, maxRetries = 3) => rm(path, { recursive: true, force: true, maxRetries });

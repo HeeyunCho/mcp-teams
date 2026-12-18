@@ -1,6 +1,11 @@
 // #304: the session ended while stageVersion deleted an incomplete versions/<v> it had renamed to .tmp (the
 // second removeTree). A file of its own: the abandon flag is per process, and vitest isolates each test file
 // in its own worker (--no-isolate would break this); once abandoned, the process stays so.
+//
+// This guards the check after the second removeTree in stageVersion only together with the first line of
+// installVersion's fill function, which also throws "the update was abandoned" before any npm call: remove
+// both and this test goes red, remove one alone and it stays green (defense in depth; stageVersion is not
+// exported, so the two cannot be told apart). The check after the first removeTree has its own test.
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, expect, it, vi } from "vitest";
