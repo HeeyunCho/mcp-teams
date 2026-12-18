@@ -28,6 +28,7 @@ it("#304: a write that finds the update abandoned after its temp file is written
   const home = makeStore();
   const target = join(home, "current");
   let renamed = 0;
+  abandonUpdate(); // idempotent: this test must not lean on the first test having abandoned the process
   const rename = (async () => void renamed++) as never;
   await expect(atomicWriteAsync(target, "{}", { rename })).rejects.toThrow("the update was abandoned");
   expect(renamed).toBe(0);

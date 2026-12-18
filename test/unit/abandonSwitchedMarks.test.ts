@@ -1,11 +1,11 @@
 // #304: the session ends mid-operation. A file of its own: the abandon flag is per process, and vitest
 // isolates each test file in its own worker (--no-isolate would break this); once abandoned, the process stays so.
-import { join } from "node:path";
+import { writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { afterAll, expect, it, vi } from "vitest";
 import { badVersions, LAUNCHER_FILE, markBad, packageDir } from "../../src/launch.cjs";
 import { abandonUpdate, switchToAsync } from "../../src/updater.js";
 import { fakeVersion, makeStore, removeTempDirs } from "../helpers/launcherStore.js";
-import { writeFileSync } from "node:fs";
 
 // The session ends the instant the pointer file has been renamed into place.
 vi.mock("node:fs/promises", async (orig) => {
@@ -14,7 +14,7 @@ vi.mock("node:fs/promises", async (orig) => {
     ...real,
     rename: async (from: string, to: string) => {
       await real.rename(from, to);
-      if (String(to).endsWith("current")) abandonUpdate();
+      if (basename(String(to)) === "current") abandonUpdate();
     },
   };
 });
