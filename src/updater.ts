@@ -268,6 +268,7 @@ async function stageVersion(home: string, v: string, fill: (tmp: string) => Prom
   const tmp = `${dest}.tmp`;
   // Nothing below may touch the store once the session ended: the lock is released, so these folders may be another server's.
   abandonedCheck();
+  // An abandon during a removeTree below can't stop that delete (accepted, see removeTree): the check after it stops what follows.
   await removeTree(tmp);
   abandonedCheck();
   if (existsSync(dest)) {
@@ -458,4 +459,7 @@ export async function prune(home: string, isInUse: (v: string) => boolean = () =
 // through the drain window, and may remove files another server just wrote into the same .tmp. Accepted:
 // that server's own checks (checkCandidate, selftest) then fail its install, which is retried later;
 // a half-deleted .tmp is removed again at the start of the next install.
+// Accepted (#304): fs.rm takes no abort signal, so an abandon during a removal lets the delete run on while
+// another server, holding the lock now, may fill the same .tmp. The harm is a failed install (that server's
+// checkCandidate or selftest catches it), never a bad one. The callers check abandonedCheck right after.
 const removeTree = (path: string, maxRetries = 3) => rm(path, { recursive: true, force: true, maxRetries });
