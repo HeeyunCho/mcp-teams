@@ -5,7 +5,7 @@
 import { statSync } from "node:fs";
 import type { Socket } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { DEFAULT_BRIDGE_OPTIONS, NOT_SENT, PRE_WELCOME_MAX_BYTES, proof, socketTransport, type BridgeSocket } from "../../src/bridge.js";
+import { NOT_SENT, PRE_WELCOME_MAX_BYTES, proof, socketTransport, type BridgeSocket } from "../../src/bridge.js";
 import { SERVER_VERSION } from "../../src/config.js";
 import { SIDELOADED_ORIGIN, trustedOrigins } from "../../src/extension.js";
 import { fakeExtension, TOKEN } from "../helpers/bridgeHarness.js";
@@ -86,10 +86,9 @@ describe("#123: the native host", { timeout: 30_000 }, () => {
   it("#123: a server joins it on the hub socket and its calls are answered; it also holds a TCP port, for peers only", async () => {
     h = await nativeHarness();
     await h.host({ env: REAL_HEARTBEAT, handle: (req) => ({ chats: [{ id: "19:alex-doe@contoso.example" }], method: req.method }) });
-    // These two servers must finish a whole connect/challenge/peer-hello/peer-welcome join before the
-    // role assertions below, so they keep the production join window, not the harness's 500 ms (it
-    // flaked once on windows-latest, CI run 50319259194).
-    const server = await h.server(undefined, { joinTimeoutMs: DEFAULT_BRIDGE_OPTIONS.joinTimeoutMs });
+    // The harness's servers keep the production join timeout (see h.server), so the role assertions
+    // below wait for a whole join, not FAST's 500 ms.
+    const server = await h.server();
     expect(server.role).toBe("peer");
     expect(server.hubIsHost).toBe(true);
     await until(() => server.connected);
@@ -97,7 +96,7 @@ describe("#123: the native host", { timeout: 30_000 }, () => {
     const port = await h.hostPort();
     // An extension there is refused (decision 9); a server from before the host joins there as a peer.
     await expect(fakeExtension(port, { reconnect: false })).rejects.toThrow(/extension refused \(4403\)/);
-    const old = await h.server("0.3.52", { hubSocket: undefined, joinTimeoutMs: DEFAULT_BRIDGE_OPTIONS.joinTimeoutMs }, port);
+    const old = await h.server("0.3.52", { hubSocket: undefined }, port);
     expect(old.role).toBe("peer");
     await expect(old.call("listChats", {}, 3_000)).resolves.toMatchObject({ method: "listChats" });
     expect(h.logText()).toMatch(/ refused reason=extension on the TCP port/);

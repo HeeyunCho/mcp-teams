@@ -259,7 +259,18 @@ export async function nativeHarness(options: BridgeOptions = FAST, config: objec
     },
     /** A server's bridge with the native host on: it tries the hub socket first, then TCP on `port` (0: a free one). */
     async server(version = "0.3.56", extra: BridgeOptions = {}, port = 0) {
-      const b = new ExtensionBridge(port, TOKEN, version, { ...options, hubSocket: socket, hubPollMs: 200, ...extra });
+      // Every server joins the native host child process (connect, challenge, peer-hello,
+      // peer-welcome) and a slow spawn or a loaded runner can take over FAST's 500 ms join window; a
+      // server that gives up falls back (a hub on a free port, or role 'none') and the test then
+      // fails on a timing it never meant to test (windows-latest, CI run 50319259194). So these
+      // servers keep the production join timeout unless a test passes its own in `extra`.
+      const b = new ExtensionBridge(port, TOKEN, version, {
+        ...options,
+        joinTimeoutMs: DEFAULT_BRIDGE_OPTIONS.joinTimeoutMs,
+        hubSocket: socket,
+        hubPollMs: 200,
+        ...extra,
+      });
       bridges.push(b);
       await b.start();
       return b;
