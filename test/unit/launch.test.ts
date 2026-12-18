@@ -323,6 +323,21 @@ describe("#304: acquireLock", () => {
     expect(acquireLock(home, now, { childrenEndWithOwner: true, namespace: "win32:this-host" })).toBeTypeOf("function");
   });
 
+  // The real default pidNamespace(), no override: it is written, and it is stable, so a dead owner's lock from this process's namespace is taken over.
+  it("writes the default pid namespace, and takes over a dead owner's lock written under it", () => {
+    const first = acquireLock(home);
+    expect(first).toBeTypeOf("function");
+    const { ns } = JSON.parse(readFileSync(join(home, "update", "lock"), "utf8"));
+    expect(ns).toBeTypeOf("string");
+    expect(ns.length).toBeGreaterThan(0);
+    first!();
+    const now = Date.now();
+    lockFile(JSON.stringify({ pid: DEAD_PID, time: now, ns }));
+    const second = acquireLock(home, now, { childrenEndWithOwner: true });
+    expect(second).toBeTypeOf("function");
+    second!();
+  });
+
   it("keeps a young lock whose owner is alive, also where its npm would go with it", () => {
     const now = Date.now();
     lockFile(JSON.stringify({ pid: process.pid, time: now }));
