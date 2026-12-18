@@ -459,5 +459,6 @@ export async function prune(home: string, isInUse: (v: string) => boolean = () =
 // runs on through the drain window, and may remove files another server, holding the lock now, just wrote into
 // the same .tmp. That server's own checks (checkCandidate, selftest) then fail its install, which is retried
 // later: in practice a failed install, not a bad one. A half-deleted .tmp is removed again at the start of the
-// next install. stageVersion checks abandonedCheck right after each removeTree.
+// next install. stageVersion checks abandonedCheck right after the two removeTrees before the fill (the
+// catch cleanup has none: it rethrows right after).
 const removeTree = (path: string, maxRetries = 3) => rm(path, { recursive: true, force: true, maxRetries });
