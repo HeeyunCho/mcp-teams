@@ -381,7 +381,7 @@ describe("#123: servers and the hub socket", () => {
     await until(() => hub.connected && hub.port > 0, 3_000, "the host with its extension");
     const { port } = await rawHolder(); // a port nobody serves: the server must not need it
     // The production join timeout, not FAST's 500 ms: a socket join with the token proof must finish
-    // before the role assertion, and a thin window flakes under load.
+    // before the role assertion; 500 ms is thin for it under heavy CPU load (seen with 48 busy loops, not on CI).
     const s = await server(port, "0.3.56", { hubSocket: path, joinTimeoutMs: DEFAULT_BRIDGE_OPTIONS.joinTimeoutMs });
     expect(s.role).toBe("peer");
     expect(s.hubIsHost).toBe(true);

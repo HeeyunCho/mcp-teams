@@ -133,7 +133,7 @@ describe("#195: get_version reports the native host refusing an extension on the
     const host = await started(new ExtensionBridge(0, TOKEN, "1.0.0", { ...FAST, hostSocket: path, features: ["native"], socketNeedsProof: false }));
     await until(() => host.port > 0, 3_000, "the host's TCP listener");
     // The production join timeout, not FAST's 500 ms: a socket join with the token proof must finish
-    // before the hubIsHost assertion, and a thin window flakes under load.
+    // before the hubIsHost assertion; 500 ms is thin for it under heavy CPU load (seen with 48 busy loops, not on CI).
     const server = await started(new ExtensionBridge(host.port, TOKEN, "1.0.0", { ...FAST, hubSocket: path, joinTimeoutMs: DEFAULT_BRIDGE_OPTIONS.joinTimeoutMs }));
     expect(server.hubIsHost).toBe(true);
     const nativeOn = (b: ExtensionBridge) => getVersion(b, { port: b.port, token: TOKEN, nativeHost: true }, { nativeHost: where() });
