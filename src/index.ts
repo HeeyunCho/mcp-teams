@@ -108,6 +108,15 @@ if (command === "selftest") {
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => void ending.signal(signal));
   process.stdin.on("close", () => void ending.sessionGone("stdin-closed"));
   watchParent({ parent: startedBy, underNpx, grandparent: startedUnder, onGone: () => void ending.sessionGone("parent-gone") });
+  // Accepted (#304, from the review of #410):
+  // - If stdio.close() hangs after stdin closed, the backstop timers in serverEnding are unref()'d and nothing else
+  //   keeps the loop alive, so the process leaves with Node's code 13 (an unsettled top-level await) instead of 0.
+  //   Nothing makes close() hang here (the bridge never started), and runSelftest does not read the exit code after the
+  //   answer: it closes stdin, waits for the exit and kills the process after SELFTEST_EXIT_MS.
+  // - No default test reaches that hard-exit fallback: it needs a hanging close, which would take a test hook in
+  //   production code. lifecycle.test.ts covers serverEnding itself.
+  // - watchStdout (#215) is not wired: runSelftest reads this process's stdout and ends it itself (stdin close, then SIGKILL).
+  // - The SIGTERM test has 0.5 s of slack over SIGNAL_EXIT_MS; Windows (no catchable signals) rests on reading the code.
   // Nothing below runs for a selftest: it ends when stdin closes, its parent is gone or a signal comes.
   await new Promise<never>(() => {});
 }
