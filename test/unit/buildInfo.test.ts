@@ -85,6 +85,15 @@ describe("scripts/write-build-info.mjs", { timeout: 30_000 }, () => {
     expect(build().buildId).not.toBe(first);
   });
 
+  // #304: dist/launch.cjs is code too (src/launch.cts).
+  it("gives a change to the launcher (dist/launch.cjs) alone a new id", () => {
+    project();
+    writeFileSync(join(dist, "launch.cjs"), "exports.a = 1;\n");
+    const first = build().buildId;
+    writeFileSync(join(dist, "launch.cjs"), "exports.a = 2;\n");
+    expect(build().buildId).not.toBe(first);
+  });
+
   // #100: the build id covers the extension the server ships too, so an extension-only release changes it.
   it("gives a change to the extension alone a new id", () => {
     project();

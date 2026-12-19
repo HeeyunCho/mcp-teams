@@ -31,7 +31,11 @@ describe("#305: requireBuild", () => {
     );
   });
 
+  it("#304: a build without the launcher (dist/launch.cjs) throws, naming it", () => {
+    expect(() => requireBuild(checkout(["dist/index.js", "dist/hub.js", "dist/build.json"]))).toThrow("dist/launch.cjs is missing");
+  });
+
   it("#305: a built checkout passes", () => {
-    expect(() => requireBuild(checkout(["dist/index.js", "dist/hub.js", "dist/build.json"]))).not.toThrow();
+    expect(() => requireBuild(checkout(["dist/index.js", "dist/hub.js", "dist/launch.cjs", "dist/build.json"]))).not.toThrow();
   });
 });

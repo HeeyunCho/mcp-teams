@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
-import { serveStdio } from "@modelcontextprotocol/server/stdio";
-import { McpServer } from "@modelcontextprotocol/server";
+import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
+import { McpServer, type Transport, type TransportSendOptions } from "@modelcontextprotocol/server";
 import { attachSkills, loadTeamsSkills } from "./skills.js";
 import { DRAIN_MAX_WAIT_MS, ExtensionBridge } from "./bridge.js";
-import { BUILD_DIR, CONFIG_PATH, RUNNING_BUILD, SERVER_VERSION, loadConfig } from "./config.js";
+import { BUILD_DIR, CONFIG_DIR, CONFIG_PATH, RUNNING_BUILD, SERVER_VERSION, loadConfig } from "./config.js";
 import { registerTools } from "./tools.js";
 import { setup } from "./setup.js";
 import { installedVersion, PACKAGED_EXTENSION_DIR, syncExtension, writePairing } from "./extension.js";
@@ -14,14 +14,16 @@ import { hubSocketPath, msFromEnv } from "./native.js";
 import { diagnosticLog, watchState } from "./serverLog.js";
 import { restartCheck } from "./buildInfo.js";
 import { loopDelayMonitor } from "./loopDelay.js";
-import { parentOfProcess, serverEnding, watchParent, watchStdout } from "./lifecycle.js";
+import { parentOfProcess, serverEnding, takeStartPpid, watchParent, watchStdout } from "./lifecycle.js";
+import { forgetStart, recordOk } from "./launch.cjs";
 
 const command = process.argv[2];
 const printsOnly = ["token", "version", "--version"].includes(command);
 
 // The parent that started this server and its own parent (npm exec's AI app under npx), recorded
 // first: the AI app may exit while the server starts (#234; see watchParent below).
-const startedBy = process.ppid;
+// Under launch.cjs, the pid it read before loading this module graph (#304).
+const startedBy = takeStartPpid(process.env, process.ppid);
 const underNpx = process.env.npm_command === "exec";
 const startedUnder = printsOnly || !underNpx ? Promise.resolve(null) : parentOfProcess(startedBy);
 
@@ -144,14 +146,67 @@ const icons = [icon("icon.svg", "image/svg+xml", ["any"]), icon("icon-128.png", 
 const skills = await loadTeamsSkills();
 // serveStdio builds the server for the protocol era the AI app opens with and passes it as `era`: a
 // 2026-07-28 client also gets the skills extension, a 2025 one the same tools as before and no skills.
+// #304 (ADR 0002 decision 3): under the launcher, this records that the version started. A client
+// that sends initialize counts only once it sends notifications/initialized (oninitialized, as in
+// mcp-newoutlook src/index.ts), so a release whose initialize result the app rejects is not marked
+// good. A 2026-07-28 client sends neither: it counts on the first successful reply that is not to
+// server/discover. A pinned or auto-negotiating client probes with one server before it starts the
+// real one, so a session that got no request but the probe and ends cleanly takes its starting marker
+// back: its good start would hide the real session's failure.
+const launched = process.env.TEAMS_MCP_LAUNCHED === SERVER_VERSION;
+let goodStart = false;
+let sendsInitialize = false;
+let probed = false;
+let askedMore = false; // a request other than server/discover: the session is no mere probe
+const recordGoodStart = () => {
+  if (goodStart) return;
+  goodStart = true;
+  try {
+    recordOk(CONFIG_DIR, SERVER_VERSION);
+  } catch (err) {
+    toStderr(`[mcp-teams] could not record a good start: ${(err as Error).message}`);
+  }
+};
+const transport = new StdioServerTransport();
+if (launched) {
+  const send = transport.send.bind(transport) as Transport["send"];
+  transport.send = async (message: Parameters<Transport["send"]>[0], options?: TransportSendOptions) => {
+    await send(message, options);
+    if (sendsInitialize || !("result" in message)) return;
+    if ("supportedVersions" in message.result) probed = true;
+    else recordGoodStart();
+  };
+  // serveStdio sets onmessage before it starts the transport.
+  const start = transport.start.bind(transport);
+  transport.start = () => {
+    const receive = transport.onmessage;
+    transport.onmessage = (message) => {
+      if ("method" in message && "id" in message && message.method !== "server/discover") askedMore = true;
+      receive?.(message);
+    };
+    return start();
+  };
+  process.on("exit", (code) => {
+    if (code !== 0 || !probed || askedMore || sendsInitialize || goodStart) return;
+    try {
+      forgetStart(CONFIG_DIR, SERVER_VERSION);
+    } catch {
+      // the marker stays and counts as a failed start unless a good one follows
+    }
+  });
+}
 const stdio = serveStdio(
   ({ era }) => {
     const server = new McpServer({ name: "mcp-teams", version: SERVER_VERSION, icons });
     registerTools(server, bridge, config, { diagnostics });
     attachSkills(server, skills, era);
+    if (launched && era === "legacy") {
+      sendsInitialize = true;
+      server.server.oninitialized = recordGoodStart;
+    }
     return server;
   },
-  { onerror: (err) => toStderr("[mcp-teams] stdio:", err) },
+  { transport, onerror: (err) => toStderr("[mcp-teams] stdio:", err) },
 );
 
 // server.log stays current without tool calls (#143): every minute the hub reads the Teams state,

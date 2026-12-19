@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Writes dist/build.json after tsc: the version in package.json at build time and a build id, a hash of the
-// code this server runs and ships: every dist/**/*.js and every file under extension/ (which the server copies
+// code this server runs and ships: every dist/**/*.js and *.cjs and every file under extension/ (which the server copies
 // to the installed extension), by path in sorted order. A rebuild that changes nothing gets the same id, and so
 // does a release that changed only the extension get a new one (#100). A running server compares its own build
 // id with the one on disk to tell that it needs a restart (#96).
@@ -20,7 +20,7 @@ const DIST = join(ROOT, "dist");
 const EXTENSION = join(ROOT, "extension");
 
 /** Text files, hashed with LF line ends; any other file is hashed as it is. */
-const TEXT = /\.(js|mjs|json|html|css|svg|txt|md)$/i;
+const TEXT = /\.(js|cjs|mjs|json|html|css|svg|txt|md)$/i;
 
 /** Every file under `dir` (if it exists) that `keep` keeps, as a path from the repo root with "/". */
 const filesUnder = (dir, keep) =>
@@ -32,7 +32,7 @@ const filesUnder = (dir, keep) =>
     : [];
 
 const files = [
-  ...filesUnder(DIST, (f) => f.endsWith(".js")),
+  ...filesUnder(DIST, (f) => f.endsWith(".js") || f.endsWith(".cjs")),
   ...filesUnder(EXTENSION, (f) => f !== "extension/pairing.json"),
 ].sort();
 
