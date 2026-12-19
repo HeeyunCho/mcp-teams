@@ -234,6 +234,18 @@ describe("#304: health markers", () => {
     expect(failedStarts(home, "0.27.0", now, dead, HERE)).toBe(2);
   });
 
+  it("failedStarts keeps a dead foreign start dated hours ahead alive (a drifted WSL clock), up to 24 h ahead", () => {
+    const now = Date.now();
+    const HOUR = 3600 * SEC;
+    mkdirSync(join(home, "health", "ok"), { recursive: true });
+    writeFileSync(join(home, "health", "ok", "0.27.0"), String(now - 300 * SEC));
+    started("0.27.0", DEAD_PID, now + 3 * HOUR, FOREIGN);
+    started("0.27.0", DEAD_PID + 1, now + FOREIGN_MARKER_MAX_AGE_MS - 1, FOREIGN);
+    expect(failedStarts(home, "0.27.0", now, dead, HERE)).toBe(0);
+    started("0.27.0", DEAD_PID + 2, now + FOREIGN_MARKER_MAX_AGE_MS + SEC, FOREIGN);
+    expect(failedStarts(home, "0.27.0", now, dead, HERE)).toBe(1);
+  });
+
   // The time in `<time> <ns>` decides what is after ok and what just began, not the file's mtime.
   it("failedStarts takes the time of a `<time> <ns>` marker, not its mtime, for 'after ok' and 'just begun'", () => {
     const now = Date.now();
