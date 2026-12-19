@@ -14,7 +14,8 @@
 // It runs the version in this same process (import(), not spawn): an AI app on Windows ends a
 // server by killing its pid, which would orphan a child still holding the stdio handles and,
 // as the hub, the bridge port.
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -166,16 +167,44 @@ function markers(home: string, kind: "starting" | "running", v: string): { pid: 
 }
 
 /**
- * When a marker was written: the time in it, or its age on disk when that isn't a time. Now
- * when it is gone (removed while being read): never a start old enough to count as failed.
+ * When a marker was written: the first number in it, or its age on disk when that isn't a time.
+ * Now when it is gone (removed while being read): never a start old enough to count as failed.
  */
 function markerTime(file: string): number {
   try {
-    const time = Number(readFileSync(file, "utf8"));
+    const time = Number(readFileSync(file, "utf8").split(/\s+/)[0]);
     return Number.isFinite(time) && time > 0 ? time : statSync(file).mtimeMs;
   } catch {
     return Date.now();
   }
+}
+
+/** A marker left by a process of another pid namespace, or by a build that wrote none, is judged by its age. */
+export const FOREIGN_MARKER_MAX_AGE_MS = 24 * 3600 * 1000;
+
+/** The pid namespace a marker names: all of its text after the time (a host name may hold spaces), or null in the old format (a plain time) or when it is gone. */
+function markerNamespace(file: string): string | null {
+  try {
+    const ns = readFileSync(file, "utf8").trim().replace(/^\S+\s*/, "").trim();
+    return ns === "" ? null : ns;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether the process of a health marker still runs. Its pid means something only in the pid
+ * namespace that wrote it: from the same one it is asked of alive; from another (WSL and Windows
+ * may share one home), or from a build that wrote none, nobody here can tell, so it counts as
+ * alive until it is older than FOREIGN_MARKER_MAX_AGE_MS. A marker dated more than that ahead
+ * can't come from a clock that is merely a little off (a WSL clock after a sleep): it was written
+ * under a wrong clock, and waiting until the date plus a day would keep a failed start from
+ * counting, so it counts as gone. A marker up to a day ahead stays trusted, the safe direction.
+ */
+function markerAlive(m: { pid: number; file: string }, alive: (pid: number) => boolean, namespace: string, now: number): boolean {
+  if (markerNamespace(m.file) === namespace) return alive(m.pid);
+  const age = now - markerTime(m.file);
+  return age < FOREIGN_MARKER_MAX_AGE_MS && age > -FOREIGN_MARKER_MAX_AGE_MS;
 }
 
 /** When v last recorded a good start (health/ok/<v>), or 0 when it never has. */
@@ -184,11 +213,14 @@ function okTime(home: string, v: string): number {
   return existsSync(file) ? markerTime(file) : 0;
 }
 
+/** What a starting or running marker holds: the time and the pid namespace of the process that writes it. */
+const markerText = (): string => `${Date.now()} ${pidNamespace()}`;
+
 /** Notes that this process is starting version v. */
 export function recordStart(home: string, v: string, pid: number = process.pid): void {
   const dir = join(healthDir(home, "starting"), v);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, String(pid)), String(Date.now()));
+  writeFileSync(join(dir, String(pid)), markerText());
 }
 
 /** Takes back this process's starting marker: its start says nothing about v, neither good nor failed. */
@@ -202,7 +234,14 @@ export function forgetStart(home: string, v: string, pid: number = process.pid):
  * failed starts of v before it are forgotten, and so are the running markers of processes that
  * are gone, of any version.
  */
-export function recordOk(home: string, v: string, pid: number = process.pid, alive: (pid: number) => boolean = pidAlive): void {
+export function recordOk(
+  home: string,
+  v: string,
+  pid: number = process.pid,
+  alive: (pid: number) => boolean = pidAlive,
+  namespace: string = pidNamespace(),
+  now: number = Date.now(),
+): void {
   mkdirSync(healthDir(home, "ok"), { recursive: true });
   writeFileSync(join(healthDir(home, "ok"), v), String(Date.now()));
   const running = join(healthDir(home, "running"), v);
@@ -210,7 +249,7 @@ export function recordOk(home: string, v: string, pid: number = process.pid, ali
   try {
     renameSync(join(healthDir(home, "starting"), v, String(pid)), join(running, String(pid)));
   } catch {
-    writeFileSync(join(running, String(pid)), String(Date.now()));
+    writeFileSync(join(running, String(pid)), markerText());
   }
   const gone = markers(home, "starting", v);
   let versions: string[];
@@ -220,12 +259,28 @@ export function recordOk(home: string, v: string, pid: number = process.pid, ali
     versions = [];
   }
   for (const r of versions) gone.push(...markers(home, "running", r));
-  for (const m of gone) if (m.pid !== pid && !alive(m.pid)) rmSync(m.file, { force: true });
+  for (const m of gone) if (m.pid !== pid && !markerAlive(m, alive, namespace, now)) rmSync(m.file, { force: true });
+}
+
+/**
+ * Notes that this process runs version v, without a start to judge: the native host, which never
+ * records a good start. It keeps prune away from v while the host runs.
+ */
+export function recordRunning(home: string, v: string, pid: number = process.pid): void {
+  const dir = join(healthDir(home, "running"), v);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, String(pid)), markerText());
 }
 
 /** True while a process started from version v runs (starting, or past its good start). */
-export function liveStarts(home: string, v: string, alive: (pid: number) => boolean = pidAlive): boolean {
-  return [...markers(home, "starting", v), ...markers(home, "running", v)].some((m) => alive(m.pid));
+export function liveStarts(
+  home: string,
+  v: string,
+  alive: (pid: number) => boolean = pidAlive,
+  namespace: string = pidNamespace(),
+  now: number = Date.now(),
+): boolean {
+  return [...markers(home, "starting", v), ...markers(home, "running", v)].some((m) => markerAlive(m, alive, namespace, now));
 }
 
 /**
@@ -234,10 +289,16 @@ export function liveStarts(home: string, v: string, alive: (pid: number) => bool
  * an AI app spawned together with one that answered, and then killed while they were still
  * starting, were never failures of v.
  */
-export function failedStarts(home: string, v: string, now: number = Date.now(), alive: (pid: number) => boolean = pidAlive): number {
+export function failedStarts(
+  home: string,
+  v: string,
+  now: number = Date.now(),
+  alive: (pid: number) => boolean = pidAlive,
+  namespace: string = pidNamespace(),
+): number {
   const ok = okTime(home, v);
   return markers(home, "starting", v).filter((m) => {
-    if (alive(m.pid)) return false;
+    if (markerAlive(m, alive, namespace, now)) return false;
     const time = markerTime(m.file);
     return afterOk(time, ok, now) && !justBegun(time, now);
   }).length;
@@ -290,10 +351,16 @@ export function markBad(home: string, v: string): void {
  * Takes version v (or every version) off the bad list, and forgets its failed starts, so it
  * gets three new tries rather than being set aside again at its next start.
  */
-export function clearBad(home: string, v?: string): void {
+export function clearBad(
+  home: string,
+  v?: string,
+  alive: (pid: number) => boolean = pidAlive,
+  namespace: string = pidNamespace(),
+  now: number = Date.now(),
+): void {
   for (const b of v === undefined ? badVersions(home) : [v]) {
     rmSync(join(healthDir(home, "bad"), b), { force: true });
-    for (const m of markers(home, "starting", b)) if (!pidAlive(m.pid)) rmSync(m.file, { force: true });
+    for (const m of markers(home, "starting", b)) if (!markerAlive(m, alive, namespace, now)) rmSync(m.file, { force: true });
   }
 }
 
@@ -349,7 +416,15 @@ export const LOCK_STALE_MS = 10 * 60_000;
  * Takes update/lock, so that of the servers that reach the update check at the same moment
  * exactly one installs. Returns the function that releases it, or null when another process
  * holds it. A lock older than LOCK_STALE_MS, or dated more than that ahead (by the time in it,
- * or by its age on disk when it can't be read), is broken.
+ * or by its age on disk when it can't be read), is broken. So is, on Windows, one whose owner is
+ * gone: a killed server runs no handler to release it, and Windows ended its npm with it (libuv
+ * puts a child in a job object that closes with its parent). On macOS and Linux such an npm runs
+ * on, maybe still writing versions/<v>.tmp, so there only age breaks the lock.
+ *
+ * The lock text is {pid, time, ns}. ns names the pid namespace of the owner (pidNamespace()): Windows
+ * and WSL may share one home, and a pid from the other side means nothing here. "Owner gone" is
+ * judged only for a lock whose ns equals ours; one with another ns, or none (written before ns
+ * existed), is foreign, and only age breaks it. opts.namespace overrides ours, for tests.
  *
  * Several servers may find the same stale lock. If each deleted it, a late one would delete the
  * fresh lock an earlier one had just made. Moving the lock aside to look at it has the same
@@ -357,10 +432,11 @@ export const LOCK_STALE_MS = 10 * 60_000;
  * exclusive (lock.break, created with "wx"): the one breaker reads the lock again and replaces
  * it only if it still holds the stale text it saw. The others give up for this round.
  */
-export function acquireLock(home: string, now: number = Date.now()): (() => void) | null {
+export function acquireLock(home: string, now: number = Date.now(), opts: { childrenEndWithOwner?: boolean; namespace?: string } = {}): (() => void) | null {
+  const { childrenEndWithOwner = process.platform === "win32", namespace = pidNamespace() } = opts;
   const file = join(home, "update", "lock");
   mkdirSync(dirname(file), { recursive: true });
-  const text = JSON.stringify({ pid: process.pid, time: now });
+  const text = JSON.stringify({ pid: process.pid, time: now, ns: namespace });
   const release = () => {
     // Only our own: after ours was broken as stale, the file may be someone else's.
     try {
@@ -371,7 +447,7 @@ export function acquireLock(home: string, now: number = Date.now()): (() => void
   };
   if (createLock(file, text)) return release;
   const seen = readLock(file);
-  if (seen === null || !lockStale(seen.time, now)) return null;
+  if (seen === null || !(lockStale(seen.time, now) || (childrenEndWithOwner && ownerGone(seen.text, namespace)))) return null;
   const breaker = `${file}.break`;
   if (!createLock(breaker, text)) {
     // Left by a server that died while breaking (it takes microseconds): removed for the next round.
@@ -402,6 +478,41 @@ export function acquireLock(home: string, now: number = Date.now()): (() => void
  */
 function lockStale(time: number, now: number): boolean {
   return Math.abs(now - time) > LOCK_STALE_MS;
+}
+
+/**
+ * Whether the lock's text names a process of this pid namespace that no longer exists; false when
+ * it names none, and when it was written from another namespace (or by a version that wrote none):
+ * its pid means nothing here.
+ */
+function ownerGone(text: string, namespace: string): boolean {
+  try {
+    const { pid, ns } = JSON.parse(text);
+    return ns === namespace && Number.isInteger(pid) && pid > 0 && !pidAlive(pid);
+  } catch {
+    return false;
+  }
+}
+
+let ownNamespace: string | undefined;
+
+/**
+ * Names the pid namespace this process lives in, computed once: the platform plus, on Linux, the
+ * link of /proc/self/ns/pid (WSL and a container differ from the host there), else the host name.
+ * Two processes that share a home but not this value (Windows and WSL on one home) cannot tell
+ * whether the other's pid is alive.
+ */
+export function pidNamespace(): string {
+  if (ownNamespace === undefined) {
+    let id: string;
+    try {
+      id = readlinkSync("/proc/self/ns/pid");
+    } catch {
+      id = hostname();
+    }
+    ownNamespace = `${process.platform}:${id}`;
+  }
+  return ownNamespace;
 }
 
 /** A lock.break older than this was left by a server that died while breaking a stale lock. */
@@ -453,7 +564,7 @@ function readLock(file: string): { text: string; time: number } | null {
  * The commands of dist/index.js that end without serving MCP; anything else starts the server.
  * src/index.ts handles exactly these (a unit test holds the two together).
  */
-export const SERVER_COMMANDS = new Set(["token", "version", "--version", "setup", "reload-extension"]);
+export const SERVER_COMMANDS = new Set(["token", "version", "--version", "setup", "reload-extension", "selftest"]);
 
 /**
  * The env var that hands the server the parent's pid as this launcher read it, before loading
@@ -479,12 +590,11 @@ export async function main(argv: string[], home: string = process.env.TEAMS_MCP_
   const hub = argv[0] === "hub";
   const entry = join(packageDir(home, found.version), "dist", hub ? "hub.js" : "index.js");
   // Only a server start can fail as one: the host and the commands never record a good start.
-  if (!hub && !SERVER_COMMANDS.has(argv[0] ?? "")) {
-    try {
-      recordStart(home, found.version);
-    } catch {
-      // read-only store: the start goes on without a health check
-    }
+  try {
+    if (hub) recordRunning(home, found.version);
+    else if (!SERVER_COMMANDS.has(argv[0] ?? "")) recordStart(home, found.version);
+  } catch {
+    // read-only store: the start goes on without a health check
   }
   process.env.TEAMS_MCP_LAUNCHED = found.version;
   // The server's CONFIG_DIR is this store too, so its health markers land where this launcher reads them.

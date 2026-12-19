@@ -50,6 +50,30 @@ _Avoid_: cache, install dir
 An installed version the launcher sets aside because it failed to start, or because it was rolled back from.
 _Avoid_: broken version, blacklisted version
 
+**Pointer**:
+The store's `current` file: `{format, version, previous}`, written by temp file plus rename. `current` is the version the launcher runs; `previous` is the rollback target.
+_Avoid_: symlink, latest
+
+**Health marker**:
+A small file under the home's `health/` folder that records how a start of a version went: `starting` and `running` per pid (the time and the **pid namespace** of the process that wrote it), `ok` and `bad` per version (a plain time). The launcher reads them to count failed starts and to keep a version in use from being pruned.
+_Avoid_: heartbeat (nothing refreshes a marker), pid file, status file
+
+**Pid namespace**:
+What a pid means within: the platform plus the pid-namespace id, or the host name where there is none. Markers and the update lock carry it as `ns`; a pid is judged dead only when it was written in the same one, since WSL and Windows may share one home and a pid from the other means nothing here.
+_Avoid_: host id, machine id
+
+**Selftest**:
+The check a freshly installed version must pass before the pointer moves to it: `index.js selftest` runs in an isolated temp home on a free port and must answer `initialize` and `tools/list` in time. It never starts the bridge and never touches the extension folder.
+_Avoid_: smoke test
+
+**Prune**:
+Removing installed versions older than both `current` and `previous`, except any version a live process started from. Nothing is removed while there is no `previous`.
+_Avoid_: clean up, garbage collect
+
+**Abandon**:
+A server that is ending stops its update work: it kills the npm or selftest process it started, releases `update/lock`, and nothing more starts. Work cut off this way did not fail.
+_Avoid_: cancel, abort
+
 **Stale server**:
 A running server whose entry would now start a different version or build than the one it runs.
 _Avoid_: old server, outdated server

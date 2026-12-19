@@ -16,6 +16,8 @@ import { restartCheck } from "./buildInfo.js";
 import { loopDelayMonitor } from "./loopDelay.js";
 import { parentOfProcess, serverEnding, takeStartPpid, watchParent, watchStdout } from "./lifecycle.js";
 import { forgetStart, recordOk } from "./launch.cjs";
+import { scheduleUpdateCheck } from "./autoupdate.js";
+import { abandonUpdate } from "./updater.js";
 
 const command = process.argv[2];
 const printsOnly = ["token", "version", "--version"].includes(command);
@@ -31,7 +33,7 @@ const startedUnder = printsOnly || !underNpx ? Promise.resolve(null) : parentOfP
 // to trace an outage after a restart. The role is the bridge's once it exists. With it, the event
 // loop's delay (#182), so a slow or failed status read shows whether this process was blocked.
 let roleNow = (): string => "none";
-const diagnostics = printsOnly ? undefined : diagnosticLog({ version: SERVER_VERSION, role: () => roleNow(), loopDelay: loopDelayMonitor() });
+const diagnostics = printsOnly || command === "selftest" ? undefined : diagnosticLog({ version: SERVER_VERSION, role: () => roleNow(), loopDelay: loopDelayMonitor() });
 let exitReason = "unknown";
 diagnostics?.start({ command: ["setup", "reload-extension"].includes(command) ? command : command ? "other" : "serve" });
 process.on("exit", (code) => diagnostics?.exit(exitReason, code));
@@ -70,6 +72,53 @@ if (command === "token") {
 if (command === "--version" || command === "version") {
   console.log(SERVER_VERSION);
   process.exit(0);
+}
+
+// The extension's icon, which ships in the package next to dist/.
+const icon = (file: string, mimeType: string, sizes: string[]) => ({
+  src: `data:${mimeType};base64,${readFileSync(new URL(`../extension/icons/${file}`, import.meta.url)).toString("base64")}`,
+  mimeType,
+  sizes,
+});
+const icons = [icon("icon.svg", "image/svg+xml", ["any"]), icon("icon-128.png", "image/png", ["128x128"]), icon("icon-48.png", "image/png", ["48x48"])];
+// The skills in skills/ (Skills over MCP); null when they can't be loaded, and the tools serve anyway.
+const skills = await loadTeamsSkills();
+/** The MCP server with every tool: the same for a normal start and for selftest. */
+function createServer(bridge: ExtensionBridge, era: Parameters<typeof attachSkills>[2]) {
+  const server = new McpServer({ name: "mcp-teams", version: SERVER_VERSION, icons });
+  registerTools(server, bridge, config, { diagnostics });
+  attachSkills(server, skills, era);
+  return server;
+}
+
+if (command === "selftest") {
+  // The updater's check of a newly installed version (#304). It answers MCP, but never starts the
+  // bridge (it could become the hub, or make the live hub step down as a newer peer), never touches
+  // the extension folder and records no health. The bridge's constructor opens no socket.
+  const bridge = new ExtensionBridge(config.port, config.token, SERVER_VERSION);
+  const stdio = serveStdio(({ era }) => createServer(bridge, era), { onerror: (err) => toStderr("[mcp-teams] stdio:", err) });
+  // #410: it is an MCP server process, so it ends like one. The bridge never started, so closing is closing stdio.
+  const ending = serverEnding({
+    close: () => stdio.close().catch(() => {}),
+    drain: () => stdio.close().catch(() => {}),
+    drainMs: 0,
+    exit: (code) => process.exit(code),
+    setReason: () => {},
+  });
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => void ending.signal(signal));
+  process.stdin.on("close", () => void ending.sessionGone("stdin-closed"));
+  watchParent({ parent: startedBy, underNpx, grandparent: startedUnder, onGone: () => void ending.sessionGone("parent-gone") });
+  // Accepted (#304, from the review of #410):
+  // - If stdio.close() hangs after stdin closed, the backstop timers in serverEnding are unref()'d and nothing else
+  //   keeps the loop alive, so the process leaves with Node's code 13 (an unsettled top-level await) instead of 0.
+  //   Nothing makes close() hang here (the bridge never started), and runSelftest does not read the exit code after the
+  //   answer: it closes stdin, waits for the exit and kills the process after SELFTEST_EXIT_MS.
+  // - No default test reaches that hard-exit fallback: it needs a hanging close, which would take a test hook in
+  //   production code. lifecycle.test.ts covers serverEnding itself.
+  // - watchStdout (#215) is not wired: runSelftest reads this process's stdout and ends it itself (stdin close, then SIGKILL).
+  // - The SIGTERM test has 0.5 s of slack over SIGNAL_EXIT_MS; Windows (no catchable signals) rests on reading the code.
+  // Nothing below runs for a selftest: it ends when stdin closes, its parent is gone or a signal comes.
+  await new Promise<never>(() => {});
 }
 
 // Keeps the extension in step with this server: once setup has installed it, a newer
@@ -135,15 +184,6 @@ console.error(
     : `[mcp-teams ${SERVER_VERSION}] bridge listening on ws://127.0.0.1:${bridge.port} (config: ${CONFIG_PATH})`,
 );
 
-// The extension's icon, which ships in the package next to dist/.
-const icon = (file: string, mimeType: string, sizes: string[]) => ({
-  src: `data:${mimeType};base64,${readFileSync(new URL(`../extension/icons/${file}`, import.meta.url)).toString("base64")}`,
-  mimeType,
-  sizes,
-});
-const icons = [icon("icon.svg", "image/svg+xml", ["any"]), icon("icon-128.png", "image/png", ["128x128"]), icon("icon-48.png", "image/png", ["48x48"])];
-// The skills in skills/ (Skills over MCP); null when they can't be loaded, and the tools serve anyway.
-const skills = await loadTeamsSkills();
 // serveStdio builds the server for the protocol era the AI app opens with and passes it as `era`: a
 // 2026-07-28 client also gets the skills extension, a 2025 one the same tools as before and no skills.
 // #304 (ADR 0002 decision 3): under the launcher, this records that the version started. A client
@@ -165,6 +205,13 @@ const recordGoodStart = () => {
     recordOk(CONFIG_DIR, SERVER_VERSION);
   } catch (err) {
     toStderr(`[mcp-teams] could not record a good start: ${(err as Error).message}`);
+  }
+  // #304 (ADR 0002 decision 4): once the app has its answer, the background update checks. Startup
+  // never waits on them or on the network; the timers never keep the process alive.
+  try {
+    scheduleUpdateCheck(CONFIG_DIR, SERVER_VERSION, config);
+  } catch (err) {
+    toStderr(`[mcp-teams] update checks not scheduled: ${(err as Error).message}`);
   }
 };
 const transport = new StdioServerTransport();
@@ -197,9 +244,7 @@ if (launched) {
 }
 const stdio = serveStdio(
   ({ era }) => {
-    const server = new McpServer({ name: "mcp-teams", version: SERVER_VERSION, icons });
-    registerTools(server, bridge, config, { diagnostics });
-    attachSkills(server, skills, era);
+    const server = createServer(bridge, era);
     if (launched && era === "legacy") {
       sendsInitialize = true;
       server.server.oninitialized = recordGoodStart;
@@ -224,9 +269,15 @@ if (diagnostics) {
 // process exits soon after the bound even if a connection is slow to close.
 const drainMsFromEnv = process.env.TEAMS_MCP_DRAIN_MS ? Number(process.env.TEAMS_MCP_DRAIN_MS) : NaN;
 const drainMs = Number.isFinite(drainMsFromEnv) && drainMsFromEnv >= 0 ? drainMsFromEnv : DRAIN_MAX_WAIT_MS; // 0: no drain
+// Either way of ending first abandons a running update (#304): the app may kill this process before
+// it exits by itself, and npm would be left running and update/lock held.
 const ending = serverEnding({
-  close: () => bridge.close(),
+  close: () => {
+    abandonUpdate();
+    return bridge.close();
+  },
   drain: async () => {
+    abandonUpdate();
     await stdio.close().catch(() => {});
     await bridge.drainAndClose(drainMs);
   },
