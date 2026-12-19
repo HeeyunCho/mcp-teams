@@ -222,6 +222,30 @@ describe("#304: health markers", () => {
     expect(failedStarts(home, "0.27.0", now, dead, HERE)).toBe(1);
   });
 
+  it("failedStarts counts a dead foreign start dated days ahead (written under a wrong clock), as it does a same-namespace one", () => {
+    const now = Date.now();
+    const DAY = 24 * 3600 * SEC;
+    mkdirSync(join(home, "health", "ok"), { recursive: true });
+    writeFileSync(join(home, "health", "ok", "0.27.0"), String(now - 300 * SEC));
+    // The same dead start, dated 3 days ahead: a pid of this namespace is asked and found dead (justBegun's rule),
+    // a foreign one has no such answer and must not stay "alive" until the clock reaches that date plus 24 h.
+    started("0.27.0", DEAD_PID, now + 3 * DAY, HERE);
+    started("0.27.0", DEAD_PID + 1, now + 3 * DAY, FOREIGN);
+    expect(failedStarts(home, "0.27.0", now, dead, HERE)).toBe(2);
+  });
+
+  it("failedStarts keeps a dead foreign start dated hours ahead alive (a drifted WSL clock), up to 24 h ahead", () => {
+    const now = Date.now();
+    const HOUR = 3600 * SEC;
+    mkdirSync(join(home, "health", "ok"), { recursive: true });
+    writeFileSync(join(home, "health", "ok", "0.27.0"), String(now - 300 * SEC));
+    started("0.27.0", DEAD_PID, now + 3 * HOUR, FOREIGN);
+    started("0.27.0", DEAD_PID + 1, now + FOREIGN_MARKER_MAX_AGE_MS - 1, FOREIGN);
+    expect(failedStarts(home, "0.27.0", now, dead, HERE)).toBe(0);
+    started("0.27.0", DEAD_PID + 2, now + FOREIGN_MARKER_MAX_AGE_MS + SEC, FOREIGN);
+    expect(failedStarts(home, "0.27.0", now, dead, HERE)).toBe(1);
+  });
+
   // The time in `<time> <ns>` decides what is after ok and what just began, not the file's mtime.
   it("failedStarts takes the time of a `<time> <ns>` marker, not its mtime, for 'after ok' and 'just begun'", () => {
     const now = Date.now();

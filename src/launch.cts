@@ -196,11 +196,15 @@ function markerNamespace(file: string): string | null {
  * Whether the process of a health marker still runs. Its pid means something only in the pid
  * namespace that wrote it: from the same one it is asked of alive; from another (WSL and Windows
  * may share one home), or from a build that wrote none, nobody here can tell, so it counts as
- * alive until it is older than FOREIGN_MARKER_MAX_AGE_MS.
+ * alive until it is older than FOREIGN_MARKER_MAX_AGE_MS. A marker dated more than that ahead
+ * can't come from a clock that is merely a little off (a WSL clock after a sleep): it was written
+ * under a wrong clock, and waiting until the date plus a day would keep a failed start from
+ * counting, so it counts as gone. A marker up to a day ahead stays trusted, the safe direction.
  */
 function markerAlive(m: { pid: number; file: string }, alive: (pid: number) => boolean, namespace: string, now: number): boolean {
   if (markerNamespace(m.file) === namespace) return alive(m.pid);
-  return now - markerTime(m.file) < FOREIGN_MARKER_MAX_AGE_MS;
+  const age = now - markerTime(m.file);
+  return age < FOREIGN_MARKER_MAX_AGE_MS && age > -FOREIGN_MARKER_MAX_AGE_MS;
 }
 
 /** When v last recorded a good start (health/ok/<v>), or 0 when it never has. */
