@@ -1,5 +1,14 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-19, cloud session, end: #304 slices 1 and 2 are on `main` (`53a9f8e`); #423 and #426 still open)
+
+This section supersedes the 2026-12-19 sections below where they differ. **#410 was merged into #409's branch and #409 into `main` on the maintainer's go-ahead ("A": #410 first, then #409), after green CI on both heads (gate `test`, four `npm test` jobs, gitleaks) and a full local `npm test` on `main` (133 files, 1763 passed, 10 skipped). `main` = `53a9f8e`, +4,890/-38 lines in 48 files. Nothing was released; the last release is still 0.4.0 (extension 1.10.3). Nothing in this work is verified on real Windows or WSL hardware.**
+
+- **Still open drafts:** #423 and #426 (the #123 nativeHost and socket join-timeout test fixes). The maintainer merges them.
+- **Next, with the maintainer's go-ahead:** the remaining #304 slices (rollback; one "what would my entry start now" function; setup moving the apps and the host to `launch.cjs`, the `feat!:` for 0.5.0), planned first, one question at a time. Then the `abandonedCheck()` rename (13 abandon test files) as its own small PR. #432 is `ready-for-agent` (a heartbeat, after 0.5.0).
+- **Left for the maintainer:** the Windows PC check for #123 and for this launcher work, the Chrome Web Store review, the next release (ask first), deleting the five merged work branches (`docs/304-glossary-adr`, `fix/304-future-foreign-marker`, `fix/304-prune-abandon`, `fix/304-selftest-nits`, `nit/410-unused-dirname`) and `feat/304-launcher-store`, `feat/304-updater` by hand (a cloud session cannot delete refs).
+- The sections below describe #409 and #410 as open drafts; they are merged now.
+
 ## Resume here (session of 2026-12-19, cloud session, later: #439 to #442 merged into #410's branch; #432 is `ready-for-agent`; how to reach the maintainer)
 
 This section supersedes the cloud-session section below where they differ. **Main is unchanged by this work: #439 to #442 are merged into `feat/304-updater` (#410's branch), which is still a draft; #409, #410, #423 and #426 are untouched and the maintainer's to merge.**
