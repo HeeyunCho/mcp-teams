@@ -86,6 +86,8 @@ describe("#123: the native host", { timeout: 30_000 }, () => {
   it("#123: a server joins it on the hub socket and its calls are answered; it also holds a TCP port, for peers only", async () => {
     h = await nativeHarness();
     await h.host({ env: REAL_HEARTBEAT, handle: (req) => ({ chats: [{ id: "19:alex-doe@contoso.example" }], method: req.method }) });
+    // The harness's servers keep the production join timeout (see h.server), so the role assertions
+    // below wait for a whole join, not FAST's 500 ms.
     const server = await h.server();
     expect(server.role).toBe("peer");
     expect(server.hubIsHost).toBe(true);
