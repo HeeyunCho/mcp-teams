@@ -4,7 +4,7 @@
 //
 // Copied from mcp-newoutlook src/launch.cts (commit 91ddcfb), with its fixes: clock skew for locks
 // and health markers, dead starts dated ahead, and the parent pid read before the server loads.
-// rollback comes with a later slice of #304.
+// rollback (ADR 0002 decision 5) is here too: `launch.cjs rollback [v]`.
 //
 // CommonJS with Node built-ins only: it sits alone in the store and must run on Node 20. The
 // .cjs name keeps it CommonJS even when a parent folder's package.json says "type": "module"
@@ -364,6 +364,60 @@ export function clearBad(
   }
 }
 
+export type RollbackResult = { ok: true; from: string; to: string; note?: string } | { ok: false; error: string };
+
+/**
+ * Rollback (ADR 0002 decision 5). Under the update lock, marks the current version bad and points
+ * `current` at v, else the pointer's previous, else the newest good version below the current one.
+ * Changes nothing when there is no such version, v is not installed or is the current one, or
+ * another update holds the lock. A v that is marked bad is allowed (it was named on purpose): its
+ * mark is cleared, or the launcher would skip it, and the result carries a note. The launcher file
+ * itself is not rewritten: the running one is the newest and the format does not change.
+ * Order: the pointer is written before the target's mark is cleared (as switched in updater.ts).
+ */
+export function rollback(home: string, requested?: string): RollbackResult {
+  const release = acquireLock(home);
+  if (!release) return { ok: false, error: "another update or rollback is in progress; try again in a moment" };
+  try {
+    const pointer = readPointer(home);
+    const from = pointer?.version ?? installedVersions(home)[0];
+    if (!from) return { ok: false, error: `nothing installed in ${join(home, "versions")}` };
+    let target: string | undefined;
+    if (requested !== undefined) {
+      if (!isValidVersion(home, requested)) return { ok: false, error: `${requested} is not an installed version (installed: ${installedVersions(home).join(", ") || "none"})` };
+      if (requested === from) return { ok: false, error: `${requested} is already the current version` };
+      target = requested;
+    } else {
+      const previous = pointer?.previous;
+      if (previous && previous !== from && isValidVersion(home, previous) && !isBad(home, previous)) target = previous;
+      else target = installedVersions(home).find((v) => compareVersions(v, from) < 0 && !isBad(home, v));
+      if (!target) return { ok: false, error: `nothing to roll back to from ${from}: no previous or older good version is installed` };
+    }
+    const wasBad = isBad(home, target);
+    markBad(home, from);
+    writePointer(home, { format: LAUNCHER_FORMAT, version: target, previous: from });
+    if (wasBad) clearBad(home, target);
+    return { ok: true, from, to: target, ...(wasBad ? { note: `${target} was marked bad; the mark is cleared` } : {}) };
+  } finally {
+    release();
+  }
+}
+
+/** The rollback command: prints the outcome with out, returns the exit code (0 done, 1 refused). */
+export function rollbackCommand(args: string[], home: string, out: (text: string) => void): number {
+  if (args.length > 1) {
+    out("mcp-teams: usage: rollback [version]\n");
+    return 1;
+  }
+  const result = rollback(home, args[0]);
+  if (!result.ok) {
+    out(`mcp-teams: ${result.error}\n`);
+    return 1;
+  }
+  out(`mcp-teams: rolled back ${result.from} -> ${result.to} (${result.from} is marked bad)${result.note ? `; ${result.note}` : ""}\n`);
+  return 0;
+}
+
 type Resolved = { version: string; source: "current" | "fallback" };
 
 /**
@@ -564,7 +618,7 @@ function readLock(file: string): { text: string; time: number } | null {
  * The commands of dist/index.js that end without serving MCP; anything else starts the server.
  * src/index.ts handles exactly these (a unit test holds the two together).
  */
-export const SERVER_COMMANDS = new Set(["token", "version", "--version", "setup", "reload-extension", "selftest"]);
+export const SERVER_COMMANDS = new Set(["token", "version", "--version", "setup", "reload-extension", "selftest", "rollback"]);
 
 /**
  * The env var that hands the server the parent's pid as this launcher read it, before loading
@@ -582,6 +636,8 @@ export const START_PPID_ENV = "TEAMS_MCP_START_PPID";
 export async function main(argv: string[], home: string = process.env.TEAMS_MCP_HOME ?? __dirname): Promise<void> {
   // First thing, before any await: see START_PPID_ENV.
   const startPpid = process.ppid;
+  // Before resolving: the version to leave may be the one that cannot start.
+  if (argv[0] === "rollback") process.exit(rollbackCommand(argv.slice(1), home, (text) => process.stdout.write(text)));
   const found = resolveVersion(home);
   if (!found) {
     process.stderr.write(`mcp-teams: nothing installed in ${join(home, "versions")}. Run: npx -y mcp-teams@latest setup\n`);
