@@ -10,7 +10,7 @@ import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync } from "node:fs";
 import { readFile, rename as renameAsync, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, posix, resolve, win32 } from "node:path";
+import { basename, join, posix, resolve, win32 } from "node:path";
 import type { SELFTEST_ENV } from "./config.js";
 import {
   atomicWrite,
