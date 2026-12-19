@@ -61,8 +61,8 @@ export function releaseOnAbandon(release: () => void): () => void {
  * update/lock. Left alone, npm would outlive the server, without the timeout that was the
  * server's, and the lock would keep every other server from checking until it went stale.
  * Synchronous, so it also works as a process "exit" handler. It can't run when the process is
- * killed outright (SIGKILL, TerminateProcess) or dies without "exit" (a fatal error, a signal
- * with no handler).
+ * killed outright or dies without "exit": SIGKILL, TerminateProcess, a signal with no handler, a
+ * native crash or an out-of-memory kill. (An uncaught exception does run "exit" handlers.)
  */
 export function abandonUpdate(): void {
   abandoned = true;
