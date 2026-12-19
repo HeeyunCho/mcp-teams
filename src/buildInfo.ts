@@ -5,7 +5,7 @@ import { join } from "node:path";
 export interface BuildInfo {
   version: string;
   /**
-   * A hash of the code this build runs and ships (dist/**\/*.js and extension/); null when the build didn't
+   * A hash of the code this build runs and ships (dist/**\/*.js, *.cjs and extension/); null when the build didn't
    * record one (then no restart is ever reported).
    */
   buildId: string | null;

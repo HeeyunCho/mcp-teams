@@ -2,7 +2,7 @@
 // that is gone (stdin closed, parent gone, stdout broken) ends the server through the #112 drain.
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SIGNAL_EXIT_MS, parentFromProcStat, serverEnding, watchParent, watchStdout } from "../../src/lifecycle.js";
+import { SIGNAL_EXIT_MS, parentFromProcStat, serverEnding, watchParent, watchStdout, START_PPID_ENV, takeStartPpid } from "../../src/lifecycle.js";
 
 const never = () => new Promise<void>(() => {});
 
@@ -508,5 +508,29 @@ describe("#234: parentFromProcStat (Linux /proc/<pid>/stat)", () => {
     expect(parentFromProcStat("4242 (node) S")).toBeNull();
     expect(parentFromProcStat("4242 (node) S abc 1")).toBeNull();
     expect(parentFromProcStat("4242 (node) S 7.5 1")).toBeNull();
+  });
+});
+
+// Copied from mcp-newoutlook test/unit/lifecycle.test.ts (commit 91ddcfb).
+describe("takeStartPpid", () => {
+  it("#304, mcp-newoutlook #288: a server started by launch.cjs takes the parent pid the launcher read before loading it", () => {
+    const env: NodeJS.ProcessEnv = { [START_PPID_ENV]: "4242" };
+    expect(takeStartPpid(env, 1)).toBe(4242);
+  });
+
+  it("#304, mcp-newoutlook #288: the hand-off is removed, so a process the server starts never takes it as its own", () => {
+    const env: NodeJS.ProcessEnv = { [START_PPID_ENV]: "4242", OTHER: "x" };
+    takeStartPpid(env, 1);
+    expect(env).toEqual({ OTHER: "x" });
+  });
+
+  it("#304, mcp-newoutlook #288: without a hand-off (started directly) it is the current parent", () => {
+    expect(takeStartPpid({}, 777)).toBe(777);
+  });
+
+  it.each(["", "0", "-5", "1.5", "12abc", "abc", "1e3", "99999999999999999999"])("#304, mcp-newoutlook #288: a hand-off that isn't a positive whole pid (%j) is ignored", (value) => {
+    const env: NodeJS.ProcessEnv = { [START_PPID_ENV]: value };
+    expect(takeStartPpid(env, 777)).toBe(777);
+    expect(env[START_PPID_ENV]).toBeUndefined();
   });
 });
