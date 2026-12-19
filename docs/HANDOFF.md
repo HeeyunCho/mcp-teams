@@ -1,5 +1,15 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-19, cloud session, after the Mac session: #436 and #437 merged; GitHub CI is not running until the end of December, so CI is run locally)
+
+This section supersedes the 2026-12-19 section below where they differ. **GitHub CI will not work until the end of December (maintainer, 2026-12-19): run the full `npm test` locally before merging, and the maintainer allows an agent to merge its own PRs after that.** This does not extend to #409, #410, #423 and #426, which stay the maintainer's to merge.
+
+- **#436** merged as `0162697`: the `diagnose.test.ts:182` timer flake (`AUTH_MS - 5` slack). Full `npm test` on the branch: 110 files, 1551 passed, 9 skipped. The flake in the section below is fixed; no issue was filed.
+- **#437** merged into #410's branch (`feat/304-updater`, head now `bf7a603`, was `f6ab827`): the unused `dirname` import at `src/updater.ts:13`. Full `npm test` on it: 133 files, 1761 passed, 10 skipped. #410 is still a draft.
+- Still open from the nits on #410: clock-skew, selftest, `prune` abandon check, `abandonedCheck()` name, `GLOSSARY.md` terms, ADR 0002 citing function names instead of `src/launch.cts` lines. Each needs the maintainer's call.
+- **Slack:** the private channel `#mcp-teams` (`C0CV03ULFR6`) is the working channel. The Slack connector posts as the maintainer, so agent posts start with "Claude:". There is no Claude app user in the workspace, so an agent cannot read replies unless asked to check the channel.
+- Cloud sessions can push only their assigned `claude/...` branch unless the maintainer says otherwise; #437 needed a one-off OK for `nit/410-unused-dirname`.
+
 ## Resume here (session of 2026-12-19, Mac, end: #410 wording and comment fixes done; ADR 0002 decision 3 reconfirmed; `FAST.joinTimeoutMs` stays 500 ms; nothing merged except docs)
 
 This section supersedes the 2026-12-17 section below where they differ. `main` = `35f99fa` plus this docs PR; the last release is still **0.4.0** (extension **1.10.3**); nothing was released. Four drafts, none merged, all CI green on ubuntu and windows, Node 20 and 24, each with a fresh review without blockers:
