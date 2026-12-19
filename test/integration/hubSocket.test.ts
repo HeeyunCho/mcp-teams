@@ -407,7 +407,8 @@ describe("#123: servers and the hub socket", () => {
     nativeExtension(hub);
     await until(() => hub.connected, 3_000, "the host with its extension");
     // Port 0: as the TCP hub it takes a free port (the host's listener holds another one).
-    const s = await server(0, "0.3.56", { hubSocket: path });
+    // The production join timeout, not FAST's 500 ms: the join must finish before the role assertion (see the first test above).
+    const s = await server(0, "0.3.56", { hubSocket: path, joinTimeoutMs: DEFAULT_BRIDGE_OPTIONS.joinTimeoutMs });
     expect(s.hubIsHost).toBe(true);
     await until(() => s.connected);
     const call = s.call("never", {}, 5_000);
@@ -428,7 +429,8 @@ describe("#123: servers and the hub socket", () => {
     nativeExtension(first);
     await until(() => first.connected, 3_000, "the first host with its extension");
     const roles: string[] = [];
-    const s = await server(0, "0.3.56", { hubSocket: path, hubPollMs: 60_000, diagnose: (event, fields) => event === "role" && roles.push(String(fields?.role)) });
+    // The production join timeout, not FAST's 500 ms: the join must finish before the role assertion, or the server takes TCP and the test is not about the rejoin.
+    const s = await server(0, "0.3.56", { hubSocket: path, hubPollMs: 60_000, joinTimeoutMs: DEFAULT_BRIDGE_OPTIONS.joinTimeoutMs, diagnose: (event, fields) => event === "role" && roles.push(String(fields?.role)) });
     expect(s.hubIsHost).toBe(true);
     await until(() => s.connected);
     await first.close();
@@ -448,7 +450,8 @@ describe("#123: servers and the hub socket", () => {
     const first = await host(path, {}, 0);
     nativeExtension(first);
     await until(() => first.connected, 3_000, "the host with its extension");
-    const s = await server(0, "0.3.56", { hubSocket: path, hubPollMs: 60_000 });
+    // The production join timeout, not FAST's 500 ms: the first join must finish for the host to be lost at all (else s.connected never holds).
+    const s = await server(0, "0.3.56", { hubSocket: path, hubPollMs: 60_000, joinTimeoutMs: DEFAULT_BRIDGE_OPTIONS.joinTimeoutMs });
     await until(() => s.connected);
     const now = Date.now();
     const clock = vi.spyOn(Date, "now").mockImplementation(() => now - 3_600_000);
