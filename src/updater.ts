@@ -439,6 +439,11 @@ export async function prune(home: string, isInUse: (v: string) => boolean = () =
       continue;
     }
     removed.push(v);
+    // Accepted (#304): no abandonedCheck from here on, though the lock may be released by now. v is already
+    // renamed out of versions/, so no start can pick it, and it is below the pointer's floor, so the background
+    // update (the only caller of installVersion, and only for a release newer than the pointer and the running
+    // version, autoupdate.ts) cannot claim its <v>.tmp or its health folders. What is left is deleting what is
+    // already v's own. Stopping here would only leave a .tmp and dead markers behind.
     // Its health goes with it: get_version would list it as bad, and its dead markers would pile up.
     for (const kind of ["bad", "ok", "starting", "running"]) await removeTree(join(home, "health", kind, v), 0).catch(() => {});
     try {
