@@ -212,6 +212,7 @@ AI apps start the server with no arguments, as a stdio MCP server. In a terminal
 |---|---|
 | `npx -y mcp-teams@latest setup` | Registers the server with your AI apps, installs or updates the extension, and waits until Teams answers (see above). `--yes` skips the question. |
 | `npx mcp-teams reload-extension` | Updates the installed extension folder (if setup made one), then reloads the extension through the running bridge and prints the version before and after. |
+| `npx mcp-teams rollback [version]` | Goes back to `version`, else the previous version, else the newest older good one, and marks the version it leaves as bad. Prints what it did; exits 1 and changes nothing when there is nothing to go back to. Also `node ~/.mcp-teams/launch.cjs rollback [version]`. |
 | `npx mcp-teams version` | Prints the server's version (`--version` works too). |
 | `npx mcp-teams token` | Prints the pairing token from `config.json`, for pasting into the extension's popup (Advanced, Pairing token) when a copy has no `pairing.json` and the native host can't hand the token over. |
 

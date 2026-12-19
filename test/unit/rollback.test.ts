@@ -1,6 +1,6 @@
 // #304 slice 1 (ADR 0002 decision 5): `rollback [v]` takes the update lock, marks the current
 // version bad and switches to v, else the pointer's previous, else the newest good version below.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { acquireLock, isBad, markBad, readPointer, rollback, rollbackCommand, SERVER_COMMANDS, writePointer } from "../../src/launch.cjs";
@@ -95,6 +95,39 @@ describe("#304: rollback", () => {
     expect(existsSync(join(home, "update", "lock"))).toBe(false);
   });
 
+  it("a second rollback skips the version the first one left, which is marked bad", () => {
+    install("0.3.0", "0.4.0", "0.5.0");
+    point("0.5.0", "0.4.0");
+    expect(rollback(home)).toMatchObject({ ok: true, to: "0.4.0" });
+    // previous is now 0.5.0 (bad, and newer): the next step back is 0.3.0.
+    expect(rollback(home)).toMatchObject({ ok: true, from: "0.4.0", to: "0.3.0" });
+  });
+
+  it("leaves from the version that would start, when the pointer names one that is not installed", () => {
+    install("0.3.0", "0.4.0");
+    point("0.5.0", null); // pruned or half-installed: the launcher runs 0.4.0 instead
+    expect(rollback(home)).toEqual({ ok: true, from: "0.4.0", to: "0.3.0" });
+    expect(isBad(home, "0.4.0")).toBe(true);
+  });
+
+  it("does not take a previous that is newer than the version it leaves", () => {
+    install("0.3.0", "0.4.0", "0.5.0");
+    point("0.4.0", "0.5.0");
+    expect(rollback(home)).toMatchObject({ ok: true, from: "0.4.0", to: "0.3.0" });
+  });
+
+  it("when the pointer cannot be written, refuses and leaves no mark, and releases the lock", () => {
+    install("0.4.0", "0.5.0");
+    point("0.5.0", "0.4.0");
+    // Something else is at the pointer's temp-file rename target: replace `current` by a directory.
+    rmSync(join(home, "current"));
+    mkdirSync(join(home, "current"));
+    const result = rollback(home);
+    expect(result.ok).toBe(false);
+    expect(isBad(home, "0.5.0")).toBe(false);
+    expect(existsSync(join(home, "update", "lock"))).toBe(false);
+  });
+
   it("refuses when nothing is installed", () => {
     expect(rollback(home).ok).toBe(false);
   });
@@ -129,6 +162,16 @@ describe("#304: rollback command", () => {
     const out: string[] = [];
     expect(rollbackCommand([], home, (s) => out.push(s))).toBe(1);
     expect(out.join("")).toMatch(/nothing to roll back to/);
+  });
+
+  it("returns 1 with a message, instead of throwing, when the store cannot be written", () => {
+    install("0.4.0", "0.5.0");
+    point("0.5.0", "0.4.0");
+    rmSync(join(home, "current"));
+    mkdirSync(join(home, "current"));
+    const out: string[] = [];
+    expect(rollbackCommand([], home, (s) => out.push(s))).toBe(1);
+    expect(out.join("")).toMatch(/^mcp-teams: /);
   });
 
   it("refuses more than one argument", () => {

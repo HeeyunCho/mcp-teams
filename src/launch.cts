@@ -373,14 +373,20 @@ export type RollbackResult = { ok: true; from: string; to: string; note?: string
  * another update holds the lock. A v that is marked bad is allowed (it was named on purpose): its
  * mark is cleared, or the launcher would skip it, and the result carries a note. The launcher file
  * itself is not rewritten: the running one is the newest and the format does not change.
- * Order: the pointer is written before the target's mark is cleared (as switched in updater.ts).
+ * Order: the pointer first, then the target's mark is cleared and the old version marked bad (as
+ * switched in updater.ts). Never throws: a store that cannot be written comes back as a refusal.
  */
 export function rollback(home: string, requested?: string): RollbackResult {
-  const release = acquireLock(home);
+  let release: (() => void) | null;
+  try {
+    release = acquireLock(home);
+  } catch (err) {
+    return { ok: false, error: `cannot take the update lock: ${(err as Error).message}` };
+  }
   if (!release) return { ok: false, error: "another update or rollback is in progress; try again in a moment" };
   try {
-    const pointer = readPointer(home);
-    const from = pointer?.version ?? installedVersions(home)[0];
+    // The version that would start now: the pointer's, or the one the launcher falls back to.
+    const from = chooseVersion(home)?.version;
     if (!from) return { ok: false, error: `nothing installed in ${join(home, "versions")}` };
     let target: string | undefined;
     if (requested !== undefined) {
@@ -388,16 +394,27 @@ export function rollback(home: string, requested?: string): RollbackResult {
       if (requested === from) return { ok: false, error: `${requested} is already the current version` };
       target = requested;
     } else {
-      const previous = pointer?.previous;
-      if (previous && previous !== from && isValidVersion(home, previous) && !isBad(home, previous)) target = previous;
+      const previous = readPointer(home)?.previous;
+      if (previous && compareVersions(previous, from) < 0 && isValidVersion(home, previous) && !isBad(home, previous)) target = previous;
       else target = installedVersions(home).find((v) => compareVersions(v, from) < 0 && !isBad(home, v));
       if (!target) return { ok: false, error: `nothing to roll back to from ${from}: no previous or older good version is installed` };
     }
     const wasBad = isBad(home, target);
-    markBad(home, from);
+    // The pointer first (as switched in updater.ts): a failed write leaves no mark behind.
     writePointer(home, { format: LAUNCHER_FORMAT, version: target, previous: from });
-    if (wasBad) clearBad(home, target);
-    return { ok: true, from, to: target, ...(wasBad ? { note: `${target} was marked bad; the mark is cleared` } : {}) };
+    const notes: string[] = [];
+    if (wasBad) {
+      clearBad(home, target);
+      notes.push(`${target} was marked bad; the mark is cleared`);
+    }
+    try {
+      markBad(home, from);
+    } catch (err) {
+      notes.push(`could not mark ${from} bad: ${(err as Error).message}`);
+    }
+    return { ok: true, from, to: target, ...(notes.length ? { note: notes.join("; ") } : {}) };
+  } catch (err) {
+    return { ok: false, error: `could not roll back, nothing was changed or only part: ${(err as Error).message}` };
   } finally {
     release();
   }
@@ -414,7 +431,8 @@ export function rollbackCommand(args: string[], home: string, out: (text: string
     out(`mcp-teams: ${result.error}\n`);
     return 1;
   }
-  out(`mcp-teams: rolled back ${result.from} -> ${result.to} (${result.from} is marked bad)${result.note ? `; ${result.note}` : ""}\n`);
+  const marked = result.note?.includes("could not mark") ? "" : ` (${result.from} is marked bad)`;
+  out(`mcp-teams: rolled back ${result.from} -> ${result.to}${marked}${result.note ? `; ${result.note}` : ""}\n`);
   return 0;
 }
 
