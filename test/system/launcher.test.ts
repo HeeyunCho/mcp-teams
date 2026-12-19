@@ -54,7 +54,8 @@ function cleanEnv(): Record<string, string> {
 function serverEnv(home: string): Record<string, string> {
   writeFileSync(join(home, "config.json"), JSON.stringify({ token: "tok", port: 0, nativeHost: false }));
   const socket = process.platform === "win32" ? `\\\\.\\pipe\\${home.replace(/[^A-Za-z0-9]/g, "-")}` : join(home, "hub.sock");
-  return { ...cleanEnv(), TEAMS_MCP_HOME: home, TEAMS_MCP_HUB_SOCKET: socket };
+  // Updates off: a server started through the launcher would otherwise ask the real npm registry.
+  return { ...cleanEnv(), TEAMS_MCP_HOME: home, TEAMS_MCP_HUB_SOCKET: socket, TEAMS_MCP_NO_UPDATE: "1" };
 }
 
 /** Runs launch.cjs on a store whose versions are fakes that print what they were started with. */
@@ -373,6 +374,8 @@ describe("#304: health through the launcher", { timeout: 90_000 }, () => {
     expect(launch(home, ["token"]).code).toBe(0);
     expect(launch(home, ["hub", "chrome-extension://x/"]).code).toBe(0);
     expect(existsSync(health(home, "starting"))).toBe(false);
+    // The host does leave a running marker, so the updater's prune keeps the version it runs from.
+    expect(readdirSync(health(home, "running", "0.26.1"))).toHaveLength(1);
     expect(launch(home, []).code).toBe(0);
     expect(readdirSync(health(home, "starting", "0.26.1"))).toHaveLength(1);
   });
@@ -397,7 +400,8 @@ describe("#304: health through the launcher", { timeout: 90_000 }, () => {
  * One server reaching the update check: once loaded it prints R and waits for a time on
  * stdin (sent when all of them are ready, so that all of them call at the same moment however
  * long each took to start), takes the lock of the built launcher, prints 1 if it got it, and
- * holds it a bit.
+ * stays until the test ends it: on Windows a lock whose owner has exited is free again, so the
+ * winner must still be there when the others call, however late a loaded machine lets them.
  */
 const LOCK_TAKER = `
 const [launcher, home] = process.argv.slice(2);
@@ -407,7 +411,7 @@ let go = "";
 for await (const d of process.stdin) go += d;
 while (Date.now() < Number(go)) {}
 process.stdout.write(acquireLock(home) ? "1" : "0");
-setTimeout(() => {}, 300);
+setInterval(() => {}, 1_000);
 `;
 
 // 8 rounds of 3 node starts: seconds each on a loaded machine, over 2 min seen at 100% CPU (mcp-newoutlook #159).
@@ -430,7 +434,11 @@ describe("#304: acquireLock across processes", { timeout: 300_000 }, () => {
           p.stdout.on("data", (d) => (out += d).startsWith("R") && resolve());
           p.on("exit", (code) => reject(new Error(`lock taker exited (code ${code}) before it loaded`)));
         });
-        const result = new Promise<string>((resolve) => p.on("exit", () => resolve(out.slice(1))));
+        // R and the answer; a taker that exits without one answers with nothing.
+        const result = new Promise<string>((resolve) => {
+          p.stdout.on("data", () => out.length > 1 && resolve(out.slice(1)));
+          p.on("exit", () => resolve(out.slice(1)));
+        });
         return { p, ready, result };
       });
       // A loaded machine can take seconds to start them; they are told when to go only once
@@ -442,6 +450,7 @@ describe("#304: acquireLock across processes", { timeout: 300_000 }, () => {
       const go = String(Date.now() + 500);
       for (const t of takers) t.p.stdin.end(go);
       const outs = await Promise.all(takers.map((t) => t.result));
+      for (const t of takers) t.p.kill();
       holders.push(outs.filter((o) => o === "1").length);
     }
     expect(holders).toEqual(Array(8).fill(1));

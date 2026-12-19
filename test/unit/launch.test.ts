@@ -19,8 +19,11 @@ import {
   liveStarts,
   markBad,
   packageDir,
+  pidNamespace,
   readPointer,
+  FOREIGN_MARKER_MAX_AGE_MS,
   recordOk,
+  recordRunning,
   recordStart,
   resolveVersion,
   SERVER_COMMANDS,
@@ -141,11 +144,15 @@ describe("#304: resolveVersion", () => {
 describe("#304: health markers", () => {
   const SEC = 1_000;
   const dead = () => false;
-  /** A start of v by pid that began at time. */
-  const started = (v: string, pid: number, time: number) => {
+  const HERE = pidNamespace();
+  const FOREIGN = "win32:other-host";
+  const DAY = 24 * 3600 * SEC;
+  /** A start of v by pid that began at time, written from pid namespace ns (this one unless told otherwise; null: the old format, a plain time). */
+  const started = (v: string, pid: number, time: number, ns: string | null = HERE) => {
     mkdirSync(join(home, "health", "starting", v), { recursive: true });
-    writeFileSync(join(home, "health", "starting", v, String(pid)), String(time));
+    writeFileSync(join(home, "health", "starting", v, String(pid)), ns === null ? String(time) : `${time} ${ns}`);
   };
+  const startingFiles = (v: string) => readdirSync(join(home, "health", "starting", v));
 
   it("failedStarts counts dead starts older than the grace period, and never a live or recent one", () => {
     const now = Date.now();
@@ -201,6 +208,61 @@ describe("#304: health markers", () => {
     expect(failedStarts(home, "0.27.0", now, dead)).toBe(2);
   });
 
+  it("failedStarts leaves a foreign or old-format dead-looking start alone for 24 h, counts it after, and counts a same-namespace dead one", () => {
+    const now = Date.now();
+    const old = now - 200 * SEC;
+    mkdirSync(join(home, "health", "ok"), { recursive: true });
+    writeFileSync(join(home, "health", "ok", "0.27.0"), String(now - 300 * SEC));
+    started("0.27.0", DEAD_PID, old, FOREIGN);
+    started("0.27.0", DEAD_PID + 1, old, null);
+    expect(failedStarts(home, "0.27.0", now, dead, HERE)).toBe(0);
+    // Past 24 h the foreign ones count (judged at a later now, the starts are after ok still).
+    expect(failedStarts(home, "0.27.0", old + FOREIGN_MARKER_MAX_AGE_MS + SEC, dead, HERE)).toBe(2);
+    started("0.27.0", DEAD_PID + 2, old, HERE);
+    expect(failedStarts(home, "0.27.0", now, dead, HERE)).toBe(1);
+  });
+
+  it("failedStarts counts a dead foreign start dated days ahead (written under a wrong clock), as it does a same-namespace one", () => {
+    const now = Date.now();
+    const DAY = 24 * 3600 * SEC;
+    mkdirSync(join(home, "health", "ok"), { recursive: true });
+    writeFileSync(join(home, "health", "ok", "0.27.0"), String(now - 300 * SEC));
+    // The same dead start, dated 3 days ahead: a pid of this namespace is asked and found dead (justBegun's rule),
+    // a foreign one has no such answer and must not stay "alive" until the clock reaches that date plus 24 h.
+    started("0.27.0", DEAD_PID, now + 3 * DAY, HERE);
+    started("0.27.0", DEAD_PID + 1, now + 3 * DAY, FOREIGN);
+    expect(failedStarts(home, "0.27.0", now, dead, HERE)).toBe(2);
+  });
+
+  it("failedStarts keeps a dead foreign start dated hours ahead alive (a drifted WSL clock), up to 24 h ahead", () => {
+    const now = Date.now();
+    const HOUR = 3600 * SEC;
+    mkdirSync(join(home, "health", "ok"), { recursive: true });
+    writeFileSync(join(home, "health", "ok", "0.27.0"), String(now - 300 * SEC));
+    started("0.27.0", DEAD_PID, now + 3 * HOUR, FOREIGN);
+    started("0.27.0", DEAD_PID + 1, now + FOREIGN_MARKER_MAX_AGE_MS - 1, FOREIGN);
+    expect(failedStarts(home, "0.27.0", now, dead, HERE)).toBe(0);
+    started("0.27.0", DEAD_PID + 2, now + FOREIGN_MARKER_MAX_AGE_MS + SEC, FOREIGN);
+    expect(failedStarts(home, "0.27.0", now, dead, HERE)).toBe(1);
+  });
+
+  // The time in `<time> <ns>` decides what is after ok and what just began, not the file's mtime.
+  it("failedStarts takes the time of a `<time> <ns>` marker, not its mtime, for 'after ok' and 'just begun'", () => {
+    const now = Date.now();
+    mkdirSync(join(home, "health", "ok"), { recursive: true });
+    writeFileSync(join(home, "health", "ok", "0.27.0"), String(now - 250 * SEC));
+    // Written just now (mtime), but dated before ok: a sibling killed after ok answered, not a failure.
+    started("0.27.0", DEAD_PID, now - 300 * SEC);
+    expect(failedStarts(home, "0.27.0", now, dead, HERE)).toBe(0);
+    // Dated 10 s ago though the file is as old as any: just begun.
+    started("0.28.0", DEAD_PID, now - 10 * SEC);
+    utimesSync(join(home, "health", "starting", "0.28.0", String(DEAD_PID)), (now - 900 * SEC) / 1000, (now - 900 * SEC) / 1000);
+    expect(failedStarts(home, "0.28.0", now, dead, HERE)).toBe(0);
+    // Dated 200 s ago after no ok, and the file is brand new: a failed start.
+    started("0.29.0", DEAD_PID, now - 200 * SEC);
+    expect(failedStarts(home, "0.29.0", now, dead, HERE)).toBe(1);
+  });
+
   it("recordOk marks v ok, and clears the failed starts before it (the count is of failures in a row)", () => {
     const now = Date.now();
     started("0.27.0", DEAD_PID, now - 200 * SEC);
@@ -212,6 +274,26 @@ describe("#304: health markers", () => {
     expect(failedStarts(home, "0.27.0", now + 300 * SEC)).toBe(0);
   });
 
+  it("recordOk removes the markers of gone processes of this namespace, keeps a foreign one younger than 24 h, and removes it older", () => {
+    const now = Date.now();
+    const running = (v: string, pid: number, time: number, ns: string) => {
+      mkdirSync(join(home, "health", "running", v), { recursive: true });
+      writeFileSync(join(home, "health", "running", v, String(pid)), `${time} ${ns}`);
+    };
+    started("0.27.0", DEAD_PID, now - 200 * SEC, HERE);
+    started("0.27.0", DEAD_PID + 1, now - 200 * SEC, FOREIGN);
+    started("0.27.0", DEAD_PID + 2, now - 200 * SEC, null);
+    started("0.27.0", DEAD_PID + 3, now - FOREIGN_MARKER_MAX_AGE_MS - SEC, FOREIGN);
+    running("0.26.1", DEAD_PID + 4, now - 200 * SEC, HERE);
+    running("0.26.1", DEAD_PID + 5, now - 200 * SEC, FOREIGN);
+    running("0.26.1", DEAD_PID + 6, now - FOREIGN_MARKER_MAX_AGE_MS - SEC, FOREIGN);
+    recordStart(home, "0.27.0", 4100);
+    recordOk(home, "0.27.0", 4100, dead, HERE, now);
+    expect(startingFiles("0.27.0")).toEqual([String(DEAD_PID + 1), String(DEAD_PID + 2)]);
+    expect(readdirSync(join(home, "health", "running", "0.26.1"))).toEqual([String(DEAD_PID + 5)]);
+    expect(readdirSync(join(home, "health", "running", "0.27.0"))).toEqual(["4100"]);
+  });
+
   it("liveStarts is true while a process started from v runs, also after initialize, and never for a dead one", () => {
     started("0.26.1", DEAD_PID, Date.now() - 200 * SEC);
     expect(liveStarts(home, "0.26.1")).toBe(false);
@@ -220,6 +302,97 @@ describe("#304: health markers", () => {
     recordOk(home, "0.27.0");
     expect(liveStarts(home, "0.27.0")).toBe(true);
     expect(liveStarts(home, "0.27.0", () => false)).toBe(false);
+  });
+
+  // WSL and Windows may share one home, and a pid written from the other pid namespace means nothing here (#410).
+  it("liveStarts counts a foreign or old-format marker as alive for 24 h whatever its pid looks like, and a same-namespace dead one as gone", () => {
+    const now = Date.now();
+    started("0.27.0", DEAD_PID, now - 1 * SEC, FOREIGN);
+    expect(liveStarts(home, "0.27.0", dead, HERE, now)).toBe(true);
+    started("0.28.0", DEAD_PID, now - FOREIGN_MARKER_MAX_AGE_MS - SEC, FOREIGN);
+    expect(liveStarts(home, "0.28.0", dead, HERE, now)).toBe(false);
+    started("0.29.0", DEAD_PID, now - 1 * SEC, HERE);
+    expect(liveStarts(home, "0.29.0", dead, HERE, now)).toBe(false);
+    // Old format: a plain time says nothing about where its pid lives.
+    started("0.30.0", DEAD_PID, now - 1 * SEC, null);
+    expect(liveStarts(home, "0.30.0", dead, HERE, now)).toBe(true);
+    started("0.31.0", DEAD_PID, now - FOREIGN_MARKER_MAX_AGE_MS - SEC, null);
+    expect(liveStarts(home, "0.31.0", dead, HERE, now)).toBe(false);
+  });
+
+  // A host name (or any ns) may hold spaces: the namespace is all of the text after the time, not its second word.
+  it("a namespace with spaces matches itself, and not a namespace that shares its first word", () => {
+    const now = Date.now();
+    const SPACED = "linux:my host";
+    started("0.27.0", DEAD_PID, now - 1 * SEC, SPACED);
+    expect(liveStarts(home, "0.27.0", dead, SPACED, now)).toBe(false);
+    expect(liveStarts(home, "0.27.0", dead, "linux:other host", now)).toBe(true);
+    // Its first word alone is another namespace, and so is a longer one that starts with it.
+    expect(liveStarts(home, "0.27.0", dead, "linux:my", now)).toBe(true);
+    started("0.28.0", DEAD_PID, now - 1 * SEC, "linux:my other");
+    expect(liveStarts(home, "0.28.0", dead, SPACED, now)).toBe(true);
+    // Through failedStarts too: a dead same-namespace start counts, at once, not after 24 h.
+    started("0.29.0", DEAD_PID, now - 200 * SEC, SPACED);
+    expect(failedStarts(home, "0.29.0", now, dead, SPACED)).toBe(1);
+    expect(failedStarts(home, "0.29.0", now, dead, "linux:other host")).toBe(0);
+  });
+
+  // The 24 h bound itself: alive up to but not at MAX age, and the constant is 24 h, not a shorter one.
+  it("liveStarts keeps a foreign marker alive until its age is exactly FOREIGN_MARKER_MAX_AGE_MS, which is 24 h", () => {
+    const now = Date.now();
+    started("0.27.0", DEAD_PID, now - (FOREIGN_MARKER_MAX_AGE_MS - 1), FOREIGN);
+    expect(liveStarts(home, "0.27.0", dead, HERE, now)).toBe(true);
+    started("0.28.0", DEAD_PID, now - FOREIGN_MARKER_MAX_AGE_MS, FOREIGN);
+    expect(liveStarts(home, "0.28.0", dead, HERE, now)).toBe(false);
+    // Spelled out, so the constant cannot be shortened unnoticed.
+    expect(FOREIGN_MARKER_MAX_AGE_MS).toBe(DAY);
+    started("0.29.0", DEAD_PID, now - 23 * 3600 * SEC, FOREIGN);
+    expect(liveStarts(home, "0.29.0", dead, HERE, now)).toBe(true);
+    started("0.30.0", DEAD_PID, now - 25 * 3600 * SEC, FOREIGN);
+    expect(liveStarts(home, "0.30.0", dead, HERE, now)).toBe(false);
+  });
+
+  it("failedStarts and recordOk judge the 24 h bound the same way (alive one ms short of it, gone at it)", () => {
+    const now = Date.now();
+    started("0.27.0", DEAD_PID, now - (FOREIGN_MARKER_MAX_AGE_MS - 1), FOREIGN);
+    started("0.27.0", DEAD_PID + 1, now - 23 * 3600 * SEC, FOREIGN);
+    expect(failedStarts(home, "0.27.0", now, dead, HERE)).toBe(0);
+    started("0.27.0", DEAD_PID + 2, now - FOREIGN_MARKER_MAX_AGE_MS, FOREIGN);
+    expect(failedStarts(home, "0.27.0", now, dead, HERE)).toBe(1);
+    recordStart(home, "0.27.0", 4100);
+    recordOk(home, "0.27.0", 4100, dead, HERE, now);
+    expect(startingFiles("0.27.0")).toEqual([String(DEAD_PID), String(DEAD_PID + 1)]);
+  });
+
+  // The real default pidNamespace(), no override: markers say where they were written, and it is stable.
+  it("writes `<time> <ns>` into starting and running markers under the default namespace, and judges a dead pid of it gone", () => {
+    const text = (kind: string, v: string, pid: number) => readFileSync(join(home, "health", kind, v, String(pid)), "utf8");
+    recordStart(home, "0.27.0", 4001);
+    recordRunning(home, "0.28.0", 4002);
+    recordStart(home, "0.29.0", 4003);
+    recordOk(home, "0.29.0", 4003, () => true);
+    const [t1, ns1] = text("starting", "0.27.0", 4001).split(" ");
+    const [t2, ns2] = text("running", "0.28.0", 4002).split(" ");
+    const [t3, ns3] = text("running", "0.29.0", 4003).split(" ");
+    for (const t of [t1, t2, t3]) expect(Number(t)).toBeGreaterThan(0);
+    for (const ns of [ns1, ns2, ns3]) expect(ns).toBeTypeOf("string");
+    expect(ns1).toBe(HERE);
+    expect(ns2).toBe(ns1);
+    expect(ns3).toBe(ns1);
+    // The fallback write of recordOk (no starting marker to rename) names it too.
+    recordOk(home, "0.30.0", 4004, () => true);
+    expect(text("running", "0.30.0", 4004).split(" ")[1]).toBe(HERE);
+    // A marker written under the default namespace by a dead pid is gone, with no namespace override.
+    expect(liveStarts(home, "0.27.0", dead)).toBe(false);
+    expect(liveStarts(home, "0.28.0", dead)).toBe(false);
+  });
+
+  it("liveStarts judges a running marker the same way", () => {
+    const now = Date.now();
+    mkdirSync(join(home, "health", "running", "0.27.0"), { recursive: true });
+    writeFileSync(join(home, "health", "running", "0.27.0", String(DEAD_PID)), `${now} ${FOREIGN}`);
+    expect(liveStarts(home, "0.27.0", dead, HERE, now)).toBe(true);
+    expect(liveStarts(home, "0.27.0", dead, HERE, now + FOREIGN_MARKER_MAX_AGE_MS + SEC)).toBe(false);
   });
 
   /** n starts of v whose process died 200 s ago without answering initialize. */
@@ -265,6 +438,18 @@ describe("#304: health markers", () => {
     expect(resolveVersion(home)).toEqual({ version: "0.27.0", source: "fallback" });
   });
 
+  it("clearBad removes the dead starting markers of this namespace, and keeps a foreign or old-format one younger than 24 h", () => {
+    const now = Date.now();
+    markBad(home, "0.27.0");
+    started("0.27.0", DEAD_PID, now - 200 * SEC, HERE);
+    started("0.27.0", DEAD_PID + 1, now - 200 * SEC, FOREIGN);
+    started("0.27.0", DEAD_PID + 2, now - 200 * SEC, null);
+    started("0.27.0", DEAD_PID + 3, now - FOREIGN_MARKER_MAX_AGE_MS - SEC, FOREIGN);
+    clearBad(home, "0.27.0", dead, HERE, now);
+    expect(isBad(home, "0.27.0")).toBe(false);
+    expect(startingFiles("0.27.0")).toEqual([String(DEAD_PID + 1), String(DEAD_PID + 2)]);
+  });
+
   it("clearBad forgets the bad marks and the failed starts behind them", () => {
     fakeVersion(home, "0.26.1");
     fakeVersion(home, "0.27.0");
@@ -298,9 +483,55 @@ describe("#304: acquireLock", () => {
     again!();
   });
 
+  // Windows ends a server's npm with the server, so a killed server's lock protects nothing. On macOS
+  // and Linux npm may run on after a killed server, and only age breaks the lock.
+  it("breaks a young lock whose owner is gone only where its npm went with it", () => {
+    const now = Date.now();
+    lockFile(JSON.stringify({ pid: DEAD_PID, time: now, ns: "win32:this-host" }));
+    expect(acquireLock(home, now, { childrenEndWithOwner: false, namespace: "win32:this-host" })).toBeNull();
+    expect(acquireLock(home, now, { childrenEndWithOwner: true, namespace: "win32:this-host" })).toBeTypeOf("function");
+  });
+
+  // WSL and Windows may share one home, and a pid written from the other pid namespace means nothing here.
+  it("keeps a young lock written from another pid namespace, though its pid looks dead here", () => {
+    const now = Date.now();
+    lockFile(JSON.stringify({ pid: DEAD_PID, time: now, ns: "win32:other-host" }));
+    expect(acquireLock(home, now, { childrenEndWithOwner: true, namespace: "win32:this-host" })).toBeNull();
+  });
+
+  // A lock from before the namespace was written says nothing about where its pid lives.
+  it("keeps a young lock without a namespace though its pid looks dead, and breaks it once older than 10 minutes", () => {
+    const now = Date.now();
+    lockFile(JSON.stringify({ pid: DEAD_PID, time: now }));
+    expect(acquireLock(home, now, { childrenEndWithOwner: true, namespace: "win32:this-host" })).toBeNull();
+    lockFile(JSON.stringify({ pid: DEAD_PID, time: now - 11 * MIN }));
+    expect(acquireLock(home, now, { childrenEndWithOwner: true, namespace: "win32:this-host" })).toBeTypeOf("function");
+  });
+
+  // The real default pidNamespace(), no override: it is written, and it is stable, so a dead owner's lock from this process's namespace is taken over.
+  it("writes the default pid namespace, and takes over a dead owner's lock written under it", () => {
+    const first = acquireLock(home);
+    expect(first).toBeTypeOf("function");
+    const { ns } = JSON.parse(readFileSync(join(home, "update", "lock"), "utf8"));
+    expect(ns).toBeTypeOf("string");
+    expect(ns.length).toBeGreaterThan(0);
+    first!();
+    const now = Date.now();
+    lockFile(JSON.stringify({ pid: DEAD_PID, time: now, ns }));
+    const second = acquireLock(home, now, { childrenEndWithOwner: true });
+    expect(second).toBeTypeOf("function");
+    second!();
+  });
+
+  it("keeps a young lock whose owner is alive, also where its npm would go with it", () => {
+    const now = Date.now();
+    lockFile(JSON.stringify({ pid: process.pid, time: now }));
+    expect(acquireLock(home, now, { childrenEndWithOwner: true })).toBeNull();
+  });
+
   it("breaks a lock older than 10 minutes, and keeps a younger one", () => {
     const now = Date.now();
-    lockFile(JSON.stringify({ pid: 999_999, time: now - 9 * MIN }));
+    lockFile(JSON.stringify({ pid: process.pid, time: now - 9 * MIN }));
     expect(acquireLock(home, now)).toBeNull();
     lockFile(JSON.stringify({ pid: 999_999, time: now - 11 * MIN }));
     expect(acquireLock(home, now)).toBeTypeOf("function");
@@ -308,7 +539,7 @@ describe("#304: acquireLock", () => {
 
   it("breaks a lock dated more than 10 minutes ahead (written while the clock was wrong), and keeps one a little ahead", () => {
     const now = Date.now();
-    lockFile(JSON.stringify({ pid: 999_999, time: now + 9 * MIN }));
+    lockFile(JSON.stringify({ pid: process.pid, time: now + 9 * MIN }));
     expect(acquireLock(home, now)).toBeNull();
     lockFile(JSON.stringify({ pid: 999_999, time: now + 24 * 60 * MIN }));
     expect(acquireLock(home, now)).toBeTypeOf("function");
