@@ -1,5 +1,35 @@
 # Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
 
+## Resume here (session of 2026-12-19, Mac, end: #410 wording and comment fixes done; ADR 0002 decision 3 reconfirmed; `FAST.joinTimeoutMs` stays 500 ms; nothing merged except docs)
+
+This section supersedes the 2026-12-17 section below where they differ. `main` = `35f99fa` plus this docs PR; the last release is still **0.4.0** (extension **1.10.3**); nothing was released. Four drafts, none merged, all CI green on ubuntu and windows, Node 20 and 24, each with a fresh review without blockers:
+
+| PR | Head | What |
+|---|---|---|
+| #409 | `9d43b94` | #304 launcher store |
+| #410 | `f6ab827` | #304 updater, on top of #409 (ADR 0002 wording `1a2097d`, `53d0906`, `fab5cbe`; `abandonUpdate` comment `f7cf25f`, `f6ab827`; no code change in those) |
+| #423 | `2af1acc` | #123 nativeHost flake: production `joinTimeoutMs` in the nativeHost harness |
+| #426 | `54bbc46` | production `joinTimeoutMs` on five socket-joining test servers (`hubSocket`, `nativeHostVersion`) |
+
+Issue **#432** (`needs-triage`) tracks the accepted 24 h foreign-marker limit. The merged docs PRs of the session are #419 to #422, #424, #425, #427 to #431, #433 and #434 and this one; the 11 merged `origin/docs/*` branches are deleted.
+
+**Decided with the maintainer on 2026-12-19** (details in the sections below and in the ADR, not repeated here):
+- ADR 0002 decision 3 is reconfirmed and written into the ADR on #410 (`docs/adr/0002-versioned-launcher.md`, intro and decision 3).
+- `FAST.joinTimeoutMs` in `test/helpers/bridgeHarness.ts` stays at 500 ms. The five #426 options are the only exceptions. `hubSocket.test.ts:308`, the four `capabilities.test.ts:109` tests and the TCP `late` join (`nativeHostVersion.test.ts:153`) get an explicit option only if CI fails them. Measured: a harness-wide 3000 broke nothing, so widening stays possible with evidence.
+
+**Open, for the maintainer** (never done unilaterally): merging #409, #410, #423 and #426 and the next release (ask first); the Windows PC check for #123; Hub PC `server.log` around 2026-12-15 (#384); the Chrome Web Store review; the `pairing.json` decision; triage of #432. Nothing in this work is verified on real Windows or WSL hardware.
+
+**Open, for an agent** (each needs the maintainer's go-ahead):
+- #304 left: rollback; one "what would my entry start now" function; setup moving the apps and the host to `launch.cjs` (the `feat!:`, 0.5.0).
+- Nits on #410: the unused `dirname` import at `src/updater.ts:13` (real, older than these commits; `noUnusedLocals` is off); the clock-skew nit; the selftest and `prune` nits listed in the section below.
+- **New flake, not fixed:** `test/integration/diagnose.test.ts:182` ("#156 ... client that sent no hello hit the auth timeout") failed once on ubuntu Node 24 with `expected 299 to be greater than or equal to 300` (a timer firing 1 ms early against `AUTH_MS` 300); passed on a rerun; run 50483546943. Test-only fix would be a small tolerance. No issue filed.
+
+**Local state:** the main checkout is on `main`; no worktrees. Local branches `fix/123-nativehost-join-timeout` (#423) and `fix/123-socket-join-timeout` (#426) stay until those PRs are merged or closed; `chore/dependabot-16-vite` is not mine.
+
+**Working pattern the maintainer repeats** (keep it): per task use the lightest safe runner: small mechanical work myself; reviews by a fresh read-only subagent (the reviewer is never the author); other file changes by a subagent with `isolation: "worktree"`; `/orchestration` only for long work (never needed so far). Never merge or remove an Orca worktree. Push as a fast-forward (`git push origin <sha>:refs/heads/<branch>`; a hook blocks force-push), watch `gh pr checks --watch`, post the review as an AI-written PR comment. Docs PRs: fresh worktree off `origin/main`, branch `docs/...`, CI, `gh pr merge --merge --match-head-commit <sha>`, then remove the worktree and branch (local and remote). Targeted vitest runs only; CI covers the full suite. Commits end with `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`; PR bodies end with the Claude Code attribution line. Keep #409 and #410 drafts. This repo uses git (no `.scn` folder). Any MCP server written or changed here must exit on stdin end, parent gone and SIGTERM/SIGINT/SIGHUP, each with a test; check for orphaned MCP processes before a full test run and ask before killing any.
+
+**Suggested skills for the next agent:** `/tdd` (agree the seams first, red before green), `/diagnosing-bugs` (read-only diagnosis with a red-capable loop), `/code-review` (Standards and Spec, fresh reviewer), `/grilling` (one question at a time when the maintainer asks), `/domain-modeling` (ADR and `GLOSSARY.md` work). `/orchestration` only for long file-changing work the maintainer wants to watch in Orca.
+
 ## Resume here (session of 2026-12-17, Mac: #410 review fixes done, lock takeover fixed; #409 and #410 still drafts; Dependabot alert 16 fixed by #413)
 
 `main` = `f18d5f8` (merge of #421, docs only; the last code change is `f77539e`, the merge of #413) plus docs; the last release is still **0.4.0** (extension **1.10.3**), nothing was released today. On 2026-12-19 the 11 merged `origin/docs/*` branches were deleted (none had an open PR; other merged remote branches such as `chore/dependabot-16-vite`, `feat/*`, `fix/*`, `test/*` and `pr318` were left). Other sections stay valid except where this one says otherwise; in particular the "not yet reviewed" for #410 below is out of date: both drafts were reviewed (comments on the PRs).
@@ -56,7 +86,7 @@
 - [ ] `pairing.json` for sideloaded copies: keep (current) or retire.
 - [ ] May setup move this Mac's Claude entries to `launch.cjs` for 0.5.0? (So far: answer **n**.)
 - [x] Confirm the rewrite of ADR 0002 decision 3: done on 2026-12-19. Confirmed: a good start needs `notifications/initialized` (a probe-only session counts neither way); health markers hold `<time> <ns>`, with plain-time markers from older builds counting as foreign for 24 h and mixed builds protected only once every build has the change; the 24 h foreign-marker limit stays accepted, with no heartbeat; a lock written under an old host name is foreign too, and only age breaks it (up to 10 min), a delay that exists on Windows only (on macOS and Linux only age breaks any lock; on Linux the host name is not used while `/proc/self/ns/pid` is readable). Written into the ADR on #410 in `1a2097d`, `53d0906` and `fab5cbe` (wording only, no code change). CI green on `fab5cbe` (ubuntu and windows, Node 20 and 24); fresh reviews (not the author) of each wording commit found no blockers, and the should-fix items they found (the lock delay is Windows only; say the host name is unused on Linux while `/proc` is readable) are applied. The 24 h limit stays in the ADR as accepted; an issue for it is not filed (maintainer's call).
-- [ ] The macOS host-name wording: may the ADR's accepted limit say that a changed host name can make the maintainer's own Mac's live marker look foreign (see the `/code-review` item above)?
+- [x] The macOS host-name wording: confirmed on 2026-12-19 and written into ADR 0002 decision 3 on #410 (a changed host name can make a same-machine marker look foreign for up to 24 h, the safe direction; the old-host-name lock delay is Windows only, on macOS and Linux only age breaks any lock).
 
 ## Resume here (session of 2026-12-16, Mac, later: #399 and #397 closed; 0.4.0 released and verified on the Mac; #123's Windows check open; #304 in drafts)
 
