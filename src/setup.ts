@@ -14,7 +14,7 @@ import { applyPlan, planClients, type Plan, type ServerCommand } from "./clients
 import { browsersWithTwoCopies, EXTENSION_IDS, installedVersion, isTrustedOrigin, syncExtension, twoCopiesNote, writePairing, type ExtensionIds } from "./extension.js";
 import { CONFIG_DIR, loadConfig } from "./config.js";
 import { installNativeHost, type InstallResult, type NativeHostOptions } from "./nativehost.js";
-import { acquireLock, compareVersions, isValidVersion, LAUNCHER_FILE, nextStart, readPointer } from "./launch.cjs";
+import { acquireLock, compareVersions, installedVersions, isValidVersion, LAUNCHER_FILE, nextStart, readPointer } from "./launch.cjs";
 import { findNpmCli, installVersion, switchTo } from "./updater.js";
 
 const SERVER_SCRIPT = fileURLToPath(new URL("./index.js", import.meta.url));
@@ -88,17 +88,20 @@ export interface PrepareDeps {
 export async function prepareStore(home: string, running: { script: string; version: string }, deps: PrepareDeps = {}): Promise<PrepareResult> {
   if (serverCommand(running.script) !== NPX_COMMAND) return { ok: true, command: null };
   const npmCli = deps.npmCli !== undefined ? deps.npmCli : findNpmCli();
-  if (!npmCli && !isValidVersion(home, running.version)) return { ok: false, error: "npm was not found next to this Node, so the versioned launcher cannot be installed. The apps stay on npx." };
+  if (!npmCli && !isValidVersion(home, running.version)) return { ok: false, error: "npm was not found next to this Node, so the versioned launcher cannot be installed. Nothing in your AI apps or the native host was changed." };
   const release = acquireLock(home);
   if (!release) return { ok: false, error: "another update is in progress; run setup again in a moment." };
   try {
     try {
       if (!isValidVersion(home, running.version)) await (deps.install ?? ((h, v, cli) => installVersion(h, v, { npmCli: cli })))(home, running.version, npmCli!);
+      // Never to an older version than the one current names, or, with no usable pointer, than any installed one.
       const pointer = readPointer(home);
       const current = pointer && isValidVersion(home, pointer.version) ? pointer.version : null;
-      if (current === null || compareVersions(running.version, current) > 0) switchTo(home, running.version);
+      const best = current ?? installedVersions(home)[0] ?? null;
+      const target = best !== null && compareVersions(best, running.version) >= 0 ? best : running.version;
+      if (target !== current) switchTo(home, target);
     } catch (err) {
-      return { ok: false, error: `could not install mcp-teams ${running.version} into ${home}: ${(err as Error).message}. The apps stay on npx.` };
+      return { ok: false, error: `could not install mcp-teams ${running.version} into ${home}: ${(err as Error).message}. Nothing in your AI apps or the native host was changed.` };
     }
     const launcher = join(home, LAUNCHER_FILE);
     const expected = nextStart(home);
@@ -108,18 +111,22 @@ export async function prepareStore(home: string, running: { script: string; vers
     } catch (err) {
       printed = `(failed: ${(err as Error).message})`;
     }
-    if (printed !== expected) return { ok: false, error: `${launcher} did not answer \`version\` as expected (wanted ${expected}, got ${printed}). The apps stay on npx.` };
+    if (printed !== expected) return { ok: false, error: `${launcher} did not answer \`version\` as expected (wanted ${expected}, got ${printed}). Nothing in your AI apps or the native host was changed.` };
     return { ok: true, command: { command: process.execPath, args: [launcher] } };
   } finally {
     release();
   }
 }
 
-/** What setup registers after prepareStore: the apps' entry (undefined: the usual one), the host's options, and whether the store failed. */
-export function entriesFor(prep: PrepareResult): { app: ServerCommand | undefined; host: Pick<NativeHostOptions, "hubScript" | "hubArgs">; failed: boolean } {
-  if (!prep.ok) return { app: undefined, host: {}, failed: true };
-  if (!prep.command) return { app: undefined, host: {}, failed: false };
-  return { app: prep.command, host: { hubScript: prep.command.args[0], hubArgs: ["hub"] }, failed: false };
+/**
+ * What setup registers after prepareStore: the apps' entry (undefined: the usual one), the host's options, whether
+ * the store failed, and whether to register at all. When it failed nothing is registered: an app or the host that
+ * is on the launcher already must never go back to npx (ADR 0002 decision 8), and setup cannot tell which are.
+ */
+export function entriesFor(prep: PrepareResult): { app: ServerCommand | undefined; host: Pick<NativeHostOptions, "hubScript" | "hubArgs">; failed: boolean; register: boolean } {
+  if (!prep.ok) return { app: undefined, host: {}, failed: true, register: false };
+  if (!prep.command) return { app: undefined, host: {}, failed: false, register: true };
+  return { app: prep.command, host: { hubScript: prep.command.args[0], hubArgs: ["hub"] }, failed: false, register: true };
 }
 
 const runLauncherVersion = (launcher: string): string => execFileSync(process.execPath, [launcher, "version"], { encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "ignore"] });
@@ -497,9 +504,11 @@ export async function setup(
   const prep = await (store ?? (() => prepareStore(CONFIG_DIR, { script: SERVER_SCRIPT, version: serverVersion })))();
   if (!prep.ok) todo(prep.error);
   const entries = entriesFor(prep);
-  await registerApps(yes, entries.app);
-  console.log("");
-  if (loadConfig().nativeHost) registerNativeHost({ ...nativeHost, ...entries.host });
+  if (entries.register) {
+    await registerApps(yes, entries.app);
+    console.log("");
+    if (loadConfig().nativeHost) registerNativeHost({ ...nativeHost, ...entries.host });
+  }
   if (!(await connectExtension(bridge, serverVersion, trustedExtensionIds))) return false;
 
   // Opens Teams in a background tab if none is open, and waits for its session.
@@ -516,7 +525,7 @@ export async function setup(
 
   console.log("\nReady. Ask your AI app about your Teams chats (restart it first if setup just registered it).");
   if (entries.failed) {
-    console.log("\n✗ The versioned launcher was not set up (see above): the apps still start mcp-teams through npx. Run setup again.");
+    console.log("\n✗ The versioned launcher was not set up (see above). Nothing was changed in your AI apps or the native host. Fix that and run setup again.");
     return false;
   }
   return true;

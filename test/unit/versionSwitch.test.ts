@@ -176,9 +176,13 @@ describe("#304: the version switch under the launcher", () => {
     const clock = fakeClock();
     const state = { next: "0.4.0" as string | null, idle: true };
     const handOvers: { at: number; why: SwitchReason }[] = [];
+    // A build.json that differs from the running build: under the launcher it must not matter.
+    const dir = mkdtempSync(join(tmpdir(), "mt-switch-"));
+    writeFileSync(join(dir, "build.json"), JSON.stringify({ version: "0.9.9", buildId: "zzzzzzzzzzzz" }));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
     const sw = versionSwitch({
       running: RUNNING,
-      dir: "/nonexistent",
+      dir,
       nextStart: () => state.next,
       clock,
       idle: () => state.idle,

@@ -2,7 +2,7 @@
 // store through npm (installVersion: selftest included), points `current` at the running release unless a newer
 // one is current already, and proves the launcher answers (`launch.cjs version`). Anything that fails stops it,
 // with the apps untouched.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { acquireLock, packageDir, readPointer, writePointer } from "../../src/launch.cjs";
@@ -85,25 +85,32 @@ describe("#304: prepareStore", () => {
     expect(r).toMatchObject({ ok: false, error: expect.stringContaining("launch.cjs") });
   });
 
+  it("with no pointer, never points current at an older version than one installed", async () => {
+    publish("0.5.1"); // installed, no pointer (damaged or deleted)
+    const d = deps();
+    expect((await prepareStore(home, installed(), d.deps)).ok).toBe(true);
+    expect(d.calls).toEqual(["0.5.0"]);
+    expect(readPointer(home)?.version).toBe("0.5.1");
+  });
+
   it("stops when another update holds the lock, and releases the lock when it is done", async () => {
     const release = acquireLock(home)!;
     expect((await prepareStore(home, installed(), deps().deps)).ok).toBe(false);
     release();
     expect((await prepareStore(home, installed(), deps().deps)).ok).toBe(true);
     expect(existsSync(join(home, "update", "lock"))).toBe(false);
-    mkdirSync(home, { recursive: true });
   });
 });
 
 describe("#304: entriesFor", () => {
   it("moves the apps and the host to the launcher once the store is ready", () => {
     const command = { command: "/usr/bin/node", args: ["/h/launch.cjs"] };
-    expect(entriesFor({ ok: true, command })).toEqual({ app: command, host: { hubScript: "/h/launch.cjs", hubArgs: ["hub"] }, failed: false });
+    expect(entriesFor({ ok: true, command })).toEqual({ app: command, host: { hubScript: "/h/launch.cjs", hubArgs: ["hub"] }, failed: false, register: true });
   });
   it("leaves a clone as it is", () => {
-    expect(entriesFor({ ok: true, command: null })).toEqual({ app: undefined, host: {}, failed: false });
+    expect(entriesFor({ ok: true, command: null })).toEqual({ app: undefined, host: {}, failed: false, register: true });
   });
-  it("falls back to what setup did before (npx, this copy's hub) when the store failed, and reports the failure", () => {
-    expect(entriesFor({ ok: false, error: "x" })).toEqual({ app: undefined, host: {}, failed: true });
+  it("registers nothing when the store failed (an app already on the launcher must never go back to npx), and reports the failure", () => {
+    expect(entriesFor({ ok: false, error: "x" })).toEqual({ app: undefined, host: {}, failed: true, register: false });
   });
 });
