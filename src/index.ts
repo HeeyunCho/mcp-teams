@@ -15,12 +15,12 @@ import { diagnosticLog, watchState } from "./serverLog.js";
 import { restartCheck } from "./buildInfo.js";
 import { loopDelayMonitor } from "./loopDelay.js";
 import { parentOfProcess, serverEnding, takeStartPpid, watchParent, watchStdout } from "./lifecycle.js";
-import { forgetStart, recordOk } from "./launch.cjs";
+import { forgetStart, recordOk, rollbackCommand } from "./launch.cjs";
 import { scheduleUpdateCheck } from "./autoupdate.js";
 import { abandonUpdate } from "./updater.js";
 
 const command = process.argv[2];
-const printsOnly = ["token", "version", "--version"].includes(command);
+const printsOnly = ["token", "version", "--version", "rollback"].includes(command);
 
 // The parent that started this server and its own parent (npm exec's AI app under npx), recorded
 // first: the AI app may exit while the server starts (#234; see watchParent below).
@@ -61,6 +61,11 @@ process.on("uncaughtException", (err) => {
   toStderr("[mcp-teams] uncaught exception:", err);
   diagnostics?.crash("uncaught-exception", err);
 });
+
+if (command === "rollback") {
+  // #304: the same as `launch.cjs rollback [v]`, for `npx mcp-teams rollback [v]`. Before loadConfig: it only touches the store.
+  process.exit(rollbackCommand(process.argv.slice(3), CONFIG_DIR, (text) => process.stdout.write(text)));
+}
 
 const config = loadConfig();
 

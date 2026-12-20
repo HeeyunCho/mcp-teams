@@ -30,7 +30,7 @@ import {
   writePointer,
 } from "./launch.cjs";
 
-// The update lock lives in the launcher, whose rollback will take it too.
+// The update lock lives in the launcher, whose rollback takes it too.
 export { acquireLock, LOCK_STALE_MS } from "./launch.cjs";
 
 /** This process's npm and selftest children, and the update/lock it holds: what abandonUpdate cleans up. */
