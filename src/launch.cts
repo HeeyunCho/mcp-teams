@@ -463,6 +463,15 @@ export function chooseVersion(home: string): (Resolved & { setAside: string[] })
 }
 
 /**
+ * What this home's entry would start now (ADR 0002 decision 6), without writing anything; null when
+ * nothing is installed. The one answer behind get_version's restartNeeded, the tool-error hint and,
+ * with a later slice, the native host's version switch.
+ */
+export function nextStart(home: string): string | null {
+  return chooseVersion(home)?.version ?? null;
+}
+
+/**
  * The version to start: the pointer's when it is installed, complete and not bad, else the
  * newest one that is. A version that failed to start MAX_FAILED_STARTS times in a row is marked
  * bad here, unless it is the last good one. The pointer itself is left alone.

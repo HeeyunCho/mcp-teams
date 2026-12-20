@@ -18,6 +18,7 @@ import {
   LAUNCHER_FORMAT,
   liveStarts,
   markBad,
+  nextStart,
   packageDir,
   pidNamespace,
   readPointer,
@@ -619,3 +620,25 @@ it("#304: SERVER_COMMANDS are exactly the commands src/index.ts handles before s
   expect(new Set(handled)).toEqual(new Set(SERVER_COMMANDS));
 });
 
+
+describe("#304: nextStart", () => {
+  it("is the version the entry would start now: the pointer's, or the fallback; null when nothing is installed", () => {
+    expect(nextStart(home)).toBeNull();
+    fakeVersion(home, "0.4.0");
+    fakeVersion(home, "0.5.0");
+    expect(nextStart(home)).toBe("0.5.0"); // no pointer: the newest
+    writePointer(home, { format: LAUNCHER_FORMAT, version: "0.4.0", previous: null });
+    expect(nextStart(home)).toBe("0.4.0");
+    markBad(home, "0.4.0");
+    expect(nextStart(home)).toBe("0.5.0");
+  });
+
+  it("writes nothing", () => {
+    fakeVersion(home, "0.4.0");
+    fakeVersion(home, "0.5.0");
+    writePointer(home, { format: LAUNCHER_FORMAT, version: "0.4.0", previous: null });
+    const before = readdirSync(home).sort();
+    nextStart(home);
+    expect(readdirSync(home).sort()).toEqual(before);
+  });
+});
