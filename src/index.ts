@@ -12,7 +12,7 @@ import { isNewer } from "./bridge.js";
 import { reloadUntilUpdated } from "./extensionUpdate.js";
 import { hubSocketPath, msFromEnv } from "./native.js";
 import { diagnosticLog, watchState } from "./serverLog.js";
-import { restartCheck } from "./buildInfo.js";
+import { restartCheck, storeHomeFor } from "./buildInfo.js";
 import { loopDelayMonitor } from "./loopDelay.js";
 import { parentOfProcess, serverEnding, takeStartPpid, watchParent, watchStdout } from "./lifecycle.js";
 import { forgetStart, recordOk, rollbackCommand } from "./launch.cjs";
@@ -263,7 +263,7 @@ const stdio = serveStdio(
 // and any server checks the build on disk and logs a stalled event loop (#182; each tick starts the
 // next delay window). TEAMS_MCP_WATCH_MS shortens the period (tests).
 if (diagnostics) {
-  watchState({ bridge, diagnostics, onDisk: restartCheck(RUNNING_BUILD, BUILD_DIR), everyMs: msFromEnv(process.env.TEAMS_MCP_WATCH_MS) });
+  watchState({ bridge, diagnostics, onDisk: restartCheck(RUNNING_BUILD, BUILD_DIR, Date.now, storeHomeFor(process.env, SERVER_VERSION, CONFIG_DIR)), everyMs: msFromEnv(process.env.TEAMS_MCP_WATCH_MS) });
 }
 
 // A signal closes at once, and exits within SIGNAL_EXIT_MS even if the bridge is slow to close. When

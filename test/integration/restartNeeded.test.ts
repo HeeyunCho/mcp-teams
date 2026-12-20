@@ -8,9 +8,12 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { storeHomeFor } from "../../src/buildInfo.js";
+import { markBad, pidNamespace, writePointer } from "../../src/launch.cjs";
 import { registerTools } from "../../src/tools.js";
 import { TOKEN } from "../helpers/bridgeHarness.js";
 import { readVersion } from "../helpers/getVersion.js";
+import { fakeVersion, makeStore } from "../helpers/launcherStore.js";
 
 let root: string;
 let dist: string;
@@ -44,9 +47,12 @@ const bridge = {
 } as unknown as Parameters<typeof registerTools>[1];
 
 /** A client of tools whose running build is the one in `dist` now; `clock` is their time. */
-async function start(clock = { now: 0 }) {
+async function start(clock = { now: 0 }, launcher?: { home: string; running: string }) {
   const server = new McpServer({ name: "mcp-teams", version: "0.0.0" });
-  registerTools(server, bridge, { port: 0, token: TOKEN }, { build: { dir: dist, now: () => clock.now } });
+  registerTools(server, bridge, { port: 0, token: TOKEN }, {
+    build: { dir: dist, now: () => clock.now },
+    ...(launcher ? { launcher: { home: launcher.home, env: { TEAMS_MCP_LAUNCHED: launcher.running }, npmCli: null } } : {}),
+  });
   client = new Client({ name: "test", version: "0.0.0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -202,5 +208,99 @@ describe("reading the build on disk", () => {
     expect((await tools.failing()).content[0].text).toBe("No Teams tab is open.");
     tools.clock.now = 6_000;
     expect(await tools.version()).toMatchObject({ restartNeeded: true, onDisk: { version: "0.9.2", build: "f5e4d3c2b1a0" } });
+  });
+});
+
+// #304 (ADR 0002 decision 6): under the launcher, "restart needed" means "the entry would start another
+// version now". A store version never changes on disk, so the build comparison above can't see it.
+describe("restartNeeded under the launcher", () => {
+  const store = (running: string, ...others: string[]) => {
+    const home = makeStore();
+    for (const v of [running, ...others]) fakeVersion(home, v);
+    writeBuild(running, "0a1b2c3d4e5f");
+    return home;
+  };
+
+  it("is false while current names the running version", async () => {
+    const home = store("0.9.1", "0.9.2");
+    writePointer(home, { format: 1, version: "0.9.1", previous: null });
+    const v = await (await start({ now: 0 }, { home, running: "0.9.1" })).version();
+    expect(v).toMatchObject({ server: "0.9.1", restartNeeded: false });
+    expect(v).not.toHaveProperty("nextStart");
+  });
+
+  it("is true with nextStart once current names another version, and every tool error ends with the hint", async () => {
+    const home = store("0.9.1", "0.9.2");
+    writePointer(home, { format: 1, version: "0.9.1", previous: null });
+    const tools = await start({ now: 0 }, { home, running: "0.9.1" });
+    writePointer(home, { format: 1, version: "0.9.2", previous: "0.9.1" });
+    expect(await tools.version()).toMatchObject({ server: "0.9.1", restartNeeded: true, nextStart: "0.9.2" });
+    const err = await tools.failing();
+    expect(err.content[0].text).toContain("No Teams tab is open.\n");
+    expect(err.content[0].text).toContain("mcp-teams 0.9.1 is running");
+    expect(err.content[0].text).toContain("the next start runs 0.9.2");
+    expect(err.content[0].text).toContain("reconnect it with /mcp");
+  });
+
+  it("is true after a rollback marked the running version bad: the entry would start the other one", async () => {
+    const home = store("0.9.2", "0.9.1");
+    writePointer(home, { format: 1, version: "0.9.2", previous: "0.9.1" });
+    const tools = await start({ now: 0 }, { home, running: "0.9.2" });
+    markBad(home, "0.9.2");
+    expect(await tools.version()).toMatchObject({ restartNeeded: true, nextStart: "0.9.1" });
+  });
+
+  it("is false when the store cannot say (nothing installed)", async () => {
+    const home = makeStore();
+    writeBuild("0.9.1", "0a1b2c3d4e5f");
+    const v = await (await start({ now: 0 }, { home, running: "0.9.1" })).version();
+    expect(v).toMatchObject({ restartNeeded: false });
+  });
+
+  it("ignores a rebuilt dist/ under the launcher: only the version the entry starts counts", async () => {
+    const home = store("0.9.1");
+    writePointer(home, { format: 1, version: "0.9.1", previous: null });
+    const tools = await start({ now: 0 }, { home, running: "0.9.1" });
+    writeBuild("0.9.1", "99aa88bb77cc");
+    expect(await tools.version()).toMatchObject({ restartNeeded: false });
+  });
+
+  it("reads the store again only after the cache time (5 s)", async () => {
+    const home = store("0.9.1", "0.9.2");
+    writePointer(home, { format: 1, version: "0.9.1", previous: null });
+    const clock = { now: 0 };
+    const tools = await start(clock, { home, running: "0.9.1" });
+    expect(await tools.version()).toMatchObject({ restartNeeded: false });
+    writePointer(home, { format: 1, version: "0.9.2", previous: "0.9.1" });
+    clock.now = 4_000;
+    expect(await tools.version()).toMatchObject({ restartNeeded: false });
+    clock.now = 5_000;
+    expect(await tools.version()).toMatchObject({ restartNeeded: true, nextStart: "0.9.2" });
+  });
+
+  it("follows the launcher: a version with three dead starts is set aside while another is left", async () => {
+    const home = store("0.9.2", "0.9.1");
+    writePointer(home, { format: 1, version: "0.9.2", previous: "0.9.1" });
+    const tools = await start({ now: 0 }, { home, running: "0.9.2" });
+    // Three starts, minutes old, of processes that no longer exist: the launcher's failed starts.
+    mkdirSync(join(home, "health", "starting", "0.9.2"), { recursive: true });
+    for (let i = 0; i < 3; i++) writeFileSync(join(home, "health", "starting", "0.9.2", String(2 ** 30 + i)), `${Date.now() - (200 + i) * 1000} ${pidNamespace()}`);
+    expect(await tools.version()).toMatchObject({ restartNeeded: true, nextStart: "0.9.1" });
+  });
+
+  it("is false when every version is bad and the running one is the newest (the launcher runs the newest anyway)", async () => {
+    const home = store("0.9.2", "0.9.1");
+    writePointer(home, { format: 1, version: "0.9.2", previous: "0.9.1" });
+    markBad(home, "0.9.1");
+    markBad(home, "0.9.2");
+    expect(await (await start({ now: 0 }, { home, running: "0.9.2" })).version()).toMatchObject({ restartNeeded: false });
+  });
+});
+
+describe("storeHomeFor", () => {
+  it("is the home only for a server the launcher started as this very version", () => {
+    expect(storeHomeFor({ TEAMS_MCP_LAUNCHED: "0.9.1" }, "0.9.1", "/h")).toBe("/h");
+    expect(storeHomeFor({ TEAMS_MCP_LAUNCHED: "0.8.0" }, "0.9.1", "/h")).toBeUndefined(); // a stale variable from another process
+    expect(storeHomeFor({}, "0.9.1", "/h")).toBeUndefined();
   });
 });

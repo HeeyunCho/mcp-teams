@@ -2,7 +2,7 @@ import type { McpServer, RegisteredTool, StandardSchemaWithJSON, ToolAnnotations
 import { z } from "zod";
 import { extensionSupported, isLostCall, missingFeatures, unsupportedExtension, type Capabilities, type ExtensionBridge, type ExtensionInfo } from "./bridge.js";
 import type { Config } from "./config.js";
-import { readBuildInfo, restartCheck, restartHint } from "./buildInfo.js";
+import { readBuildInfo, restartCheck, restartHint, storeHomeFor } from "./buildInfo.js";
 import { BUILD_DIR, CONFIG_DIR, RUNNING_BUILD } from "./config.js";
 import { updateStatus } from "./autoupdate.js";
 import { browsersWithTwoCopies, twoCopiesNote, type ExtensionIds } from "./extension.js";
@@ -184,7 +184,9 @@ export function registerTools(server: McpServer, bridge: ExtensionBridge, config
   const serverVersion = running.version;
   // Read on demand only (get_version, a failed call): no timers, no watchers.
   const diagnostics = options.diagnostics;
-  const checkDisk = restartCheck(running, options.build?.dir ?? BUILD_DIR, options.build?.now);
+  // A server the launcher started (it set TEAMS_MCP_LAUNCHED, #304) asks the store what the entry would start now.
+  const storeHome = storeHomeFor(options.launcher?.env ?? process.env, running.version, options.launcher?.home ?? CONFIG_DIR);
+  const checkDisk = restartCheck(running, options.build?.dir ?? BUILD_DIR, options.build?.now, storeHome);
   const onDisk = () => {
     const state = checkDisk();
     if (state.restartNeeded) diagnostics?.restartNeeded(state.onDisk.version);
@@ -219,7 +221,7 @@ export function registerTools(server: McpServer, bridge: ExtensionBridge, config
     {
       title: "Version and connection status",
       description:
-        "Shows the mcp-teams server version and build, the browser extension version (it has its own version line) and whether this server works with it (extensionSupported, and the missingFeatures it lacks), and whether Teams is reachable (which of its services have a session). transport: how that extension reaches the server (native or websocket), or none when no extension is connected; configuredTransport: the one the config asks for (native or websocket). restartNeeded: true means mcp-teams was updated on disk while this server still runs the old code: the user should reconnect it (in Claude Code: /mcp), and reload the extension if it changed too. updates: on when this server installs new releases in the background (they run from the next start), otherwise why not.",
+        "Shows the mcp-teams server version and build, the browser extension version (it has its own version line) and whether this server works with it (extensionSupported, and the missingFeatures it lacks), and whether Teams is reachable (which of its services have a session). transport: how that extension reaches the server (native or websocket), or none when no extension is connected; configuredTransport: the one the config asks for (native or websocket). restartNeeded: true means mcp-teams was updated on disk while this server still runs the old code (under the launcher: the next start would run another version, nextStart): the user should reconnect it (in Claude Code: /mcp), and reload the extension if it changed too. updates: on when this server installs new releases in the background (they run from the next start), otherwise why not.",
       inputSchema: z.object({}),
     },
     safe(async (_, extra) => {
