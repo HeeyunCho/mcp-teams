@@ -2,7 +2,7 @@ import type { McpServer, RegisteredTool, StandardSchemaWithJSON, ToolAnnotations
 import { z } from "zod";
 import { extensionSupported, isLostCall, missingFeatures, unsupportedExtension, type Capabilities, type ExtensionBridge, type ExtensionInfo } from "./bridge.js";
 import type { Config } from "./config.js";
-import { readBuildInfo, restartCheck, restartHint } from "./buildInfo.js";
+import { readBuildInfo, restartCheck, restartHint, storeHomeFor } from "./buildInfo.js";
 import { BUILD_DIR, CONFIG_DIR, RUNNING_BUILD } from "./config.js";
 import { updateStatus } from "./autoupdate.js";
 import { browsersWithTwoCopies, twoCopiesNote, type ExtensionIds } from "./extension.js";
@@ -185,8 +185,7 @@ export function registerTools(server: McpServer, bridge: ExtensionBridge, config
   // Read on demand only (get_version, a failed call): no timers, no watchers.
   const diagnostics = options.diagnostics;
   // A server the launcher started (it set TEAMS_MCP_LAUNCHED, #304) asks the store what the entry would start now.
-  const launchEnv = options.launcher?.env ?? process.env;
-  const storeHome = launchEnv.TEAMS_MCP_LAUNCHED ? (options.launcher?.home ?? CONFIG_DIR) : undefined;
+  const storeHome = storeHomeFor(options.launcher?.env ?? process.env, running.version, options.launcher?.home ?? CONFIG_DIR);
   const checkDisk = restartCheck(running, options.build?.dir ?? BUILD_DIR, options.build?.now, storeHome);
   const onDisk = () => {
     const state = checkDisk();

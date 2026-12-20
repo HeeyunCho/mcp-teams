@@ -8,7 +8,8 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { markBad, writePointer } from "../../src/launch.cjs";
+import { storeHomeFor } from "../../src/buildInfo.js";
+import { markBad, pidNamespace, writePointer } from "../../src/launch.cjs";
 import { registerTools } from "../../src/tools.js";
 import { TOKEN } from "../helpers/bridgeHarness.js";
 import { readVersion } from "../helpers/getVersion.js";
@@ -262,5 +263,44 @@ describe("restartNeeded under the launcher", () => {
     const tools = await start({ now: 0 }, { home, running: "0.9.1" });
     writeBuild("0.9.1", "99aa88bb77cc");
     expect(await tools.version()).toMatchObject({ restartNeeded: false });
+  });
+
+  it("reads the store again only after the cache time (5 s)", async () => {
+    const home = store("0.9.1", "0.9.2");
+    writePointer(home, { format: 1, version: "0.9.1", previous: null });
+    const clock = { now: 0 };
+    const tools = await start(clock, { home, running: "0.9.1" });
+    expect(await tools.version()).toMatchObject({ restartNeeded: false });
+    writePointer(home, { format: 1, version: "0.9.2", previous: "0.9.1" });
+    clock.now = 4_000;
+    expect(await tools.version()).toMatchObject({ restartNeeded: false });
+    clock.now = 5_000;
+    expect(await tools.version()).toMatchObject({ restartNeeded: true, nextStart: "0.9.2" });
+  });
+
+  it("follows the launcher: a version with three dead starts is set aside while another is left", async () => {
+    const home = store("0.9.2", "0.9.1");
+    writePointer(home, { format: 1, version: "0.9.2", previous: "0.9.1" });
+    const tools = await start({ now: 0 }, { home, running: "0.9.2" });
+    // Three starts, minutes old, of processes that no longer exist: the launcher's failed starts.
+    mkdirSync(join(home, "health", "starting", "0.9.2"), { recursive: true });
+    for (let i = 0; i < 3; i++) writeFileSync(join(home, "health", "starting", "0.9.2", String(2 ** 30 + i)), `${Date.now() - (200 + i) * 1000} ${pidNamespace()}`);
+    expect(await tools.version()).toMatchObject({ restartNeeded: true, nextStart: "0.9.1" });
+  });
+
+  it("is false when every version is bad and the running one is the newest (the launcher runs the newest anyway)", async () => {
+    const home = store("0.9.2", "0.9.1");
+    writePointer(home, { format: 1, version: "0.9.2", previous: "0.9.1" });
+    markBad(home, "0.9.1");
+    markBad(home, "0.9.2");
+    expect(await (await start({ now: 0 }, { home, running: "0.9.2" })).version()).toMatchObject({ restartNeeded: false });
+  });
+});
+
+describe("storeHomeFor", () => {
+  it("is the home only for a server the launcher started as this very version", () => {
+    expect(storeHomeFor({ TEAMS_MCP_LAUNCHED: "0.9.1" }, "0.9.1", "/h")).toBe("/h");
+    expect(storeHomeFor({ TEAMS_MCP_LAUNCHED: "0.8.0" }, "0.9.1", "/h")).toBeUndefined(); // a stale variable from another process
+    expect(storeHomeFor({}, "0.9.1", "/h")).toBeUndefined();
   });
 });

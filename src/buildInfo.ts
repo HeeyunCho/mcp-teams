@@ -46,6 +46,15 @@ export function restartHint(running: BuildInfo, state: RestartState): string | n
   return `mcp-teams was updated on disk (running ${running.version} ${running.buildId}, on disk ${state.onDisk.version} ${state.onDisk.build}): reconnect it with /mcp. If the browser extension changed too, reload_extension loads it (a copy from the Chrome Web Store or Edge Add-ons updates from the store instead).`;
 }
 
+/**
+ * The store to ask "what would my entry start now?" (#304), or undefined when this server was not started by
+ * the launcher as this very version (env.TEAMS_MCP_LAUNCHED is what launch.cjs set; a stale value from another
+ * process is not it).
+ */
+export function storeHomeFor(env: NodeJS.ProcessEnv, runningVersion: string, home: string): string | undefined {
+  return env.TEAMS_MCP_LAUNCHED === runningVersion ? home : undefined;
+}
+
 /** How long a read of the build on disk is reused. */
 export const BUILD_CHECK_CACHE_MS = 5_000;
 
