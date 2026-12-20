@@ -38,7 +38,7 @@ function deps(overrides: Partial<Parameters<typeof prepareStore>[2]> = {}) {
   };
 }
 
-const installed = (script = "/x/node_modules/mcp-teams/dist/index.js") => ({ script, version: "0.5.0" });
+const installed = (script = join("x", "node_modules", "mcp-teams", "dist", "index.js")) => ({ script, version: "0.5.0" });
 
 describe("#304: prepareStore", () => {
   it("fills the store, points current at the running release and returns the launcher entry", async () => {
@@ -63,7 +63,7 @@ describe("#304: prepareStore", () => {
 
   it("is not for a clone (a developer copy): nothing is installed, the app entry stays node + this copy", async () => {
     const d = deps();
-    expect(await prepareStore(home, installed("/work/mcp-teams/dist/index.js"), d.deps)).toEqual({ ok: true, command: null });
+    expect(await prepareStore(home, installed(join("work", "mcp-teams", "dist", "index.js")), d.deps)).toEqual({ ok: true, command: null });
     expect(d.calls).toEqual([]);
     expect(existsSync(join(home, "current"))).toBe(false);
   });

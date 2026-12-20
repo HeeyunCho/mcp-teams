@@ -86,9 +86,12 @@ describe("#304: a host launcher that starts the versioned launcher (ADR 0002 dec
       writeFileSync(launch, "");
       const result = installNativeHost({ home, platform: "linux", env: {}, node: "/usr/bin/node", hubScript: launch, hubArgs: ["hub"] });
       expect(result.installed).toHaveLength(1);
-      expect(readFileSync(result.installed[0].hostLauncher, "utf8")).toBe(`#!/bin/sh\nexec "/usr/bin/node" "${launch}" hub "$@"\n`);
+      const text = () => readFileSync(result.installed[0].hostLauncher, "utf8");
+      expect(text()).toMatch(/^#!\/bin\/sh\nexec "\/usr\/bin\/node" ".*launch\.cjs" hub "\$@"\n$/);
+      expect(launcherPaths(text(), "linux")).toEqual({ node: "/usr/bin/node", hub: launch });
       installNativeHost({ home, platform: "linux", env: {}, node: "/usr/bin/node", hubScript: launch });
-      expect(readFileSync(result.installed[0].hostLauncher, "utf8")).toBe(`#!/bin/sh\nexec "/usr/bin/node" "${launch}" "$@"\n`);
+      expect(text()).toMatch(/^#!\/bin\/sh\nexec "\/usr\/bin\/node" ".*launch\.cjs" "\$@"\n$/);
+      expect(launcherPaths(text(), "linux")).toEqual({ node: "/usr/bin/node", hub: launch });
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
