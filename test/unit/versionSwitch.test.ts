@@ -169,3 +169,57 @@ describe("#123: the version switch", () => {
     expect(handOvers.map((h) => h.why)).toEqual([{ reason: "newer-host", version: "0.5.0" }]);
   });
 });
+
+// #304 (ADR 0002 decision 6): under the launcher the host moves when the entry would start another version.
+describe("#304: the version switch under the launcher", () => {
+  function launched() {
+    const clock = fakeClock();
+    const state = { next: "0.4.0" as string | null, idle: true };
+    const handOvers: { at: number; why: SwitchReason }[] = [];
+    const sw = versionSwitch({
+      running: RUNNING,
+      dir: "/nonexistent",
+      nextStart: () => state.next,
+      clock,
+      idle: () => state.idle,
+      handOver: (why) => handOvers.push({ at: clock.now(), why }),
+    });
+    cleanups.push(() => sw.stop());
+    return { clock, state, handOvers, sw };
+  }
+
+  it("never hands over while the entry starts the running version, whatever dist/build.json says", () => {
+    const { clock, handOvers } = launched();
+    clock.advance(30 * MIN);
+    expect(handOvers).toEqual([]);
+  });
+
+  it("hands over once the entry would start another version and that has held for 10 s, found within 60 s", () => {
+    const { clock, state, handOvers } = launched();
+    clock.advance(30 * SEC);
+    state.next = "0.4.1";
+    clock.advance(30 * SEC + 9_999);
+    expect(handOvers).toEqual([]);
+    clock.advance(1);
+    expect(handOvers).toEqual([{ at: 70 * SEC, why: { reason: "build", version: "0.4.1", build: "0.4.1" } }]);
+  });
+
+  it("counts a rollback (an older version) and ignores a store that cannot say", () => {
+    const { clock, state, handOvers } = launched();
+    state.next = null;
+    clock.advance(5 * MIN);
+    expect(handOvers).toEqual([]);
+    state.next = "0.3.0";
+    clock.advance(2 * MIN);
+    expect(handOvers).toHaveLength(1);
+  });
+
+  it("forgets a switch that was undone before it settled", () => {
+    const { clock, state, handOvers } = launched();
+    state.next = "0.4.1";
+    clock.advance(60 * SEC);
+    state.next = "0.4.0";
+    clock.advance(10 * MIN);
+    expect(handOvers).toEqual([]);
+  });
+});
