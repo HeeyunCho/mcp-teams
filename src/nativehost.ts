@@ -33,8 +33,10 @@ export interface NativeHostOptions {
   env?: Record<string, string | undefined>;
   /** The Node the host launcher starts (default: the one running now, which ran setup). */
   node?: string;
-  /** The dist/hub.js it runs (default: this copy's). */
+  /** The dist/hub.js it runs (default: this copy's), or the store's launch.cjs with hubArgs ["hub"] (#304). */
   hubScript?: string;
+  /** Words between the script and the arguments Chrome passes: ["hub"] for launch.cjs. Plain words (/^\w+$/) only. */
+  hubArgs?: string[];
   /** Runs `reg` with these arguments (Windows). */
   reg?: (args: string[]) => void;
   /**
@@ -133,9 +135,11 @@ export function batPath(path: string, env: BatEnv = process.env): string {
  * caller's origin, and on Windows --parent-window). On Windows the paths go through batPath, with
  * env the variables cmd will expand.
  */
-export function hostLauncherScript(platform: NodeJS.Platform, node: string, hubScript: string, env: BatEnv = process.env): string {
-  if (platform === "win32") return `@echo off\r\n${batPath(node, env)} ${batPath(hubScript, env)} %*\r\n`;
-  return `#!/bin/sh\nexec ${shQuote(node)} ${shQuote(hubScript)} "$@"\n`;
+export function hostLauncherScript(platform: NodeJS.Platform, node: string, hubScript: string, env: BatEnv = process.env, hubArgs: string[] = []): string {
+  // hubArgs go between the script and Chrome's arguments: `launch.cjs hub` (ADR 0002 decision 8). Plain words only.
+  const words = hubArgs.map((a) => ` ${a}`).join("");
+  if (platform === "win32") return `@echo off\r\n${batPath(node, env)} ${batPath(hubScript, env)}${words} %*\r\n`;
+  return `#!/bin/sh\nexec ${shQuote(node)} ${shQuote(hubScript)}${words} "$@"\n`;
 }
 
 /** Where each browser this platform may have reads the host manifest from. */
@@ -368,6 +372,8 @@ export function installNativeHost(o: NativeHostOptions = {}): InstallResult {
   const { home, platform, env } = resolveOptions(o);
   const node = o.node ?? process.execPath;
   const hubScript = o.hubScript ?? HUB_SCRIPT;
+  const hubArgs = o.hubArgs ?? [];
+  if (!hubArgs.every((a) => /^\w+$/.test(a))) throw new Error(`hubArgs must be plain words: ${hubArgs.join(" ")}`);
   const reg = o.reg ?? defaultReg;
   if (!existsSync(hubScript)) return { installed: [], missingHub: true };
   // What the registrations started before (to say what had gone); their keys don't matter here.
@@ -376,7 +382,7 @@ export function installNativeHost(o: NativeHostOptions = {}): InstallResult {
   if (!found.length) return { installed: [] };
   let script: string;
   try {
-    script = hostLauncherScript(platform, node, hubScript, env);
+    script = hostLauncherScript(platform, node, hubScript, env, hubArgs);
   } catch (err) {
     // A path the .bat can't hold: nothing is written, and the extension keeps the TCP port.
     if (err instanceof NonAsciiBatPathError) return { installed: [], nonAsciiPath: err.path };

@@ -19,6 +19,11 @@ export interface SwitchOptions {
   running: BuildInfo;
   /** The folder whose build.json says what a new host would run (the host's own dist/). */
   dir: string;
+  /**
+   * Under the launcher (#304, ADR 0002 decision 6): what the entry would start now (launch.cts nextStart), null when the
+   * store cannot say. Then the host moves when that is another version than the one it runs, and dist/build.json is not read.
+   */
+  nextStart?: () => string | null;
   /** The version of a newer relaying host that waits to take over; undefined: none. */
   newerHost?: () => string | undefined;
   /** Nothing in flight and no send confirmation window open. */
@@ -46,7 +51,7 @@ const realClock: SwitchClock = {
  * Reads build.json every checkMs, and at once on check(). The wait for it to settle goes by its
  * content as this host saw it, not by its mtime: files from an npm package carry a fixed old one.
  */
-export function versionSwitch({ running, dir, newerHost, idle, handOver, checkMs = 60_000, stableMs = 10_000, idleLimitMs = 10 * 60_000, idlePollMs = 1_000, clock = realClock }: SwitchOptions) {
+export function versionSwitch({ running, dir, nextStart, newerHost, idle, handOver, checkMs = 60_000, stableMs = 10_000, idleLimitMs = 10 * 60_000, idlePollMs = 1_000, clock = realClock }: SwitchOptions) {
   let seen: string | undefined; // build.json's content at the last check
   let since = 0; // when it was first seen like that
   let wantedSince: number | undefined; // when the host first had a reason to hand over
@@ -54,6 +59,15 @@ export function versionSwitch({ running, dir, newerHost, idle, handOver, checkMs
   let done = false;
 
   const readBuild = (): [string | undefined, { version: string; buildId: string } | undefined] => {
+    if (nextStart) {
+      let next: string | null = null;
+      try {
+        next = nextStart();
+      } catch {
+        // an unreadable store says nothing
+      }
+      return [next ?? undefined, next ? { version: next, buildId: next } : undefined];
+    }
     let text: string | undefined;
     try {
       text = readFileSync(join(dir, "build.json"), "utf8");
@@ -71,7 +85,7 @@ export function versionSwitch({ running, dir, newerHost, idle, handOver, checkMs
     const now = clock.now();
     const [text, onDisk] = readBuild();
     if (text !== seen) [seen, since] = [text, now];
-    const other = running.buildId && onDisk && differs(running, onDisk) ? onDisk : undefined;
+    const other = (nextStart ? onDisk && onDisk.version !== running.version : running.buildId && onDisk && differs(running, onDisk)) ? onDisk : undefined;
     const settled = other && now - since >= stableMs;
     const newer = newerHost?.();
     // Back to the build it runs (and no newer host): the idle limit starts afresh next time.

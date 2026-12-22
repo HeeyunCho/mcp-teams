@@ -12,8 +12,10 @@ import { fileURLToPath } from "node:url";
 import type { ExtensionBridge } from "./bridge.js";
 import { applyPlan, planClients, type Plan, type ServerCommand } from "./clients.js";
 import { browsersWithTwoCopies, EXTENSION_IDS, installedVersion, isTrustedOrigin, syncExtension, twoCopiesNote, writePairing, type ExtensionIds } from "./extension.js";
-import { loadConfig } from "./config.js";
+import { CONFIG_DIR, loadConfig } from "./config.js";
 import { installNativeHost, type InstallResult, type NativeHostOptions } from "./nativehost.js";
+import { acquireLock, compareVersions, installedVersions, isValidVersion, LAUNCHER_FILE, nextStart, readPointer } from "./launch.cjs";
+import { findNpmCli, installVersion, switchTo } from "./updater.js";
 
 const SERVER_SCRIPT = fileURLToPath(new URL("./index.js", import.meta.url));
 const EXTENSION_WAIT_MS = 10 * 60_000;
@@ -59,6 +61,75 @@ export const NPX_COMMAND: ServerCommand = { command: "npx", args: ["-y", "mcp-te
  */
 export const serverCommand = (script = SERVER_SCRIPT): ServerCommand =>
   script.includes(`${sep}node_modules${sep}`) ? NPX_COMMAND : { command: process.execPath, args: [script] };
+
+// ------------------------------------------------------------------ the store (#304)
+
+export type PrepareResult =
+  | { ok: true; command: ServerCommand | null }
+  | { ok: false; error: string };
+
+export interface PrepareDeps {
+  /** npm's cli script (default: found next to this Node); null: not found. */
+  npmCli?: string | null;
+  /** installVersion with the selftest (default); tests replace npm. */
+  install?: (home: string, version: string, npmCli: string) => Promise<void>;
+  /** Runs `node <launcher> version` and returns what it printed (default); tests replace it. */
+  verify?: (launcher: string) => string;
+}
+
+/**
+ * ADR 0002 decision 8, before any app is moved to the launcher: for an installed copy (not a clone),
+ * fills the store through npm (installVersion, selftest included), points `current` at the running
+ * release unless a newer one is current already, and proves that `node <home>/launch.cjs version` prints
+ * the version the store would start. Under the update lock. Returns the entry to register
+ * (`node <home>/launch.cjs`), null for a clone (it keeps `node` and its own script), or why it stopped:
+ * then nothing in any app or the host has been touched.
+ */
+export async function prepareStore(home: string, running: { script: string; version: string }, deps: PrepareDeps = {}): Promise<PrepareResult> {
+  if (serverCommand(running.script) !== NPX_COMMAND) return { ok: true, command: null };
+  const npmCli = deps.npmCli !== undefined ? deps.npmCli : findNpmCli();
+  if (!npmCli && !isValidVersion(home, running.version)) return { ok: false, error: "npm was not found next to this Node, so the versioned launcher cannot be installed. Nothing in your AI apps or the native host was changed." };
+  const release = acquireLock(home);
+  if (!release) return { ok: false, error: "another update is in progress; run setup again in a moment." };
+  try {
+    try {
+      if (!isValidVersion(home, running.version)) await (deps.install ?? ((h, v, cli) => installVersion(h, v, { npmCli: cli })))(home, running.version, npmCli!);
+      // Never to an older version than the one current names, or, with no usable pointer, than any installed one.
+      const pointer = readPointer(home);
+      const current = pointer && isValidVersion(home, pointer.version) ? pointer.version : null;
+      const best = current ?? installedVersions(home)[0] ?? null;
+      const target = best !== null && compareVersions(best, running.version) >= 0 ? best : running.version;
+      if (target !== current) switchTo(home, target);
+    } catch (err) {
+      return { ok: false, error: `could not install mcp-teams ${running.version} into ${home}: ${(err as Error).message}. Nothing in your AI apps or the native host was changed.` };
+    }
+    const launcher = join(home, LAUNCHER_FILE);
+    const expected = nextStart(home);
+    let printed: string;
+    try {
+      printed = (deps.verify ?? runLauncherVersion)(launcher).trim();
+    } catch (err) {
+      printed = `(failed: ${(err as Error).message})`;
+    }
+    if (printed !== expected) return { ok: false, error: `${launcher} did not answer \`version\` as expected (wanted ${expected}, got ${printed}). Nothing in your AI apps or the native host was changed.` };
+    return { ok: true, command: { command: process.execPath, args: [launcher] } };
+  } finally {
+    release();
+  }
+}
+
+/**
+ * What setup registers after prepareStore: the apps' entry (undefined: the usual one), the host's options, whether
+ * the store failed, and whether to register at all. When it failed nothing is registered: an app or the host that
+ * is on the launcher already must never go back to npx (ADR 0002 decision 8), and setup cannot tell which are.
+ */
+export function entriesFor(prep: PrepareResult): { app: ServerCommand | undefined; host: Pick<NativeHostOptions, "hubScript" | "hubArgs">; failed: boolean; register: boolean } {
+  if (!prep.ok) return { app: undefined, host: {}, failed: true, register: false };
+  if (!prep.command) return { app: undefined, host: {}, failed: false, register: true };
+  return { app: prep.command, host: { hubScript: prep.command.args[0], hubArgs: ["hub"] }, failed: false, register: true };
+}
+
+const runLauncherVersion = (launcher: string): string => execFileSync(process.execPath, [launcher, "version"], { encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "ignore"] });
 
 // ------------------------------------------------------------------ AI apps
 
@@ -209,8 +280,8 @@ export function registerNext(claudeCode: ClaudeCode | "broken" | null, plans: Pi
 }
 
 /** Shows what registering would change in each AI app, asks once, then does it. */
-export async function registerApps(yes: boolean) {
-  const cmd = serverCommand();
+export async function registerApps(yes: boolean, entry?: ServerCommand) {
+  const cmd = entry ?? serverCommand();
   const claudeCode = planClaudeCode(cmd);
   const plans: Plan[] = planClients(cmd);
   const rows = plans.map((p) => `  ${p.client.name.padEnd(15)} ${STATUS_TEXT[p.status]}`);
@@ -426,12 +497,18 @@ function registerNativeHost(options: NativeHostOptions) {
 export async function setup(
   bridge: ExtensionBridge,
   serverVersion: string,
-  { yes = false, nativeHost = {}, trustedExtensionIds = EXTENSION_IDS }: { yes?: boolean; nativeHost?: NativeHostOptions; trustedExtensionIds?: ExtensionIds } = {},
+  { yes = false, nativeHost = {}, trustedExtensionIds = EXTENSION_IDS, store }: { yes?: boolean; nativeHost?: NativeHostOptions; trustedExtensionIds?: ExtensionIds; store?: () => Promise<PrepareResult> } = {},
 ): Promise<boolean> {
   console.log(`mcp-teams ${serverVersion} setup\n`);
-  await registerApps(yes);
-  console.log("");
-  if (loadConfig().nativeHost) registerNativeHost(nativeHost);
+  // #304: the store first. Only once it is ready and its launcher answers are the apps and the host moved to it.
+  const prep = await (store ?? (() => prepareStore(CONFIG_DIR, { script: SERVER_SCRIPT, version: serverVersion })))();
+  if (!prep.ok) todo(prep.error);
+  const entries = entriesFor(prep);
+  if (entries.register) {
+    await registerApps(yes, entries.app);
+    console.log("");
+    if (loadConfig().nativeHost) registerNativeHost({ ...nativeHost, ...entries.host });
+  }
   if (!(await connectExtension(bridge, serverVersion, trustedExtensionIds))) return false;
 
   // Opens Teams in a background tab if none is open, and waits for its session.
@@ -447,5 +524,9 @@ export async function setup(
   }
 
   console.log("\nReady. Ask your AI app about your Teams chats (restart it first if setup just registered it).");
+  if (entries.failed) {
+    console.log("\n✗ The versioned launcher was not set up (see above). Nothing was changed in your AI apps or the native host. Fix that and run setup again.");
+    return false;
+  }
   return true;
 }
