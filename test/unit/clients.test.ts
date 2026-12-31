@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -117,10 +117,10 @@ describe("knownClients and planClients", () => {
 });
 
 describe("#304: the Microsoft Store (MSIX) Claude Desktop", () => {
-  const env = { APPDATA: "C:\\Users\\a\\AppData\\Roaming", LOCALAPPDATA: "C:\\Users\\a\\AppData\\Local" };
+  const env = { APPDATA: "C:\\Users\\a\\AppData\\Roaming", LOCALAPPDATA: "D:\\Local" };
   const LOCAL = env.LOCALAPPDATA;
   const CLASSIC = win32.join(env.APPDATA, "Claude");
-  const inPackage = (name: string) => win32.join(LOCAL, "Packages", name, "LocalCache", "Roaming", "Claude");
+  const inPackage = (name: string, local = LOCAL) => win32.join(local, "Packages", name, "LocalCache", "Roaming", "Claude");
   const inData = (name: string) => win32.join(LOCAL, "Claude-Data", name);
   const config = (dir: string) => win32.join(dir, "claude_desktop_config.json");
 
@@ -165,8 +165,26 @@ describe("#304: the Microsoft Store (MSIX) Claude Desktop", () => {
     expect(claude(disk(inPackage("Claude_other"), config(inData("claude_pzs8"))))[1]).toEqual(["Claude Desktop (Store)", inPackage("Claude_other")]);
   });
 
+  // Windows lets the Store app read the file in %APPDATA% while its package has none. A new file in
+  // the package would hide that one, with the user's other servers in it.
+  it("a package without a config is left out when %APPDATA% has one, which the app then reads", () => {
+    const store = inPackage("Claude_pzs8");
+    expect(claude(disk(store, config(CLASSIC)))).toEqual([["Claude Desktop", CLASSIC]]);
+    expect(claude(disk(config(store), config(CLASSIC)))[1]).toEqual(["Claude Desktop (Store)", store]);
+    expect(claude(disk(store, CLASSIC))[1]).toEqual(["Claude Desktop (Store)", store]);
+  });
+
+  it("with several, one with a config goes first, then the first by name", () => {
+    expect(claude(disk(inPackage("Claude_b"), inPackage("Claude_a")))[1]).toEqual(["Claude Desktop (Store)", inPackage("Claude_a")]);
+    expect(claude(disk(inPackage("Claude_a"), config(inPackage("Claude_b"))))[1]).toEqual(["Claude Desktop (Store)", inPackage("Claude_b")]);
+    expect(claude(disk(win32.join(LOCAL, "Packages", "Claude_a", "LocalState"), inPackage("Claude_b")))[1]).toEqual(["Claude Desktop (Store)", inPackage("Claude_b")]);
+    const both = disk(inPackage("Claude_b"), inPackage("Claude_a"), config(inData("claude_b")), config(inData("claude_a")));
+    expect(claude(both)[1]).toEqual(["Claude Desktop (Store)", inData("claude_a")]);
+  });
+
   it("without %LOCALAPPDATA% it looks under the home folder", () => {
-    expect(claude(disk(inPackage("Claude_pzs8")), {})[1]).toEqual(["Claude Desktop (Store)", inPackage("Claude_pzs8")]);
+    const dir = inPackage("Claude_pzs8", "C:\\Users\\a\\AppData\\Local");
+    expect(claude(disk(dir), {})[1]).toEqual(["Claude Desktop (Store)", dir]);
   });
 
   it("is looked for on Windows only", () => {
@@ -182,9 +200,12 @@ describe("#304: the Microsoft Store (MSIX) Claude Desktop", () => {
   it.runIf(process.platform === "win32")("on a real disk, setup's plan writes to both Claude Desktops", () => {
     const home = mkdtempSync(join(tmpdir(), "mcp-teams-home-"));
     const e = { APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: join(home, "AppData", "Local") };
-    const store = join(e.LOCALAPPDATA, "Packages", "Claude_pzs8", "LocalCache", "Roaming", "Claude");
+    const moved = join(home, "moved");
     mkdirSync(join(e.APPDATA, "Claude"), { recursive: true });
-    mkdirSync(store, { recursive: true });
+    mkdirSync(join(e.LOCALAPPDATA, "Packages"), { recursive: true });
+    mkdirSync(join(moved, "LocalCache", "Roaming", "Claude"), { recursive: true });
+    symlinkSync(moved, join(e.LOCALAPPDATA, "Packages", "Claude_pzs8"), "junction"); // app data kept elsewhere
+    const store = join(e.LOCALAPPDATA, "Packages", "Claude_pzs8", "LocalCache", "Roaming", "Claude");
     writeFileSync(join(store, "claude_desktop_config.json"), JSON.stringify({ theme: "dark" }));
     const plans = planClients(cmd, knownClients(home, "win32", e));
     expect(plans.map((p) => [p.client.name, p.status])).toEqual([["Claude Desktop", "added"], ["Claude Desktop (Store)", "added"]]);
