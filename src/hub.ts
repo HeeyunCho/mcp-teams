@@ -32,7 +32,9 @@
 import { join } from "node:path";
 import WebSocket from "ws";
 import { DEFAULT_BRIDGE_OPTIONS, DRAIN_MAX_WAIT_MS, ExtensionBridge, MAX_MESSAGE_BYTES, NOT_SENT, clientHandshake, isNewer, proof, proofRole, socketTransport, type BridgeSocket } from "./bridge.js";
+import { storeHomeFor } from "./buildInfo.js";
 import { BUILD_DIR, CONFIG_DIR, RUNNING_BUILD, SERVER_VERSION, loadConfig } from "./config.js";
+import { nextStart } from "./launch.cjs";
 import { isTrustedOrigin, normalizeOrigin } from "./extension.js";
 import { errorFields, hubLog, trafficLogger } from "./hubLog.js";
 import { FrameDecoder, NativePort, hubSocketPath, msFromEnv, socketNeedsProof } from "./native.js";
@@ -144,9 +146,12 @@ function requestOf(text: string): { id: string; method: string; deadline: number
 }
 
 function startSwitch() {
+  // Under the launcher (launch.cjs hub, #304) the host moves when the entry would start another version.
+  const storeHome = storeHomeFor(process.env, RUNNING_BUILD.version, CONFIG_DIR);
   checker ??= versionSwitch({
     running: RUNNING_BUILD,
     dir: BUILD_DIR,
+    ...(storeHome ? { nextStart: () => nextStart(storeHome) } : {}),
     ...SWITCH_WAITS,
     idle: () => !!current?.idle(),
     newerHost: () => current?.newerHost?.(),
