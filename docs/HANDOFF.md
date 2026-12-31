@@ -17,7 +17,7 @@ This section supersedes the 2026-12-20 section below where they differ; that sec
 
 The maintainer chooses: build them before 0.5.0, build them later under #304, or drop them from the ADR.
 
-**A third part is done:** setup now finds the Microsoft Store (MSIX) Claude Desktop (`storeClaudeDir` in `src/clients.ts`), in its package or in the newer `Claude-Data` folder, and lists it as "Claude Desktop (Store)" next to the one in `%APPDATA%`. Not checked on a real Store install. #448's branch doesn't have it: merge `main` into #448 before its Windows check, or the MSIX part of step 5 fails on a Store install.
+**A third part is done:** setup now finds the Microsoft Store (MSIX) Claude Desktop (`storeClaudeDir` in `src/clients.ts`), in its package or in the newer `Claude-Data` folder, and lists it as "Claude Desktop (Store)" next to the one in `%APPDATA%`. When the Store app has no config of its own and `%APPDATA%\Claude` has one, setup changes only that one: Windows lets the Store app read it, and a new file in the package would hide the user's other servers (from Microsoft's MSIX documentation). mcp-newoutlook 0.39.2 still creates that file. Not checked on a real Store install. #448's branch doesn't have it: merge `main` into #448 before its Windows check, or the MSIX part of step 5 fails on a Store install.
 
 - **Checked on 2026-12-31, before #453** (Linux, Node 22 only, the suite split into two parallel shards):
   - `main`: typecheck clean, 135 files, 1797 passed, 10 skipped.
