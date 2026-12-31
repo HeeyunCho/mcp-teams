@@ -4,7 +4,7 @@
  * that runs something else, or a file that isn't plain JSON/TOML we understand, is left
  * alone. Web-only AIs (ChatGPT, claude.ai) can't reach a local server and aren't listed.
  */
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, posix, win32 } from "node:path";
 
@@ -78,8 +78,56 @@ export function upsertCodexToml(text: string | null, cmd: ServerCommand): { stat
   return { status: "updated", text: `${t.slice(0, header.index)}${table}${end < t.length ? "\n" : ""}${t.slice(end)}` };
 }
 
+/** What the search for a Microsoft Store Claude Desktop reads from the disk; tests pass their own. */
+export interface Disk {
+  exists(path: string): boolean;
+  /** The names of the folders in dir; none when it can't be read. */
+  folders(dir: string): string[];
+}
+
+const realDisk: Disk = {
+  exists: existsSync,
+  folders: (dir) => {
+    try {
+      return readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+    } catch {
+      return [];
+    }
+  },
+};
+
+const CLAUDE_CONFIG = "claude_desktop_config.json";
+/** The publisher in a Claude_<publisher> folder name, lower-cased; null for another name. */
+const claudePublisher = (name: string) => /^claude_(.+)$/i.exec(name)?.[1].toLowerCase() ?? null;
+
+/**
+ * Where the Microsoft Store (MSIX) Claude Desktop reads its config, or null when it isn't
+ * installed. Windows gives it its own copy of %APPDATA%\Claude inside its package,
+ * Packages\Claude_<publisher>\LocalCache\Roaming\Claude. Newer builds keep it in
+ * Claude-Data\claude_<publisher> instead; that one goes first, but only when it holds a config
+ * and its package is installed (an uninstall can leave the folder behind). With several, the
+ * first by name. Adapted from mcp-newoutlook 0.39.2, src/clients.ts (Outlook #158, #412, #456),
+ * which lists this app instead of the one in %APPDATA%; here both are listed.
+ */
+function storeClaudeDir(localAppData: string, disk: Disk): string | null {
+  const packages = win32.join(localAppData, "Packages");
+  const installed = disk.folders(packages).filter((name) => claudePublisher(name)).sort();
+  const publishers = new Set(installed.map(claudePublisher));
+  const data = win32.join(localAppData, "Claude-Data");
+  const newer = !installed.length
+    ? []
+    : disk
+        .folders(data)
+        .filter((name) => publishers.has(claudePublisher(name)))
+        .sort()
+        .map((name) => win32.join(data, name))
+        .filter((dir) => disk.exists(win32.join(dir, CLAUDE_CONFIG)));
+  const inPackage = installed.map((name) => win32.join(packages, name, "LocalCache", "Roaming", "Claude"));
+  return newer[0] ?? inPackage.find((dir) => disk.exists(dir)) ?? null;
+}
+
 /** The AI apps with a config file we know, for this platform. */
-export function knownClients(home = homedir(), platform = process.platform, env = process.env): Client[] {
+export function knownClients(home = homedir(), platform = process.platform, env = process.env, disk = realDisk): Client[] {
   // Paths follow the target platform, not the OS this runs on.
   const p = platform === "win32" ? win32 : posix;
   const appData =
@@ -88,8 +136,11 @@ export function knownClients(home = homedir(), platform = process.platform, env 
       : platform === "win32"
         ? (env.APPDATA ?? p.join(home, "AppData", "Roaming"))
         : p.join(home, ".config");
+  const storeClaude = platform === "win32" ? storeClaudeDir(env.LOCALAPPDATA ?? p.join(home, "AppData", "Local"), disk) : null;
+  const claude = { file: CLAUDE_CONFIG, format: "json", section: "mcpServers" } as const;
   return [
-    { name: "Claude Desktop", dir: p.join(appData, "Claude"), file: "claude_desktop_config.json", format: "json", section: "mcpServers" },
+    { name: "Claude Desktop", dir: p.join(appData, "Claude"), ...claude },
+    ...(storeClaude ? [{ name: "Claude Desktop (Store)", dir: storeClaude, ...claude }] : []),
     { name: "Cursor", dir: p.join(home, ".cursor"), file: "mcp.json", format: "json", section: "mcpServers" },
     { name: "VS Code", dir: p.join(appData, "Code", "User"), file: "mcp.json", format: "json", section: "servers", extra: { type: "stdio" } },
     { name: "Windsurf", dir: p.join(home, ".codeium", "windsurf"), file: "mcp_config.json", format: "json", section: "mcpServers" },
