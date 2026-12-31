@@ -1,4 +1,50 @@
-# Handoff: mcp-teams after 0.3.85–0.3.100 (#228, #227, #226, #224, #237, #243, #223, #248, #251, #249, #252, #257, #260, #262, #267, #270), updated 2026-12-01 on the Mac
+# Handoff: mcp-teams, updated 2026-12-31 (last release 0.4.0; next 0.5.0)
+
+## Resume here (session of 2026-12-31, cloud session: state rechecked; `ws` updated in #453; setup finds a Microsoft Store Claude Desktop; a cloud environment for this repo)
+
+This section supersedes the 2026-12-20 section below where they differ; that section has the details on #448, #423 and #426. **Merged on 2026-12-31: #452 (this handoff), #453 (`ws`) and the Store lookup below. Nothing is released since 0.4.0 (extension 1.10.3).**
+
+**Next step: the maintainer's Windows check for #448** (steps in the PR description). After it: merge #448, then release 0.5.0 (ask first), then #432. Three things the PR description doesn't say (from reading the steps, not run on Windows):
+
+- Run step 1 in a separate clone or worktree, not in `C:\Orca_Project\mcp-teams`. That folder is the live install, and a build there puts the live server on the draft branch.
+- Step 4 points npm at the local registry for the whole PowerShell window. Before the go-back command, run `Remove-Item Env:npm_config_registry` or open a new window.
+- Step 6 deletes the installed versions while the apps already point at `launch.cjs`. Don't stop there: run a setup that succeeds before using Teams again.
+
+**Decide before 0.5.0: two parts of ADR 0002 decision 8 are in neither `main` nor #448** (found by reading the code at `26d98bc`; no issue tracks them):
+
+- A server started through npx doesn't fill the store in the background (`updatesDisabled` in `src/autoupdate.ts` stops it).
+- `get_version` doesn't tell such a server to run setup.
+
+The maintainer chooses: build them before 0.5.0, build them later under #304, or drop them from the ADR.
+
+**A third part is done:** setup now finds the Microsoft Store (MSIX) Claude Desktop (`storeClaudeDir` in `src/clients.ts`), in its package or in the newer `Claude-Data` folder, and lists it as "Claude Desktop (Store)" next to the one in `%APPDATA%`. When the Store app has no config of its own and `%APPDATA%\Claude` has one, setup changes only that one: Windows lets the Store app read it, and a new file in the package would hide the user's other servers (from Microsoft's MSIX documentation). mcp-newoutlook 0.39.2 still creates that file. Not checked on a real Store install. #448's branch doesn't have it: merge `main` into #448 before its Windows check, or the MSIX part of step 5 fails on a Store install.
+
+- **Checked on 2026-12-31, before #453** (Linux, Node 22 only, the suite split into two parallel shards):
+  - `main`: typecheck clean, 135 files, 1797 passed, 10 skipped.
+  - #448 (`26d98bc`) merged locally with `main`: no conflict, typecheck clean, 136 files, 1815 passed, 10 skipped. The merge was a trial and wasn't pushed.
+  - #448, #423 (`2af1acc`) and #426 (`54bbc46`) are still drafts, with every CI job green and no conflict with `main`.
+- **Open issues:**
+  - `ready-for-agent`: #432 only (the heartbeat, after 0.5.0).
+  - `ready-for-human`: #384, #173, #123, #122, #111, #103, #96, #25.
+  - No triage label: #304 (the launcher; what is left is #448, the two parts above and the release).
+- **`ws` is at 8.23.4 in the lockfile** (#453, merged on 2026-12-31, not released); it had four high denial-of-service advisories. `npm audit` is clean.
+- **Cloud environment `mcp-teams`** (the maintainer's personal one, created 2026-12-31): it runs `npm ci` in the checkout when a new container is built, and its network allows package registries and MCP servers, with no extra hosts or keys. Pick it in the environment menu when starting a cloud session for this repo. No session has started on it yet. A cloud session can't check live Teams: that needs the extension in the maintainer's signed-in browser.
+- **A cloud checkout can be shallow.** Git then says a merged branch isn't in `main` (here it listed 1019 commits as missing). Run `git fetch --unshallow origin` before comparing or merging branches.
+- **In a cloud session `gh issue` and `gh pr` fail** (no GraphQL). Use `gh api`, for example `gh api 'repos/HeeyunCho/mcp-teams/issues?state=open&per_page=100'` (it lists PRs too). `closingIssuesReferences` isn't available that way, so check PR bodies and commit messages for closing keywords by hand.
+- **Left for the maintainer:**
+  - the Windows checks for #448 and #123, the 0.5.0 release, the merges of #423 and #426, the Chrome Web Store review;
+  - deleting merged branches by hand. This list replaces the one below; each has a merged PR and no commit that `main` lacks (checked 2026-12-31): `chore/dependabot-16-vite`, `claude/cool-wright-sgeq3a`, `docs/304-glossary-adr`, `docs/handoff-2026-12-20`, `docs/handoff-2026-12-20-end`, `feat/304-launcher-store`, `feat/304-next-start`, `feat/304-rollback`, `feat/304-updater`, `feat/317-release-on-demand`, `feat/chrome-web-store-id`, `feat/edit-before-send`, `fix/304-future-foreign-marker`, `fix/304-prune-abandon`, `fix/304-selftest-nits`, `fix/399-ancestor-poll-debug`, `fix/batch2-186-77`, `fix/manifest-description-length`, `nit/410-unused-dirname`, `refactor/abandoned-check`, `test/399-subreaper-diagnostics`. `claude/github-issues-handoff-pn2p0r` (#299) carries this handoff; it had several PRs; delete it when that session is done. Keep the three draft branches: `feat/304-setup-launcher`, `fix/123-nativehost-join-timeout`, `fix/123-socket-join-timeout`.
+
+## Resume here (session of 2026-12-20, cloud session, end: #446, #447, #449 and #450 merged; setup moving to the launcher is #448, a draft waiting on the maintainer's Windows check)
+
+This section supersedes the 2026-12-19 sections below where they differ. **`main` = `68e05bd` plus this handoff. Nothing is released (last release 0.4.0, extension 1.10.3). Local full `npm test` on `main`'s content: 135 files, 1797 passed, 10 skipped.**
+
+- **Merged today, each after green CI (gate `test`, four `npm test` jobs, gitleaks), a full local `npm test` and a fresh read-only review whose findings were fixed test-first:** #446 (`rollback [v]`, ADR 0002 decision 5: takes the update lock, marks the current version bad, switches to `v`, else `previous`, else the newest good one below; a named version that is marked bad is allowed and its mark cleared; no target: refuses, changes nothing, exit 1; `launch.cjs rollback` works even when the current version cannot start; `npx mcp-teams rollback` is the same), #447 (`nextStart(home)`: `get_version`'s `restartNeeded` with `nextStart`, the tool-error hint and the `server.log` restart check mean "the entry would start another version" under the launcher, via `storeHomeFor`; a clone or an npx start keeps the `build.json` comparison).
+- **#448 (slice 3, the `feat!:` for 0.5.0) is a draft on purpose; its head was `26d98bc` with all CI jobs green, and it was branched before #449 and #450 merged (merge `main` into it if GitHub shows a conflict).** `setup` fills the store through npm (`installVersion`, selftest), keeps a newer `current`, checks `node <home>/launch.cjs version`, and only then registers `node <home>/launch.cjs` in the apps and `launch.cjs hub` in the native host; the host's version switch follows `nextStart`. If any step fails it changes nothing in the apps or the host (an install already on the launcher must never go back to npx) and exits 1. CI is green on all jobs. **It merges only after the maintainer's check on a Windows PC**; the exact steps (a throwaway local registry, because a pre-release cannot work: the store and Chrome's manifest take only plain `x.y.z`) are in the PR description, and I rehearsed them on Linux with a temporary home. Not covered by tests: the real `launch.cjs version` run inside `prepareStore` (stubbed), `setup()` end to end with a failing store, the hub under the launcher, real Claude Desktop (MSIX) and the `.bat` host launcher.
+- **Releasing 0.5.0:** after #448 merges, `gh workflow run version.yml --ref main -f level=minor` (ADR 0005; the `feat!:` also bumps the minor on `auto`). Ask the maintainer first. Existing installs on `npx -y mcp-teams@latest` only change when setup is run again.
+- **Still open drafts:** #423 and #426 (the #123 test fixes); the maintainer merges them. #432 (heartbeat, `ready-for-agent`) comes after 0.5.0. The `abandonedCheck()` rename is done: #450 (`throwIfAbandoned()`, private to `src/updater.ts`; the 13 abandon test files do not name it, so they were untouched).
+- **How to work with the maintainer:** one question at a time in this session, **recommendation first**, answerable with a number or a keyword (for example "1a"). The maintainer chose `#mcp-teams` (`C0CV03ULFR6`, workspace `vwid1`) as the Slack channel on 2026-12-20 and asked for the same short format there ("1 (rec: a) ... Reply `1a` or `1b`"); no decision has been posted there yet. The connector posts as the maintainer's own account, so my posts start with "Claude:". I cannot wake up on a Slack message: the maintainer tells me to read the channel. Never merge #423 or #426, never release, without explicit approval; merge my own PRs only after green CI and the maintainer's go-ahead.
+- **Left for the maintainer:** the Windows check for #448 (and still for #123), the next release, deleting the merged branches by hand (the API refuses from a cloud session): `docs/handoff-2026-12-20`, `docs/handoff-2026-12-20-end`, `refactor/abandoned-check`, `docs/304-glossary-adr`, `fix/304-future-foreign-marker`, `fix/304-prune-abandon`, `fix/304-selftest-nits`, `nit/410-unused-dirname`, `feat/304-launcher-store`, `feat/304-updater`, `feat/304-rollback`, `feat/304-next-start`; the Chrome Web Store review.
 
 ## Resume here (session of 2026-12-19, cloud session, end: #304 slices 1 and 2 are on `main` (`53a9f8e`); #423 and #426 still open)
 
@@ -1984,7 +2030,9 @@ Labels and comments only, no code. Each issue was checked against `main` at 0.3.
   - manual check: Chrome may warn about the new permission;
   - still open from the PR 3 review: 4403 reporting in `get_version`, and `transport: null` with no extension connected.
 
-## Open issues and decisions
+## Open issues and decisions (2026-11-17, out of date)
+
+> **History, not the current list.** Checked on 2026-12-31: of the issues below, only #96, #103, #111, #122, #123 and #173 are still open. For what is open now, see the top section or run `gh issue list`.
 
 - **#123** (native host, `ready-for-human` since 2026-11-17, [checklist](https://github.com/HeeyunCho/mcp-teams/issues/123#issuecomment-6944427388)): PRs 1–4 merged (#127, #130, #140, #146). Left here: PR 5 and its preconditions. Those are the manual Windows and macOS checks (not run on this PC; `nativeHost` is off), #169, #193, #180, #195 and #173's possible restart loop.
 - **#195** (`ready-for-agent`, split out of #123): the PR 3 and #130 review leftovers, each with file:line:
@@ -2015,7 +2063,9 @@ Labels and comments only, no code. Each issue was checked against `main` at 0.3.
 - **Closed:** #76 (#137), #134 (#136), #138 (#144), #143 (#147), #145 (#150), #148 (#158), #152 (#163), #153 (#154), #156 (#159), #160 (transient, `wontfix`), #168 (#174), #171 (#175).
 - **Outlook:** the pipe-name collision for non-ASCII usernames is mcp-newoutlook#178.
 
-## Next up
+## Next up (2026-11-17, out of date)
+
+> **History, not the current plan.** The next step is in the top section. Item 5 shipped in 0.4.0, and item 6 is #304.
 
 1. **Get every server onto 0.3.72** (see "This Windows PC"): rebuild, `reload-extension`, then a full restart of each session (`/mcp` → Reconnect did not replace any process on 2026-11-12), Claude Desktop last. Done by the reboot on 2026-11-17: every server is on 0.3.72 and the two 0.3.70 servers (pids 4196 and 69468) are gone. Still to do: check `server.log` for the first `handshake-closed` lines with `reason`/`ms`/`hello`/`port` (written only by a hub of 0.3.69 or later).
 2. **The rest of #149** (keep-alive drops leave no `hub.log` line; the system tests on the 200 ms test heartbeat), the #156 follow-ups from the #159 review, and the #152 follow-ups from #163.
@@ -2025,9 +2075,11 @@ Labels and comments only, no code. Each issue was checked against `main` at 0.3.
 6. **Versioned launcher (0.5.0, ADR 0002).** Open the issue from the ADR first.
 7. #122: one recording with DevTools open (see Resume here); the #202 live check (see "#202" in Now); the `ready-for-agent` leftovers on #77, #185, #186–#190 and #192; the `ready-for-human` decisions on #103, #183, #22's gap 2, #23 and #35 (above).
 
-Run `gh issue list` for the full backlog. #21 and #96 are the umbrella issues that PRs reference as "Part of".
+Run `gh issue list` for the full backlog. #96 is the umbrella issue that PRs reference as "Part of" (#21, the other one, is closed).
 
 ## This Windows PC (checked 2026-11-17)
+
+> **Versions, pids and server lists here are history.** Last recorded state: 0.3.127 on 2026-12-15 (see the Windows PC sections of that date); no update to 0.4.0 is recorded. Still useful: the log path, the `tsc` exit code, worktrees and the Node 20 steps.
 
 - **Live install:** `C:\Orca_Project\mcp-teams` is the live install. Every session's `teams` server runs its `dist/index.js`, and Chrome's Teams extension loads a copy of its `extension/` folder.
   - Rebuilt on 2026-11-11 at 12:41 on 0.3.65 (`5ef6c32bb59a`). The user then reconnected every session (`C:\PM_HUB_DB` last), restarted Claude Desktop, reloaded the extension and signed in. All 12 servers ran 0.3.65 by 13:05; the hub moved to the NAVERWORKS session (pid 75600).
@@ -2065,9 +2117,11 @@ Run `gh issue list` for the full backlog. #21 and #96 are the umbrella issues th
 - **Merged on 2026-11-08:** #108 (0.3.49), #109 (0.3.50), #110 (0.3.51), #118 (0.3.52, the hub drains in-flight calls for up to 5 s, `TEAMS_MCP_DRAIN_MS`; closed #112). #112's leftovers: port citations name a PR, not a commit (ADR 0001 §7); a late queued send can flash its confirmation window; no test for a step-down during a drain; "drain" isn't in `GLOSSARY.md`; peers don't re-send refused calls through the next hub.
 - **#124 episode, 2026-11-10 about 16:45:** Claude Desktop's teams server reported "Server teams unavailable", then ran 0.3.56 with the bridge "waiting for extension". Port 47393 had the hub (pid 30504, the mcp-atlassian session's server) and 8 connections, all mcp-teams servers, none from Chrome. About a minute later the extension was connected again; it isn't known whether by itself. `background.js:2104` in Chrome's console is the extension's `new WebSocket(...)`; an error there is most likely Chrome's connection-refused line while no hub listens (#134), so noise.
 - **ADRs on main:** `docs/adr/0001-where-the-hub-lives.md` (native-messaging host plus TCP fallback) and `docs/adr/0002-versioned-launcher.md`, with their terms in `GLOSSARY.md`. Read them before any hub or launcher work. Delivery order: #112 drain (done) → #115 handshake (done) → native host (0.4.0) → launcher (0.5.0).
-- **Releases are automatic.** `.github/workflows/version.yml` runs on every push to `main` except Markdown-only pushes: it bumps the version from the commit messages (`scripts/bump-version.mjs`), tags it, and publishes to npm with trusted publishing (OIDC). npm can take a minute or two to show it (`npm view mcp-teams version --prefer-online`).
+- **Releases are cut by hand** (ADR 0005, since 2026-12-01); a merge never releases. Ask the maintainer first, then run `gh workflow run version.yml --ref main -f level=auto` (or `patch`, `minor`, `major`, `republish`). It bumps the version, tags it and publishes to npm with trusted publishing (OIDC). npm can take a minute or two to show it (`npm view mcp-teams version --prefer-online`).
 
 ## This Mac (checked 2026-11-08, about 08:10 local time)
+
+> **Versions here are history.** Last recorded state: 0.4.0 on 2026-12-16, installed globally with `npm i -g mcp-teams@<version> --prefer-online`.
 
 - **Versions:** the hub on port 47393 and the extension both ran 0.3.52; the shared npx cache held 0.3.52. `get_version` reported `restartNeeded: false` and `versionsMatch: true`.
 - **Teams session:** captured, all four services. After the extension reloaded its captures were empty, and its own recovery brought the session back within about 90 s.
@@ -2088,18 +2142,18 @@ Run `gh issue list` for the full backlog. #21 and #96 are the umbrella issues th
   - typecheck (`npx tsc --noEmit` and `npx tsc -p tsconfig.test.json --noEmit`), `npm test`, and the Node 20 run;
   - push.
 - **PRs:**
-  - open a PR with "Part of #21 and #96" (or whichever umbrella issue applies);
+  - open a PR with "Part of #NNN", naming the open umbrella issue that applies (#304 for the launcher; #21 is closed);
   - **closing keywords:** in a PR description or commit message, put "fix", "fixes", "close", "closes" or "resolve" (or their other forms) right before an issue number only when that PR really fixes the issue. GitHub closes the issue on merge. A handoff or docs PR never uses them. Write "settle #NNN next" or "#NNN is still open" instead. On 2026-11-17 handoff PR #176 said "fix" right before #169 and closed it by accident. Handoff PRs #155, #161 and #164 did the same harmlessly, because those issues were already closed. Before merging, check that `gh pr view N --json closingIssuesReferences` lists only the issues the PR fixes (none for docs);
   - get a fresh-subagent review;
   - fix should-fix items that are small, and post the rest on the issue;
-  - wait for CI (test, test-windows, gitleaks);
+  - wait for CI (`test`, which passes only when all four `npm test` jobs on ubuntu/windows and Node 20/24 do, and `gitleaks`);
   - merge with a merge commit and `--match-head-commit <full 40-char SHA>`;
   - delete the remote and local branches;
   - remove a worktree only after its merge succeeded (`git worktree unlock` first for Agent-tool worktrees);
   - pull `main`.
-- **Use git, not scn, until 2026-11-17** (see `~/.claude/CLAUDE.md`). Never print or use scn tokens or the admin token.
+- **Use git and GitHub PRs;** ask the maintainer before using scn (the rule "git, not scn" was dated until 2026-11-17, and all recent work used git). Never print or use scn tokens or the admin token.
 - **Attribution:**
-  - commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`;
+  - commits end with the session's own `Co-Authored-By:` line;
   - PR bodies end with `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
 
 ## Testing on this Mac
@@ -2115,16 +2169,16 @@ Run `gh issue list` for the full backlog. #21 and #96 are the umbrella issues th
 ## Useful checks
 
 - **Hub owner:** `lsof -nP -iTCP:47393` on the Mac, `Get-NetTCPConnection -LocalPort 47393` on Windows. The listener is the hub; Chrome's connection to it is the extension.
-- **Live state:** the `teams` MCP tool `get_version` reports the server, extension and hub versions, the bridge state and `transport`, `restartNeeded`, the Teams session, and (with the switch on) `nativeHost`.
-  - Without the tools, pipe `initialize`, then `notifications/initialized`, then a `tools/call get_version` into the server's `dist/index.js` (on the Mac, `node ~/.npm/_npx/6995c9b5f6c70e20/node_modules/mcp-teams/dist/index.js`). It joins the bridge as a peer.
-- **Logs:** `~/.mcp-teams/server.log` (from 0.3.64; the `teams` line's `kind`/`ms`/`failures`/`after`/`slow` from #154); `~/.mcp-teams/hub.log` only with `nativeHost` on; Claude Desktop's teams log (paths above).
+- **Live state:** the `teams` MCP tool `get_version` reports the server, extension and hub versions, the bridge state and `transport`, `restartNeeded`, the Teams session, and `nativeHost` (unless switched off).
+  - Without the tools, pipe `initialize`, then `notifications/initialized`, then a `tools/call get_version` into the server's `dist/index.js` (on the Mac, `node /usr/local/lib/node_modules/mcp-teams/dist/index.js`). It joins the bridge as a peer.
+- **Logs:** `~/.mcp-teams/server.log` (from 0.3.64; the `teams` line's `kind`/`ms`/`failures`/`after`/`slow` from #154); `~/.mcp-teams/hub.log` (the native host, on by default since 0.4.0); Claude Desktop's teams log (paths above).
 - **Versions on disk:**
   - `~/.mcp-teams/extension/manifest.json` (extension folder);
-  - `~/.npm/_npx/6995c9b5f6c70e20/node_modules/mcp-teams/package.json` (the Mac's shared npx cache).
+  - `/usr/local/lib/node_modules/mcp-teams/package.json` (the Mac's global install).
 
 ## Suggested skills
 
-- `grill-with-docs` (calls `grilling` and `domain-modeling`): before opening the launcher issue.
+- `grill-with-docs` (calls `grilling` and `domain-modeling`): before planning a new design. The launcher issue exists already (#304).
 - `tdd`: for each implementation issue.
 - `code-review`: review each branch in a fresh subagent before merge.
 - `diagnosing-bugs`: if Teams or the bridge breaks again; start from `server.log`.

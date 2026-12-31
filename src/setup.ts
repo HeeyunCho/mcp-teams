@@ -284,8 +284,9 @@ export async function registerApps(yes: boolean, entry?: ServerCommand) {
   const cmd = entry ?? serverCommand();
   const claudeCode = planClaudeCode(cmd);
   const plans: Plan[] = planClients(cmd);
-  const rows = plans.map((p) => `  ${p.client.name.padEnd(15)} ${STATUS_TEXT[p.status]}`);
-  if (claudeCode && claudeCode !== "broken") rows.unshift(`  ${"Claude Code".padEnd(15)} ${STATUS_TEXT[claudeCode.status]}`);
+  const width = Math.max(15, ...plans.map((p) => p.client.name.length));
+  const rows = plans.map((p) => `  ${p.client.name.padEnd(width)} ${STATUS_TEXT[p.status]}`);
+  if (claudeCode && claudeCode !== "broken") rows.unshift(`  ${"Claude Code".padEnd(width)} ${STATUS_TEXT[claudeCode.status]}`);
   if (rows.length) console.log("AI apps on this computer:");
   for (const row of rows) console.log(row);
   const next = registerNext(claudeCode, plans);

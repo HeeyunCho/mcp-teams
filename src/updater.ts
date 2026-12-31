@@ -102,7 +102,7 @@ export function satisfiesEngines(range: string | undefined, nodeVersion: string 
 }
 
 /** Throws the error an abandoned update ends with, for work that must not start once the lock is released. */
-function abandonedCheck(): void {
+function throwIfAbandoned(): void {
   if (abandoned) throw new Error(ABANDONED);
 }
 
@@ -124,7 +124,7 @@ export async function renameWithRetry(from: string, to: string, opts: { tries?: 
       if (attempt >= tries || !RETRIED.has((err as NodeJS.ErrnoException).code ?? "")) throw err;
       await sleep(Math.min(delayMs * 2 ** (attempt - 1), 2_000));
       // The session may have ended during the wait: the lock is released, so no more renames.
-      abandonedCheck();
+      throwIfAbandoned();
     }
   }
 }
@@ -267,19 +267,19 @@ async function stageVersion(home: string, v: string, fill: (tmp: string) => Prom
   const dest = join(home, "versions", v);
   const tmp = `${dest}.tmp`;
   // Nothing below may touch the store once the session ended: the lock is released, so these folders may be another server's.
-  abandonedCheck();
+  throwIfAbandoned();
   // An abandon during a removeTree below can't stop that delete (accepted, see removeTree): the check after it stops what follows.
   await removeTree(tmp);
-  abandonedCheck();
+  throwIfAbandoned();
   if (existsSync(dest)) {
     await renameWithRetry(dest, tmp);
     await removeTree(tmp);
-    abandonedCheck();
+    throwIfAbandoned();
   }
   try {
     await fill(tmp);
     // npm may have exited just before the session ended, its callback still to come: the lock is gone.
-    abandonedCheck();
+    throwIfAbandoned();
     await checkCandidate(join(tmp, "node_modules", "mcp-teams"), v, selftest);
   } catch (err) {
     // Not once abandoned: the lock is released, and another server may be filling this .tmp by now.
@@ -287,7 +287,7 @@ async function stageVersion(home: string, v: string, fill: (tmp: string) => Prom
     throw err;
   }
   // The session may have ended during the selftest (which abandonUpdate cuts off, or which had just passed).
-  abandonedCheck();
+  throwIfAbandoned();
   await renameWithRetry(tmp, dest);
 }
 
@@ -303,7 +303,7 @@ export async function installVersion(home: string, v: string, deps: { npmCli: st
     home,
     v,
     async (tmp) => {
-      abandonedCheck();
+      throwIfAbandoned();
       mkdirSync(tmp, { recursive: true });
       await npm(deps.npmCli, ["install", "--prefix", resolve(tmp), `mcp-teams@${v}`, "--ignore-scripts", "--omit=dev", "--no-audit", "--no-fund", ...(deps.npmArgs ?? [])], home, INSTALL_TIMEOUT_MS);
     },
@@ -352,13 +352,13 @@ export async function switchToAsync(home: string, v: string): Promise<void> {
   if (!isValidVersion(home, v)) throw new Error(notInstalled(home, v));
   // Nothing is written once the session ended (abandonUpdate): the lock is released, so the store may be another server's.
   const launcher = await readFile(join(packageDir(home, v), "dist", LAUNCHER_FILE), "utf8");
-  abandonedCheck();
+  throwIfAbandoned();
   await atomicWriteAsync(join(home, LAUNCHER_FILE), launcher);
-  abandonedCheck();
+  throwIfAbandoned();
   await atomicWriteAsync(join(home, "current"), JSON.stringify(nextPointer(home, v)));
   // The pointer names v now, so its marks are settled even if the session ended just after the write.
   switched(home, v);
-  abandonedCheck();
+  throwIfAbandoned();
 }
 
 const notInstalled = (home: string, v: string) => `mcp-teams ${v} is not installed in ${join(home, "versions")}`;
@@ -393,7 +393,7 @@ export async function atomicWriteAsync(path: string, text: string, deps: { renam
       // In the try, so a write cut short (e.g. a full disk) also removes its temp file.
       if (attempt === 0) await writeFile(tmp, text);
       // Before every rename, a retry's too: once the session ended the lock is released and path may be another server's.
-      abandonedCheck();
+      throwIfAbandoned();
       await rename(tmp, path);
       return;
     } catch (err) {
@@ -423,7 +423,7 @@ export async function prune(home: string, isInUse: (v: string) => boolean = () =
   const kept = (v: string) => compareVersions(v, floor) >= 0 || isInUse(v) || liveStarts(home, v);
   for (const v of installedVersions(home)) {
     // Nothing is looked at or renamed once the session ended: the lock is released, so the store may be another server's.
-    abandonedCheck();
+    throwIfAbandoned();
     if (kept(v)) continue;
     const dir = join(home, "versions", v);
     const doomed = `${dir}.tmp`;
@@ -431,15 +431,15 @@ export async function prune(home: string, isInUse: (v: string) => boolean = () =
       await removeTree(doomed, 0);
       // Again right before the rename, in the same tick: a start of v may have begun during the await.
       if (kept(v)) continue;
-      abandonedCheck();
+      throwIfAbandoned();
       renameSync(dir, doomed);
     } catch {
       // The check's own throw ends the prune; any other failure keeps just this version.
-      abandonedCheck();
+      throwIfAbandoned();
       continue;
     }
     removed.push(v);
-    // Accepted (#304): no abandonedCheck from here on, though the lock may be released by now. v is already
+    // Accepted (#304): no throwIfAbandoned from here on, though the lock may be released by now. v is already
     // renamed out of versions/, so no start can pick it, and it is below the pointer's floor, so the background
     // update (the only caller of installVersion, and only for a release newer than the pointer and the running
     // version, autoupdate.ts) cannot claim its <v>.tmp or its health folders. What is left is deleting what is
@@ -464,6 +464,6 @@ export async function prune(home: string, isInUse: (v: string) => boolean = () =
 // runs on through the drain window, and may remove files another server, holding the lock now, just wrote into
 // the same .tmp. That server's own checks (checkCandidate, selftest) then fail its install, which is retried
 // later: in practice a failed install, not a bad one. A half-deleted .tmp is removed again at the start of the
-// next install. stageVersion checks abandonedCheck right after the two removeTrees before the fill (the
+// next install. stageVersion checks throwIfAbandoned right after the two removeTrees before the fill (the
 // catch cleanup has none: it rethrows right after).
 const removeTree = (path: string, maxRetries = 3) => rm(path, { recursive: true, force: true, maxRetries });
