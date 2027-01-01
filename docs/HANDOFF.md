@@ -12,8 +12,10 @@ This section supersedes the 2026-12-20 section below where they differ; that sec
 **Next step, for the maintainer: move each PC to 0.5.0, once.**
 
 1. Open a new terminal. On the PC that ran #448's check, `npm config get registry` must print `https://registry.npmjs.org/`, not the local test registry.
-2. `npx -y mcp-teams@latest setup`, then restart the AI apps (in Claude Code: `/mcp`).
-3. `get_version` must show 0.5.0 and `restartNeeded: false`. From then on, servers started by the launcher install new versions by themselves.
+2. `npx -y mcp-teams@latest setup`. It must list each app as registered or up to date, without an error about the store. Then restart the AI apps (in Claude Code: `/mcp`).
+3. In each app, `get_version` must show 0.5.0, `restartNeeded: false` and `updates: "on"`. "not started by the launcher" means the app still starts through npx or a clone: 0.5.0 alone doesn't prove the move. From then on, servers started by the launcher install new versions by themselves.
+
+On the PC whose live install is the checkout `C:\Orca_Project\mcp-teams`, this moves the apps to `~/.mcp-teams/launch.cjs`. Until step 3 confirms it, treat that folder as live and don't build a branch there. Afterwards, the `git pull` and `npm run build` update steps in older sections no longer apply, and `node dist/index.js setup` in the checkout would move the apps back to it.
 
 **Next step, for an agent: #432** (`ready-for-agent`; the heartbeat for foreign health markers, planned for after 0.5.0).
 
@@ -36,7 +38,7 @@ The maintainer chooses: build them under #304, or drop them from the ADR. #304 s
 
 **Open:**
 
-- **Issues:** `ready-for-agent`: #432. `ready-for-human`: #384, #173, #123, #122, #111, #103, #96, #25. No triage label: #304. #111 and #96 are the failures the launcher was built to end (#304's text says so): once every PC is on 0.5.0, check whether they can be closed.
+- **Issues:** `ready-for-agent`: #432. `ready-for-human`: #384, #173, #123, #122, #111, #103, #96, #25. No triage label: #304. #111 and #96 are the failures the launcher was built to end (#304's text says so): once every PC is on the launcher, check whether they can be closed. What is left of #96 is about a git checkout, which the launcher skips (ADR 0002 decision 9), so closing that one is the maintainer's call.
 - **Draft PRs:** #423 (`2af1acc`) and #426 (`54bbc46`), tests only. Both still merge with `main` without a conflict; they wait on the maintainer.
 
 **Left for the maintainer:**
