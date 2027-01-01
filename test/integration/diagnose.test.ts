@@ -179,7 +179,8 @@ describe("#156: why a handshake was refused", () => {
     const fields = await closed(events);
     expect(client.code).toBe(4401);
     expect(fields).toMatchObject({ code: 4401, reason: "auth timeout", via: "tcp", hello: "none", port: client.port });
-    expect(fields.ms).toBeGreaterThanOrEqual(AUTH_MS);
+    // setTimeout can fire up to ~1 ms before Date.now() has advanced by the full delay (seen on CI: 299 vs 300).
+    expect(fields.ms).toBeGreaterThanOrEqual(AUTH_MS - 5);
     expect(Object.keys(fields)).toEqual(["code", "reason", "via", "ms", "hello", "port"]);
   });
 

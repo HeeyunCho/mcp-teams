@@ -75,4 +75,15 @@ describe("loadConfig", () => {
     expect(await nativeHost({ nativeHost: "yes" })).toBe(true);
     expect(await nativeHost({ nativeHost: true })).toBe(true);
   });
+
+  it("#304: autoUpdate is on unless config.json says false", async () => {
+    const autoUpdate = async (stored: object) => {
+      const value = (await load(stored))().autoUpdate;
+      rmSync(home!, { recursive: true, force: true });
+      return value;
+    };
+    expect(await autoUpdate({})).toBe(true);
+    expect(await autoUpdate({ autoUpdate: false })).toBe(false);
+    expect(await autoUpdate({ autoUpdate: true })).toBe(true);
+  });
 });

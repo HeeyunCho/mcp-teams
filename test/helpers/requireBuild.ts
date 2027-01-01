@@ -10,7 +10,7 @@ import { join } from "node:path";
  * nativeHost.ts's HUB_JS, written out here because importing that helper would load the bridge
  * (src/bridge.ts, ws) and the fake extension's harness just to check that a file exists.
  */
-const BUILT = ["dist/index.js", "dist/hub.js", "dist/build.json"];
+const BUILT = ["dist/index.js", "dist/hub.js", "dist/launch.cjs", "dist/build.json"];
 
 /**
  * Throws, naming the first missing file, unless `root` (default: the working directory) is built.

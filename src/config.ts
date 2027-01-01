@@ -32,6 +32,11 @@ export interface Config {
    * the way back to TCP only.
    */
   nativeHost: boolean;
+  /**
+   * Whether a server the launcher started checks npm for a newer release and installs it (#304,
+   * ADR 0002 decision 4). On unless config.json says `"autoUpdate": false`.
+   */
+  autoUpdate: boolean;
 }
 
 export const CONFIG_DIR = process.env.TEAMS_MCP_HOME ?? join(homedir(), ".mcp-teams");
@@ -73,7 +78,15 @@ export function loadConfig(): Config {
     token: stored.token,
     autoSendTo: parseAutoSendTo(stored.autoSendTo),
     nativeHost: stored.nativeHost !== false,
+    autoUpdate: stored.autoUpdate !== false,
   };
 }
 
 export const CONFIG_PATH = CONFIG_FILE;
+
+/**
+ * What the updater sets for `index.js selftest` (#304): a temporary home, port 0 and an unused hub
+ * socket, so that the check can't reach the user's own, and no updates. Selftest never starts the
+ * bridge; the port and the socket are there for a version without the command, which would.
+ */
+export const SELFTEST_ENV = ["TEAMS_MCP_HOME", "TEAMS_MCP_PORT", "TEAMS_MCP_HUB_SOCKET", "TEAMS_MCP_NO_UPDATE"] as const;

@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EXTENSION_ID, EXTENSION_IDS } from "../../src/extension.js";
-import { batPath, HOST_NAME, hostLauncherScript, hostManifest, installNativeHost, nativeHostReport, NonAsciiBatPathError, readRegDefault, regExe, regExportDefaultValue, registeredHosts } from "../../src/nativehost.js";
+import { batPath, HOST_NAME, hostLauncherScript, hostManifest, installNativeHost, launcherPaths, nativeHostReport, NonAsciiBatPathError, readRegDefault, regExe, regExportDefaultValue, registeredHosts } from "../../src/nativehost.js";
 
 /** allowed_origins for the default trusted ids (EXTENSION_IDS). */
 const DEFAULT_ORIGINS = [`chrome-extension://${EXTENSION_ID}/`, `chrome-extension://${EXTENSION_IDS.chromeWebStore}/`];
@@ -60,6 +60,41 @@ describe("#123: the host launcher", () => {
     expect(hostLauncherScript("win32", "C:\\100%\\node.exe", "C:\\Users\\Alex%20Doe\\%APPDATA%\\dist\\hub.js", {})).toBe(
       '@echo off\r\n"C:\\100%%\\node.exe" "C:\\Users\\Alex%%20Doe\\%%APPDATA%%\\dist\\hub.js" %*\r\n',
     );
+  });
+});
+
+describe("#304: a host launcher that starts the versioned launcher (ADR 0002 decision 8)", () => {
+  it("execs launch.cjs with `hub` before the arguments Chrome passes, on POSIX and Windows", () => {
+    expect(hostLauncherScript("linux", "/usr/bin/node", "/home/a/.mcp-teams/launch.cjs", {}, ["hub"])).toBe('#!/bin/sh\nexec "/usr/bin/node" "/home/a/.mcp-teams/launch.cjs" hub "$@"\n');
+    expect(hostLauncherScript("win32", "C:\\nodejs\\node.exe", "C:\\Users\\a\\.mcp-teams\\launch.cjs", {}, ["hub"])).toBe(
+      '@echo off\r\n"C:\\nodejs\\node.exe" "C:\\Users\\a\\.mcp-teams\\launch.cjs" hub %*\r\n',
+    );
+  });
+
+  it("is read back as the Node and the launcher file, like the old form", () => {
+    const posix = hostLauncherScript("linux", "/usr/bin/node", "/home/a/.mcp-teams/launch.cjs", {}, ["hub"]);
+    expect(launcherPaths(posix, "linux")).toEqual({ node: "/usr/bin/node", hub: "/home/a/.mcp-teams/launch.cjs" });
+    const bat = hostLauncherScript("win32", "C:\\nodejs\\node.exe", "C:\\Users\\a\\.mcp-teams\\launch.cjs", {}, ["hub"]);
+    expect(launcherPaths(bat, "win32", {})).toEqual({ node: "C:\\nodejs\\node.exe", hub: "C:\\Users\\a\\.mcp-teams\\launch.cjs" });
+  });
+
+  it("installNativeHost writes it when given hubArgs, and keeps the old form without", () => {
+    const home = mkdtempSync(join(tmpdir(), "mcp-teams-hostargs-"));
+    try {
+      mkdirSync(join(home, ".config", "google-chrome"), { recursive: true });
+      const launch = join(home, "launch.cjs");
+      writeFileSync(launch, "");
+      const result = installNativeHost({ home, platform: "linux", env: {}, node: "/usr/bin/node", hubScript: launch, hubArgs: ["hub"] });
+      expect(result.installed).toHaveLength(1);
+      const text = () => readFileSync(result.installed[0].hostLauncher, "utf8");
+      expect(text()).toMatch(/^#!\/bin\/sh\nexec "\/usr\/bin\/node" ".*launch\.cjs" hub "\$@"\n$/);
+      expect(launcherPaths(text(), "linux")).toEqual({ node: "/usr/bin/node", hub: launch });
+      installNativeHost({ home, platform: "linux", env: {}, node: "/usr/bin/node", hubScript: launch });
+      expect(text()).toMatch(/^#!\/bin\/sh\nexec "\/usr\/bin\/node" ".*launch\.cjs" "\$@"\n$/);
+      expect(launcherPaths(text(), "linux")).toEqual({ node: "/usr/bin/node", hub: launch });
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });
 
