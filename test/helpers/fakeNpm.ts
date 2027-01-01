@@ -1,5 +1,5 @@
-// Copied from mcp-newoutlook test/helpers/fakeNpm.ts (commit 91ddcfb), without the npx tree (setup,
-// a later slice of #304). A fake npm for the installer's tests. Nothing here reaches
+// Copied from mcp-newoutlook test/helpers/fakeNpm.ts (commit 91ddcfb), without the npx tree (setup
+// doesn't copy from it here). A fake npm for the installer's tests. Nothing here reaches
 // the registry: the fake npm writes a fake package and records how it was started.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

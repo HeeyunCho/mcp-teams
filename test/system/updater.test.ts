@@ -1,6 +1,6 @@
 // New for Teams (Outlook has no such test).
 // #304: the background update, end to end. The built launch.cjs starts the repository as the
-// current version; after initialize the server asks npm (a fake, see helpers/fakeNpmPreload.mjs),
+// current version; after its good start the server asks npm (a fake, see helpers/fakeNpmPreload.mjs),
 // installs the newer "release" (a copy of the build under another version), selftests it for real,
 // and switches the pointer. Every home is temporary; nothing reaches a registry.
 import { type ChildProcess, spawn } from "node:child_process";
@@ -19,7 +19,7 @@ import { until } from "../helpers/timing.js";
 requireBuild(); // #305
 
 const RELEASE = "999.0.0";
-/** How long the check (5 s after initialize), the fake install and the real selftest may take. */
+/** How long the check (5 s after the good start), the fake install and the real selftest may take. */
 const UPDATE_MS = 90_000;
 
 /**
