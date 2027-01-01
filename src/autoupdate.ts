@@ -8,7 +8,7 @@
 import { readFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { BUILD_DIR, type Config } from "./config.js";
-import { compareVersions, isBad, isValidVersion, readPointer } from "./launch.cjs";
+import { compareVersions, isBad, isValidVersion, LAUNCHER_FILE, readPointer } from "./launch.cjs";
 import { acquireLock, atomicWriteAsync, findNpmCli, installVersion, latestVersion, prune, releaseOnAbandon, switchToAsync, updateAbandoned } from "./updater.js";
 
 /** How often the registry is asked, when the last check went well. */
@@ -162,13 +162,17 @@ export function scheduleUpdateCheck(
 }
 
 const NOT_LAUNCHED = "not started by the launcher";
-const RUN_SETUP =
-  "An AI app started this server through npx, so it doesn't update itself in the background. Run `npx -y mcp-teams@latest setup` once in a terminal, then restart the AI apps (in Claude Code: /mcp): they then start the copy setup installed, which does.";
+/** Setup moves the `teams` entry of the apps it knows; any other entry has to be changed by hand. */
+const runSetup = (home: string, npmCli: string | null) =>
+  "An AI app started this server through npx, so it doesn't update itself in the background. Run `npx -y mcp-teams@latest setup` once in a terminal, then restart the AI apps (in Claude Code: /mcp). " +
+  `If this hint is still there afterwards, setup doesn't manage that app's entry: change it by hand to the command \`node\` with the argument \`${join(home, LAUNCHER_FILE)}\`.` +
+  (npmCli ? "" : " Setup needs a Node.js that comes with npm, and the one running this server doesn't seem to.");
 
 /**
  * Whether npx started this server, whose code is in the folder dist: from npx's own cache, or (npm
  * sets npm_command=exec) from an installed copy it found. The variable alone doesn't say so: an AI
- * app that was itself started through npx hands it on, also to a clone's server.
+ * app that was itself started through npx hands it on, also to a clone's server. (A global install
+ * started by such an app does count as npx's: rare, and setup is still good advice there.)
  */
 const startedByNpx = (env: NodeJS.ProcessEnv, dist: string) =>
   dist.includes(`${sep}node_modules${sep}`) && (dist.includes(`${sep}_npx${sep}`) || env.npm_command === "exec");
@@ -187,7 +191,7 @@ export function updateStatus(
   dist: string = BUILD_DIR,
 ): { updates: string; updatesHint?: string; lastUpdateError?: string } {
   const off = updatesDisabled(env, config, npmCli);
-  if (off) return { updates: off, ...(off === NOT_LAUNCHED && startedByNpx(env, dist) ? { updatesHint: RUN_SETUP } : {}) };
+  if (off) return { updates: off, ...(off === NOT_LAUNCHED && startedByNpx(env, dist) ? { updatesHint: runSetup(home, npmCli) } : {}) };
   const { lastError } = readState(home);
   return { updates: "on", ...(lastError ? { lastUpdateError: lastError } : {}) };
 }

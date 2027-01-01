@@ -335,7 +335,15 @@ describe("#304: updateStatus (get_version)", () => {
         updates: "not started by the launcher",
         updatesHint: expect.stringMatching(/`npx -y mcp-teams@latest setup` once.*restart/),
       });
-      expect(hint({}, inNpxCache, config(), null)).toBeDefined();
+    });
+
+    it("names the launcher, for an app or an entry that setup doesn't change", () => {
+      expect(hint({}, inNpxCache)).toContain(`\`node\` with the argument \`${join(home, LAUNCHER_FILE)}\``);
+    });
+
+    it("says that setup needs npm when this server's Node has none", () => {
+      expect(hint({}, inNpxCache, config(), null)).toMatch(/needs a Node\.js that comes with npm/);
+      expect(hint({}, inNpxCache)).not.toMatch(/comes with npm/);
     });
 
     it("also when npx runs a copy outside its cache (a global install of the same version)", () => {
@@ -344,6 +352,7 @@ describe("#304: updateStatus (get_version)", () => {
 
     it("not for a global install something else started: setup may not reach what starts it", () => {
       expect(hint({}, globalInstall)).toBeUndefined();
+      expect(hint({ npm_command: "run-script" }, globalInstall)).toBeUndefined();
     });
 
     it("not for a clone, also in an app that itself was started through npx (decision 9)", () => {
