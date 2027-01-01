@@ -6,7 +6,7 @@
 // to an installed version when the pointer is unusable.
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   acquireLock,
   atomicWrite,
@@ -15,8 +15,10 @@ import {
   installedVersions,
   isBad,
   isValidVersion,
+  keepRunningFresh,
   LAUNCHER_FORMAT,
   liveStarts,
+  MARKER_REFRESH_MS,
   markBad,
   nextStart,
   packageDir,
@@ -394,6 +396,93 @@ describe("#304: health markers", () => {
     writeFileSync(join(home, "health", "running", "0.27.0", String(DEAD_PID)), `${now} ${FOREIGN}`);
     expect(liveStarts(home, "0.27.0", dead, HERE, now)).toBe(true);
     expect(liveStarts(home, "0.27.0", dead, HERE, now + FOREIGN_MARKER_MAX_AGE_MS + SEC)).toBe(false);
+  });
+
+  describe("#432: a running process refreshes its marker", () => {
+    /** As another pid namespace sharing the home judges it: only the marker's age counts there. */
+    const aliveElsewhere = (v: string) => liveStarts(home, v, dead, FOREIGN);
+    const runningFile = (v: string) => join(home, "health", "running", v, String(process.pid));
+    let timer: NodeJS.Timeout | undefined;
+    const keep = (v: string) => (timer = keepRunningFresh(home, v));
+    beforeEach(() => void vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] }));
+    afterEach(() => {
+      clearInterval(timer);
+      vi.useRealTimers();
+    });
+
+    it("stays alive for another namespace however long it runs, and is gone 24 h after its last refresh", () => {
+      fakeVersion(home, "0.27.0");
+      recordRunning(home, "0.27.0");
+      keep("0.27.0");
+      vi.advanceTimersByTime(3 * DAY);
+      expect(aliveElsewhere("0.27.0")).toBe(true);
+      // Another namespace's good start leaves it too.
+      recordOk(home, "0.28.0", 4100, dead, FOREIGN);
+      expect(existsSync(runningFile("0.27.0"))).toBe(true);
+      clearInterval(timer); // the process ends
+      vi.advanceTimersByTime(DAY - MARKER_REFRESH_MS);
+      expect(aliveElsewhere("0.27.0")).toBe(true);
+      vi.advanceTimersByTime(MARKER_REFRESH_MS);
+      expect(aliveElsewhere("0.27.0")).toBe(false);
+    });
+
+    it("refreshes at once, so a server whose app waited more than 24 h with initialize doesn't keep its old start time", () => {
+      fakeVersion(home, "0.27.0");
+      recordStart(home, "0.27.0");
+      vi.advanceTimersByTime(2 * DAY);
+      recordOk(home, "0.27.0", process.pid, () => true);
+      expect(aliveElsewhere("0.27.0")).toBe(false);
+      keep("0.27.0");
+      expect(aliveElsewhere("0.27.0")).toBe(true);
+    });
+
+    it("writes its marker again when another process removed it (a build that knows no refresh, or after a long sleep)", () => {
+      fakeVersion(home, "0.27.0");
+      keep("0.27.0");
+      rmSync(join(home, "health", "running"), { recursive: true });
+      vi.advanceTimersByTime(MARKER_REFRESH_MS);
+      expect(aliveElsewhere("0.27.0")).toBe(true);
+    });
+
+    it("never touches a starting marker: its time tells a failed start from one before the last good start", () => {
+      fakeVersion(home, "0.27.0");
+      recordStart(home, "0.27.0");
+      const file = join(home, "health", "starting", "0.27.0", String(process.pid));
+      const before = readFileSync(file, "utf8");
+      keep("0.27.0");
+      vi.advanceTimersByTime(MARKER_REFRESH_MS);
+      expect(readFileSync(file, "utf8")).toBe(before);
+    });
+
+    it("writes nothing once its version is pruned, or the whole store is removed", () => {
+      fakeVersion(home, "0.27.0");
+      keep("0.27.0");
+      // As prune does: the version goes, and its health with it.
+      rmSync(join(home, "versions", "0.27.0"), { recursive: true });
+      rmSync(join(home, "health", "running", "0.27.0"), { recursive: true });
+      vi.advanceTimersByTime(MARKER_REFRESH_MS);
+      expect(existsSync(join(home, "health", "running", "0.27.0"))).toBe(false);
+      rmSync(home, { recursive: true });
+      vi.advanceTimersByTime(MARKER_REFRESH_MS);
+      expect(existsSync(home)).toBe(false);
+    });
+
+    it("goes on after a refresh that can't be written", () => {
+      fakeVersion(home, "0.27.0");
+      writeFileSync(join(home, "health"), "in the way"); // mkdir fails on every platform
+      keep("0.27.0");
+      vi.advanceTimersByTime(MARKER_REFRESH_MS);
+      rmSync(join(home, "health"));
+      vi.advanceTimersByTime(MARKER_REFRESH_MS);
+      expect(aliveElsewhere("0.27.0")).toBe(true);
+    });
+
+    it("never keeps the process alive, and refreshes many times within the 24 h", () => {
+      vi.useRealTimers();
+      fakeVersion(home, "0.27.0");
+      expect(keep("0.27.0").hasRef()).toBe(false);
+      expect(MARKER_REFRESH_MS).toBeLessThanOrEqual(FOREIGN_MARKER_MAX_AGE_MS / 24);
+    });
   });
 
   /** n starts of v whose process died 200 s ago without answering initialize. */

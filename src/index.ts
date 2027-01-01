@@ -15,7 +15,7 @@ import { diagnosticLog, watchState } from "./serverLog.js";
 import { restartCheck, storeHomeFor } from "./buildInfo.js";
 import { loopDelayMonitor } from "./loopDelay.js";
 import { parentOfProcess, serverEnding, takeStartPpid, watchParent, watchStdout } from "./lifecycle.js";
-import { forgetStart, recordOk, rollbackCommand } from "./launch.cjs";
+import { forgetStart, keepRunningFresh, recordOk, rollbackCommand } from "./launch.cjs";
 import { scheduleUpdateCheck } from "./autoupdate.js";
 import { abandonUpdate } from "./updater.js";
 
@@ -211,6 +211,7 @@ const recordGoodStart = () => {
   } catch (err) {
     toStderr(`[mcp-teams] could not record a good start: ${(err as Error).message}`);
   }
+  keepRunningFresh(CONFIG_DIR, SERVER_VERSION); // #432
   // #304 (ADR 0002 decision 4): once the app has its answer, the background update checks. Startup
   // never waits on them or on the network; the timers never keep the process alive.
   try {

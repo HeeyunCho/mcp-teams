@@ -264,12 +264,40 @@ export function recordOk(
 
 /**
  * Notes that this process runs version v, without a start to judge: the native host, which never
- * records a good start. It keeps prune away from v while the host runs.
+ * records a good start. It keeps prune away from v while the host runs. keepRunningFresh writes the
+ * marker again with it, for the host and for a server past its good start.
  */
 export function recordRunning(home: string, v: string, pid: number = process.pid): void {
   const dir = join(healthDir(home, "running"), v);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, String(pid)), markerText());
+}
+
+/**
+ * How often a running process rewrites its running marker (#432): far more often than
+ * FOREIGN_MARKER_MAX_AGE_MS, and often enough that after a sleep, when every marker looks old, it
+ * is soon right again. The env is for tests only (0 or unset means 10 minutes).
+ */
+export const MARKER_REFRESH_MS = Number(process.env.TEAMS_MCP_MARKER_REFRESH_MS) || 10 * 60_000;
+
+/**
+ * Keeps this process's running marker of version v fresh, now and every MARKER_REFRESH_MS, so
+ * that another pid namespace, which can judge it only by its age, doesn't take this process for
+ * gone while it runs (#432). The server calls it at its good start, the native host as it starts.
+ * A starting marker is left alone: its time is when the start began, which failedStarts compares
+ * with the last good start. Writes nothing once v is no longer installed. The timer never keeps the
+ * process alive.
+ */
+export function keepRunningFresh(home: string, v: string): NodeJS.Timeout {
+  const refresh = () => {
+    try {
+      if (existsSync(packageDir(home, v))) recordRunning(home, v);
+    } catch {
+      // read-only or full store: the next one tries again
+    }
+  };
+  refresh();
+  return setInterval(refresh, MARKER_REFRESH_MS).unref();
 }
 
 /** True while a process started from version v runs (starting, or past its good start). */
