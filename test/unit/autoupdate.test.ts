@@ -1,6 +1,6 @@
 // Copied from mcp-newoutlook test/unit/autoupdate.test.ts (commit 91ddcfb), without rollback and the
-// next start (later slices of #304).
-// #304: when to update. A server started through the launcher checks npm after initialize,
+// next start (they have their own test files).
+// #304: when to update. A server started through the launcher checks npm after its good start,
 // at most every 12 h (longer after failures), and installs and switches to a newer release in
 // the background. Failures are silent: stderr and update/state.json, never stdout (the MCP channel).
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -35,7 +35,7 @@ describe("#304: updatesDisabled", () => {
     expect(updatesDisabled({}, config(), null)).toBe("not started by the launcher");
   });
 
-  it("optedOut names only the user's own opt-out, whoever started the server (an npx server seeds the store by it)", () => {
+  it("optedOut names only the user's own opt-out, whoever started the server", () => {
     expect(optedOut({ TEAMS_MCP_NO_UPDATE: "1" }, config())).toBe("TEAMS_MCP_NO_UPDATE");
     expect(optedOut({}, config(false))).toBe("config autoUpdate=false");
     expect(optedOut({ TEAMS_MCP_NO_UPDATE: "0" }, config())).toBeNull();
@@ -379,7 +379,7 @@ describe("#304: scheduleUpdateCheck", () => {
     vi.useRealTimers();
   });
 
-  it("checks 5 s after initialize, then hourly (each check throttled by the state)", async () => {
+  it("checks 5 s after the good start, then hourly (each check throttled by the state)", async () => {
     vi.useFakeTimers();
     const check = vi.fn(async () => "throttled" as const);
     scheduleUpdateCheck(home, "0.26.1", config(), { env: launched, npmCli: "npm-cli.js", check });

@@ -1,5 +1,5 @@
-// Copied from mcp-newoutlook test/unit/launch.test.ts (commit 91ddcfb), without rollback (a later
-// slice of #304); the acquireLock tests are from its test/unit/updater.test.ts.
+// Copied from mcp-newoutlook test/unit/launch.test.ts (commit 91ddcfb), without rollback (see
+// rollback.test.ts); the acquireLock tests are from its test/unit/updater.test.ts.
 // #304: the launcher's version store. versions/<v>/node_modules/mcp-teams holds each installed
 // release, and the `current` pointer names the one to start. Several servers may start while
 // another switches versions, so a start must never see a half-written pointer, and must fall back

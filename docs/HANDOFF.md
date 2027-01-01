@@ -2,7 +2,7 @@
 
 ## Resume here (session of 2026-12-31, cloud session: #448 merged and 0.5.0 released; `ws` updated; setup finds a Microsoft Store Claude Desktop; a cloud environment for this repo)
 
-This section supersedes the 2026-12-20 section below where they differ; that section has the details on #448, #423 and #426. **`main` = `0e1e74a` (`chore(release): v0.5.0`) plus this handoff, the fix for #432 and the setup hint. Everything else on `main` is released.**
+This section supersedes the 2026-12-20 section below where they differ; that section has the details on #448, #423 and #426. **`main` = `0e1e74a` (`chore(release): v0.5.0`) plus this handoff, the fix for #432, the setup hint and the test fixes #423 and #426. Everything else on `main` is released.** The maintainer chose on 2027-01-01 to wait with the next release: nothing in it is urgent.
 
 **0.5.0 is on npm as `latest`** (released on 2026-12-31 at the maintainer's request, `level=minor`, [run 53056269393](https://github.com/HeeyunCho/mcp-teams/actions/runs/53056269393)). It has the versioned launcher (#304: #409, #410, #446, #447, #450), setup moving the AI apps and the native host to it (#448), the Microsoft Store lookup (#454) and `ws` 8.23.4 (#453). The extension didn't change, so there is nothing new for the Chrome Web Store.
 
@@ -21,7 +21,12 @@ On the PC whose live install is the checkout `C:\Orca_Project\mcp-teams`, this m
 
 **The setup hint is on `main`, not released** (ADR 0002 decision 8, asked for by the maintainer on 2027-01-01): `get_version` adds `updatesHint` when an app still starts the server through npx, and says to run setup. A clone or a global install started by something else gets none. Such a server now also says "not started by the launcher" where it said "npm not found".
 
-**To decide: one part of ADR 0002 decision 8 is not built** (no issue tracks it): a server started through npx doesn't fill the store in the background for a later setup (`updatesDisabled` in `src/autoupdate.ts` stops it). Recommended: drop it from the ADR, because running setup once makes it unnecessary. #304 stays open until the maintainer decides; its acceptance list isn't ticked yet.
+**#304 is built; closing it is the maintainer's call.** On 2027-01-01 the maintainer dropped the last unbuilt part (a server started through npx filling the store in the background), and the ADR says so. Two fresh agents then checked the acceptance list and decisions 7 to 9 against the code: every part of the launcher is there. Where the ADR's text differed from the code, the ADR now describes the code. What they left open:
+
+- `src/setup.ts` names no Outlook source commit (acceptance item 1 asks each file to), and nobody has checked whether mcp-newoutlook fixed the launcher files after `91ddcfb`. This session couldn't read that repo.
+- The native host doesn't update the extension folder (decision 7 first said it would): the next server of the new version does.
+- `setup` and `reload-extension` from an older copy can put an older extension in the folder; only a server's start checks for that.
+- Not pinned by a test: a server start updating the extension folder, `setup()` as a whole with a ready store, and the native host's version switch under the launcher (`src/hub.ts` passing `nextStart`).
 
 **Worth knowing:**
 
@@ -35,13 +40,13 @@ On the PC whose live install is the checkout `C:\Orca_Project\mcp-teams`, this m
 
 **Open:**
 
-- **Issues:** `ready-for-human`: #384, #173, #123, #122, #111, #103, #96, #25. No triage label: #304. #111 and #96 are the failures the launcher was built to end (#304's text says so): once every PC is on the launcher, check whether they can be closed. What is left of #96 is about a git checkout, which the launcher skips (ADR 0002 decision 9), so closing that one is the maintainer's call.
-- **Draft PRs:** #423 (`2af1acc`) and #426 (`54bbc46`), tests only. Both still merge with `main` without a conflict; they wait on the maintainer.
+- **Issues:** `ready-for-human`: #384, #173, #123, #122, #111, #103, #96, #25. No triage label: #304 (see above). #111 and #96 are the failures the launcher was built to end (#304's text says so): once every PC is on the launcher, check whether they can be closed. What is left of #96 is about a git checkout, which the launcher skips (ADR 0002 decision 9), so closing that one is the maintainer's call.
+- **PRs:** none. #423 and #426 (the join timeout in the native host tests) were updated with `main`, reviewed again and merged on 2027-01-01 with the maintainer's approval.
 
 **Left for the maintainer:**
 
-- the move to 0.5.0 and the decision above, the Windows check for #123, the merges of #423 and #426, the Chrome Web Store review;
-- deleting merged branches by hand. This list replaces the ones below; none has a commit that `main` lacks (checked 2027-01-01): `chore/dependabot-16-vite`, `claude/cool-wright-sgeq3a`, `docs/304-glossary-adr`, `docs/handoff-2026-12-20`, `docs/handoff-2026-12-20-end`, `feat/304-launcher-store`, `feat/304-next-start`, `feat/304-rollback`, `feat/304-setup-launcher`, `feat/304-updater`, `feat/317-release-on-demand`, `feat/chrome-web-store-id`, `feat/edit-before-send`, `fix/304-future-foreign-marker`, `fix/304-prune-abandon`, `fix/304-selftest-nits`, `fix/399-ancestor-poll-debug`, `fix/batch2-186-77`, `fix/manifest-description-length`, `nit/410-unused-dirname`, `refactor/abandoned-check`, `test/399-subreaper-diagnostics`. `claude/github-issues-handoff-pn2p0r` carries this handoff; delete it when that session is done. Keep the two draft branches: `fix/123-nativehost-join-timeout`, `fix/123-socket-join-timeout`.
+- the move to 0.5.0, closing #304, the Windows check for #123, the Chrome Web Store review;
+- deleting merged branches by hand. This list replaces the ones below; none has a commit that `main` lacks (checked 2027-01-01): `chore/dependabot-16-vite`, `claude/cool-wright-sgeq3a`, `docs/304-glossary-adr`, `docs/handoff-2026-12-20`, `docs/handoff-2026-12-20-end`, `feat/304-launcher-store`, `feat/304-next-start`, `feat/304-rollback`, `feat/304-setup-launcher`, `feat/304-updater`, `feat/317-release-on-demand`, `feat/chrome-web-store-id`, `feat/edit-before-send`, `fix/304-future-foreign-marker`, `fix/304-prune-abandon`, `fix/304-selftest-nits`, `fix/399-ancestor-poll-debug`, `fix/batch2-186-77`, `fix/manifest-description-length`, `nit/410-unused-dirname`, `refactor/abandoned-check`, `test/399-subreaper-diagnostics`. `claude/github-issues-handoff-pn2p0r` carries this handoff; delete it when that session is done. `fix/123-nativehost-join-timeout` and `fix/123-socket-join-timeout` can go too, now that #423 and #426 are merged.
 
 ## Resume here (session of 2026-12-20, cloud session, end: #446, #447, #449 and #450 merged; setup moving to the launcher is #448, a draft waiting on the maintainer's Windows check)
 

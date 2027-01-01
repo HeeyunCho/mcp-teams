@@ -1,5 +1,5 @@
 // Copied from mcp-newoutlook test/system/launcher.test.ts (commit 91ddcfb), without get_version's
-// launcher field, rollback and the background update check (later slices of #304).
+// launcher field, rollback and the background update check (they have their own test files).
 // #304: launch.cjs (the built dist/launch.cjs) starts the version the store's `current` pointer
 // names, in its own process, and an AI app gets the server's answer to initialize with no network
 // on the way. Every home here is a temporary one with port 0 and nativeHost off.

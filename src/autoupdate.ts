@@ -1,10 +1,10 @@
 // When to update (#304, ADR 0002 decision 4). A server the launcher started asks npm for the latest release
-// after it has answered initialize (never before: startup never waits on the network), at most
+// after its good start (ADR 0002 decision 3; never before: startup never waits on the network), at most
 // every 12 h, and longer after failures. A newer release is installed and switched to in the
 // background and runs from the next start. How to install is updater.ts's job.
 //
 // Copied from mcp-newoutlook src/autoupdate.ts (commit 91ddcfb), with its fixes. Its updateStatus
-// also reports the next start and the bad versions: later slices of #304.
+// also reports the next start and the bad versions; here restartNeeded covers the next start.
 import { readFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { BUILD_DIR, type Config } from "./config.js";
@@ -129,7 +129,7 @@ function throttled(state: UpdateState, now: number): boolean {
 
 const writeState = (home: string, state: UpdateState) => atomicWriteAsync(stateFile(home), JSON.stringify(state));
 
-/** The first check waits this long after initialize, so it never competes with the session's first calls. */
+/** The first check waits this long after the good start, so it never competes with the session's first calls. */
 export const CHECK_DELAY_MS = 5_000;
 
 /**
@@ -139,7 +139,7 @@ export const CHECK_DELAY_MS = 5_000;
 const RECHECK_MS = 3_600_000;
 
 /**
- * Starts the background checks of a server that has answered initialize, unless updates are
+ * Starts the background checks of a server that has had its good start, unless updates are
  * off. The timers are unref'd: they never keep the process alive, and a check that is still
  * running when the session ends is cut off by abandonUpdate (an install only ever writes .tmp
  * folders until its final rename).
