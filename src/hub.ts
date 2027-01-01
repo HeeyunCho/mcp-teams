@@ -34,7 +34,7 @@ import WebSocket from "ws";
 import { DEFAULT_BRIDGE_OPTIONS, DRAIN_MAX_WAIT_MS, ExtensionBridge, MAX_MESSAGE_BYTES, NOT_SENT, clientHandshake, isNewer, proof, proofRole, socketTransport, type BridgeSocket } from "./bridge.js";
 import { storeHomeFor } from "./buildInfo.js";
 import { BUILD_DIR, CONFIG_DIR, RUNNING_BUILD, SERVER_VERSION, loadConfig } from "./config.js";
-import { nextStart } from "./launch.cjs";
+import { keepRunningFresh, nextStart } from "./launch.cjs";
 import { isTrustedOrigin, normalizeOrigin } from "./extension.js";
 import { errorFields, hubLog, trafficLogger } from "./hubLog.js";
 import { FrameDecoder, NativePort, hubSocketPath, msFromEnv, socketNeedsProof } from "./native.js";
@@ -97,6 +97,10 @@ if (!config.nativeHost) {
   process.exit(1);
 }
 const socketPath = hubSocketPath();
+/** The store this host was started from (launch.cjs hub, #304); undefined when it runs without the launcher. */
+const storeHome = storeHomeFor(process.env, RUNNING_BUILD.version, CONFIG_DIR);
+// The launcher wrote this host's running marker; a host can run for days (#432).
+if (storeHome) keepRunningFresh(storeHome, RUNNING_BUILD.version);
 
 // ------------------------------------------------------------------ the version switch
 
@@ -146,8 +150,7 @@ function requestOf(text: string): { id: string; method: string; deadline: number
 }
 
 function startSwitch() {
-  // Under the launcher (launch.cjs hub, #304) the host moves when the entry would start another version.
-  const storeHome = storeHomeFor(process.env, RUNNING_BUILD.version, CONFIG_DIR);
+  // Under the launcher the host moves when the entry would start another version.
   checker ??= versionSwitch({
     running: RUNNING_BUILD,
     dir: BUILD_DIR,
