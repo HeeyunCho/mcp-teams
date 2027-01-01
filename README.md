@@ -230,6 +230,8 @@ Every AI session starts its own mcp-teams server, and they share the one extensi
 
 A server that is already running keeps its code when the copy on disk changes (`git pull` and `npm run build`). It notices: `get_version` then shows `restartNeeded: true` with the build on disk, and every failed tool call ends with a line saying to reconnect it with `/mcp`, and to reload the extension if it changed too. It compares its version and build id with those in `dist/build.json` on disk. The build id is a hash of the server code (`dist/**/*.js`) and of the extension it ships (`extension/`, without the `pairing.json` that only the installed copy has). So a release that changes only the extension counts as a new build too, and a rebuild that changes nothing doesn't. The same files give the same build id on Windows and Linux.
 
+`updates` in `get_version` says whether this server installs new releases in the background (`on`), or why not. When an AI app still starts it through npx, `updatesHint` says to run `npx -y mcp-teams@latest setup` once and restart the AI apps.
+
 ## Configuration
 
 `~/.mcp-teams/config.json` is created on first run:
