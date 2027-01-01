@@ -55,8 +55,8 @@ The store's `current` file: `{format, version, previous}`, written by temp file 
 _Avoid_: symlink, latest
 
 **Health marker**:
-A small file under the home's `health/` folder that records how a start of a version went: `starting` and `running` per pid (the time and the **pid namespace** of the process that wrote it), `ok` and `bad` per version (a plain time). The launcher reads them to count failed starts and to keep a version in use from being pruned.
-_Avoid_: heartbeat (nothing refreshes a marker), pid file, status file
+A small file under the home's `health/` folder that records how a start of a version went: `starting` and `running` per pid (the time and the **pid namespace** of the process that wrote it; a running process refreshes its `running` marker every 10 minutes), `ok` and `bad` per version (a plain time). The launcher reads them to count failed starts and to keep a version in use from being pruned.
+_Avoid_: heartbeat (that is the bridge's ping), pid file, status file
 
 **Pid namespace**:
 What a pid means within: the platform plus the pid-namespace id, or the host name where there is none. Markers and the update lock carry it as `ns`; a pid is judged dead only when it was written in the same one, since WSL and Windows may share one home and a pid from the other means nothing here.
