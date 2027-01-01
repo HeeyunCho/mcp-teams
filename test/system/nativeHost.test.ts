@@ -419,7 +419,7 @@ describe("#123: the native host", { timeout: 30_000 }, () => {
     // connection cut, and the call in flight fails with "Browser extension disconnected" as if the
     // deadline had ended the relay (a session cut the same way fails with "hub restarted", and its
     // own watchdog with "hub stopped responding"). hub.log shows no line for such a cut. h.server()
-    // still runs at FAST, but as a peer its watchdog follows the hub's declared heartbeat (20 s).
+    // still runs at FAST (except its join timeout), but as a peer its watchdog follows the hub's declared heartbeat (20 s).
     const env = { ...REAL_HEARTBEAT, TEAMS_MCP_HUB_AUTH_TIMEOUT_MS: String(AUTH_MS) };
     await h.host({ env, browser: "Chrome", instance: "profile-1", handle: (r) => (r.method === "status" ? { teamsTabs: 0 } : { from: "chrome" }) });
     const edge = await h.host({ env, browser: "Edge", instance: "profile-2", handle: (r) => (r.method === "status" ? { teamsTabs: 1, sessions: [{ sessionCaptured: true }] } : { from: "edge" }) });
