@@ -341,6 +341,11 @@ describe("#304: updateStatus (get_version)", () => {
       expect(hint({}, inNpxCache)).toContain(`\`node\` with the argument \`${join(home, LAUNCHER_FILE)}\``);
     });
 
+    it("sends nobody to a launcher that setup didn't install, and leaves no app with two entries", () => {
+      expect(hint({}, inNpxCache)).toMatch(/If setup finished without an error and this hint is still there/);
+      expect(hint({}, inNpxCache)).toMatch(/remove it if setup added a `teams` entry/);
+    });
+
     it("says that setup needs npm when this server's Node has none", () => {
       expect(hint({}, inNpxCache, config(), null)).toMatch(/needs a Node\.js that comes with npm/);
       expect(hint({}, inNpxCache)).not.toMatch(/comes with npm/);

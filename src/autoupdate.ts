@@ -165,7 +165,7 @@ const NOT_LAUNCHED = "not started by the launcher";
 /** Setup moves the `teams` entry of the apps it knows; any other entry has to be changed by hand. */
 const runSetup = (home: string, npmCli: string | null) =>
   "An AI app started this server through npx, so it doesn't update itself in the background. Run `npx -y mcp-teams@latest setup` once in a terminal, then restart the AI apps (in Claude Code: /mcp). " +
-  `If this hint is still there afterwards, setup doesn't manage that app's entry: change it by hand to the command \`node\` with the argument \`${join(home, LAUNCHER_FILE)}\`.` +
+  `If setup finished without an error and this hint is still there, setup didn't change the app's npx entry: remove it if setup added a \`teams\` entry to that app, else change it by hand to the command \`node\` with the argument \`${join(home, LAUNCHER_FILE)}\`.` +
   (npmCli ? "" : " Setup needs a Node.js that comes with npm, and the one running this server doesn't seem to.");
 
 /**
