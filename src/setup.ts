@@ -55,9 +55,9 @@ const powershellNote = (line: string) => (line.startsWith("& ") ? " (PowerShell;
 export const NPX_COMMAND: ServerCommand = { command: "npx", args: ["-y", "mcp-teams@latest"] };
 
 /**
- * How AI apps start this server. Installed from npm (`npx -y mcp-teams@latest setup`, or a
- * global install): through npx, so every start gets the latest release. A clone (a
- * developer copy): this Node and this copy.
+ * How AI apps start this server without the store. Installed from npm (`npx -y mcp-teams@latest
+ * setup`, or a global install): through npx; setup registers the launcher instead once the store is
+ * ready (prepareStore, #304). A clone (a developer copy): this Node and this copy.
  */
 export const serverCommand = (script = SERVER_SCRIPT): ServerCommand =>
   script.includes(`${sep}node_modules${sep}`) ? NPX_COMMAND : { command: process.execPath, args: [script] };

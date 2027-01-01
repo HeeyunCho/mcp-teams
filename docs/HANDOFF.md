@@ -2,7 +2,7 @@
 
 ## Resume here (session of 2026-12-31, cloud session: #448 merged and 0.5.0 released; `ws` updated; setup finds a Microsoft Store Claude Desktop; a cloud environment for this repo)
 
-This section supersedes the 2026-12-20 section below where they differ; that section has the details on #448, #423 and #426. **`main` = `0e1e74a` (`chore(release): v0.5.0`) plus this handoff and the fix for #432. Everything else on `main` is released.**
+This section supersedes the 2026-12-20 section below where they differ; that section has the details on #448, #423 and #426. **`main` = `0e1e74a` (`chore(release): v0.5.0`) plus this handoff, the fix for #432 and the setup hint. Everything else on `main` is released.**
 
 **0.5.0 is on npm as `latest`** (released on 2026-12-31 at the maintainer's request, `level=minor`, [run 53056269393](https://github.com/HeeyunCho/mcp-teams/actions/runs/53056269393)). It has the versioned launcher (#304: #409, #410, #446, #447, #450), setup moving the AI apps and the native host to it (#448), the Microsoft Store lookup (#454) and `ws` 8.23.4 (#453). The extension didn't change, so there is nothing new for the Chrome Web Store.
 
@@ -19,12 +19,9 @@ On the PC whose live install is the checkout `C:\Orca_Project\mcp-teams`, this m
 
 **#432 is fixed on `main`, not released:** a server started by the launcher and the native host now refresh their `running` health marker every 10 minutes (`keepRunningFresh` in `src/launch.cts`). It matters only where two pid namespaces share one home (WSL and Windows), and it was not checked on such a PC. It can wait for the next release. No other issue is `ready-for-agent`.
 
-**To decide: two parts of ADR 0002 decision 8 are not built** (found by reading the code; no issue tracks them):
+**The setup hint is on `main`, not released** (ADR 0002 decision 8, asked for by the maintainer on 2027-01-01): `get_version` adds `updatesHint` when an app still starts the server through npx, and says to run setup. A clone or a global install started by something else gets none. Such a server now also says "not started by the launcher" where it said "npm not found".
 
-- A server started through npx doesn't fill the store in the background (`updatesDisabled` in `src/autoupdate.ts` stops it).
-- `get_version` doesn't tell such a server to run setup.
-
-The maintainer chooses: build them under #304, or drop them from the ADR. #304 stays open until then; its acceptance list isn't ticked yet.
+**To decide: one part of ADR 0002 decision 8 is not built** (no issue tracks it): a server started through npx doesn't fill the store in the background for a later setup (`updatesDisabled` in `src/autoupdate.ts` stops it). Recommended: drop it from the ADR, because running setup once makes it unnecessary. #304 stays open until the maintainer decides; its acceptance list isn't ticked yet.
 
 **Worth knowing:**
 
@@ -160,7 +157,7 @@ Issue **#432** (`needs-triage`) tracks the accepted 24 h foreign-marker limit. T
   - [ ] Spec: on macOS the pid namespace is `darwin:<hostname>`, so a changed host name can make a live marker look foreign; after 24 h it counts as gone and `prune` can remove its version. The ADR's accepted limit covers foreign processes over 24 h but does not say the maintainer's own platform can trigger it.
   - [ ] Scope beyond #304: the lock and marker namespace work and the abandon machinery (the ADR now covers them). The selftest never runs `launch.cjs` or the `server/discover` path. `prune` returns nothing when `previous` is null. Nothing starts `launch.cjs` until slice 5, so this slice is inert. The README config table lacks `autoUpdate` and `TEAMS_MCP_NO_UPDATE`.
   - [ ] Nits: `GLOSSARY.md` lacks pointer, health marker, pid namespace, selftest, prune, abandon; ADR 0002 decision 3 cites `src/launch.cts` line numbers that will rot (cite function names); `abandonedCheck()` throws, so the name misleads (`throwIfAbandoned`); the retry loops of `atomicWrite` / `atomicWriteAsync` and `switchTo` / `switchToAsync` are duplicated (a documented copy from mcp-newoutlook `91ddcfb`); the good-start tracking in `src/index.ts` (about 70 lines of module-level flags and monkey-patching of `transport.send` / `start`) is hard to test; the `START_PPID_ENV` re-export in `src/lifecycle.ts` is a middle man; the "Accepted (#304): fs.rm has no abort signal" comment (`src/updater.ts:458`) sits above `removeTree`, but it also describes what `stageVersion` does about it.
-- [ ] Nits: the selftest never runs the new `launch.cjs`; an abandoned install can leave a `.tmp` for an older version that nothing removes; `get_version` may say "npm not found" to npx users; `prune` rebuilds the health layout that `launch.cts` owns; `docs/testing.md` is slightly incomplete; `test/helpers/fakeNpm.ts` `lingerMs` grandchild has no `windowsHide` and can poll forever; the one-test-per-file isolation relies on vitest file isolation; `autoupdate.ts:95` fires only for an injected `switchTo` (harmless).
+- [ ] Nits: the selftest never runs the new `launch.cjs`; an abandoned install can leave a `.tmp` for an older version that nothing removes; `prune` rebuilds the health layout that `launch.cts` owns; `docs/testing.md` is slightly incomplete; `test/helpers/fakeNpm.ts` `lingerMs` grandchild has no `windowsHide` and can poll forever; the one-test-per-file isolation relies on vitest file isolation; `autoupdate.ts:95` fires only for an injected `switchTo` (harmless).
 
 **#304 left:** rollback; one "what would my entry start now" function; setup moving the apps and the host to `launch.cjs` (the `feat!:`, 0.5.0).
 

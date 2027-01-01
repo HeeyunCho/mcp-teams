@@ -4,7 +4,7 @@
 // at most every 12 h (longer after failures), and installs and switches to a newer release in
 // the background. Failures are silent: stderr and update/state.json, never stdout (the MCP channel).
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Config } from "../../src/config.js";
 import { CHECK_DELAY_MS, checkForUpdate, nextCheckAfter, optedOut, scheduleUpdateCheck, updatesDisabled, updateStatus } from "../../src/autoupdate.js";
@@ -31,6 +31,8 @@ describe("#304: updatesDisabled", () => {
     expect(updatesDisabled(launched, config(false), "npm-cli.js")).toBe("config autoUpdate=false");
     expect(updatesDisabled(launched, config(), null)).toBe("npm not found");
     expect(updatesDisabled({}, config(), "npm-cli.js")).toBe("not started by the launcher");
+    // Without the launcher, npm makes no difference: that it is missing isn't the reason.
+    expect(updatesDisabled({}, config(), null)).toBe("not started by the launcher");
   });
 
   it("optedOut names only the user's own opt-out, whoever started the server (an npx server seeds the store by it)", () => {
@@ -319,6 +321,56 @@ describe("#304: updateStatus (get_version)", () => {
     expect(updateStatus(home, launched, config(false), "npm-cli.js")).toEqual({ updates: "config autoUpdate=false" });
     expect(updateStatus(home, launched, config(), null)).toEqual({ updates: "npm not found" });
     expect(updateStatus(home, {}, config(), "npm-cli.js")).toEqual({ updates: "not started by the launcher" });
+  });
+
+  describe("updatesHint: a server npx started is told to run setup (ADR 0002 decision 8)", () => {
+    const dist = (...parts: string[]) => [sep + "x", ...parts, "mcp-teams", "dist", ""].join(sep);
+    const inNpxCache = dist(".npm", "_npx", "0123abcd", "node_modules");
+    const globalInstall = dist("lib", "node_modules");
+    const clone = dist("src");
+    const hint = (env: NodeJS.ProcessEnv, dir: string, c = config(), npmCli: string | null = "npm-cli.js") => updateStatus(home, env, c, npmCli, dir).updatesHint;
+
+    it("says what to run, and that the apps must be restarted", () => {
+      expect(updateStatus(home, {}, config(), "npm-cli.js", inNpxCache)).toEqual({
+        updates: "not started by the launcher",
+        updatesHint: expect.stringMatching(/`npx -y mcp-teams@latest setup` once.*restart/),
+      });
+    });
+
+    it("names the launcher, for an app or an entry that setup doesn't change", () => {
+      expect(hint({}, inNpxCache)).toContain(`\`node\` with the argument \`${join(home, LAUNCHER_FILE)}\``);
+    });
+
+    it("sends nobody to a launcher that setup didn't install, and leaves no app with two entries", () => {
+      expect(hint({}, inNpxCache)).toMatch(/If setup finished without an error and this hint is still there/);
+      expect(hint({}, inNpxCache)).toMatch(/remove it if setup added a `teams` entry/);
+    });
+
+    it("says that setup needs npm when this server's Node has none", () => {
+      expect(hint({}, inNpxCache, config(), null)).toMatch(/needs a Node\.js that comes with npm/);
+      expect(hint({}, inNpxCache)).not.toMatch(/comes with npm/);
+    });
+
+    it("also when npx runs a copy outside its cache (a global install of the same version)", () => {
+      expect(hint({ npm_command: "exec" }, globalInstall)).toBeDefined();
+    });
+
+    it("not for a global install something else started: setup may not reach what starts it", () => {
+      expect(hint({}, globalInstall)).toBeUndefined();
+      expect(hint({ npm_command: "run-script" }, globalInstall)).toBeUndefined();
+    });
+
+    it("not for a clone, also in an app that itself was started through npx (decision 9)", () => {
+      expect(hint({}, clone)).toBeUndefined();
+      expect(hint({ npm_command: "exec" }, clone)).toBeUndefined();
+    });
+
+    it("not under the launcher, and not for a user who turned updates off", () => {
+      expect(hint({ ...launched, npm_command: "exec" }, inNpxCache)).toBeUndefined();
+      expect(hint({ ...launched, npm_command: "exec" }, inNpxCache, config(), null)).toBeUndefined();
+      expect(hint({}, inNpxCache, config(false))).toBeUndefined();
+      expect(hint({ TEAMS_MCP_NO_UPDATE: "1" }, inNpxCache)).toBeUndefined();
+    });
   });
 });
 

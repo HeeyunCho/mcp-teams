@@ -6,9 +6,9 @@
 // Copied from mcp-newoutlook src/autoupdate.ts (commit 91ddcfb), with its fixes. Its updateStatus
 // also reports the next start and the bad versions: later slices of #304.
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import type { Config } from "./config.js";
-import { compareVersions, isBad, isValidVersion, readPointer } from "./launch.cjs";
+import { join, sep } from "node:path";
+import { BUILD_DIR, type Config } from "./config.js";
+import { compareVersions, isBad, isValidVersion, LAUNCHER_FILE, readPointer } from "./launch.cjs";
 import { acquireLock, atomicWriteAsync, findNpmCli, installVersion, latestVersion, prune, releaseOnAbandon, switchToAsync, updateAbandoned } from "./updater.js";
 
 /** How often the registry is asked, when the last check went well. */
@@ -161,10 +161,37 @@ export function scheduleUpdateCheck(
   next(CHECK_DELAY_MS);
 }
 
-/** What get_version shows: whether this server updates itself or why not, and why the last check failed. */
-export function updateStatus(home: string, env: NodeJS.ProcessEnv, config: UpdateConfig, npmCli: string | null = findNpmCli()): { updates: string; lastUpdateError?: string } {
+const NOT_LAUNCHED = "not started by the launcher";
+/** Setup moves the `teams` entry of the apps it knows; any other entry has to be changed by hand. */
+const runSetup = (home: string, npmCli: string | null) =>
+  "An AI app started this server through npx, so it doesn't update itself in the background. Run `npx -y mcp-teams@latest setup` once in a terminal, then restart the AI apps (in Claude Code: /mcp). " +
+  `If setup finished without an error and this hint is still there, setup didn't change the app's npx entry: remove it if setup added a \`teams\` entry to that app, else change it by hand to the command \`node\` with the argument \`${join(home, LAUNCHER_FILE)}\`.` +
+  (npmCli ? "" : " Setup needs a Node.js that comes with npm, and the one running this server doesn't seem to.");
+
+/**
+ * Whether npx started this server, whose code is in the folder dist: from npx's own cache, or (npm
+ * sets npm_command=exec) from an installed copy it found. The variable alone doesn't say so: an AI
+ * app that was itself started through npx hands it on, also to a clone's server. (A global install
+ * started by such an app does count as npx's: rare, and setup is still good advice there.)
+ */
+const startedByNpx = (env: NodeJS.ProcessEnv, dist: string) =>
+  dist.includes(`${sep}node_modules${sep}`) && (dist.includes(`${sep}_npx${sep}`) || env.npm_command === "exec");
+
+/**
+ * What get_version shows: whether this server updates itself or why not, and why the last check failed.
+ * updatesHint: an app that still starts it through npx is moved to the launcher by setup (ADR 0002
+ * decision 8). Not for a clone (decision 9), nor for a global install that something else starts,
+ * which setup may not reach.
+ */
+export function updateStatus(
+  home: string,
+  env: NodeJS.ProcessEnv,
+  config: UpdateConfig,
+  npmCli: string | null = findNpmCli(),
+  dist: string = BUILD_DIR,
+): { updates: string; updatesHint?: string; lastUpdateError?: string } {
   const off = updatesDisabled(env, config, npmCli);
-  if (off) return { updates: off };
+  if (off) return { updates: off, ...(off === NOT_LAUNCHED && startedByNpx(env, dist) ? { updatesHint: runSetup(home, npmCli) } : {}) };
   const { lastError } = readState(home);
   return { updates: "on", ...(lastError ? { lastUpdateError: lastError } : {}) };
 }
@@ -173,9 +200,9 @@ export function updateStatus(home: string, env: NodeJS.ProcessEnv, config: Updat
 export function updatesDisabled(env: NodeJS.ProcessEnv, config: UpdateConfig, npmCli: string | null): string | null {
   const off = optedOut(env, config);
   if (off) return off;
-  if (!npmCli) return "npm not found";
   // npx and a clone update themselves (npx) or never (a clone): only the store is ours.
-  if (!env.TEAMS_MCP_LAUNCHED) return "not started by the launcher";
+  if (!env.TEAMS_MCP_LAUNCHED) return NOT_LAUNCHED;
+  if (!npmCli) return "npm not found";
   return null;
 }
 

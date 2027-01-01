@@ -12,6 +12,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { afterEach, describe, expect, it } from "vitest";
 import { SIDELOADED_ORIGIN } from "../../src/extension.js";
 import { LAUNCHER_FILE, LAUNCHER_FORMAT, packageDir, writePointer } from "../../src/launch.cjs";
+import { readVersion } from "../helpers/getVersion.js";
 import { judgeLauncherCost } from "../helpers/launcherCost.js";
 import { DEAD_PID, fakeVersion, TEAMS_MCP_LAUNCH_BUDGET_MS, makeStore, removeTempDirs, seedRealVersion, tempDir } from "../helpers/launcherStore.js";
 import { requireBuild } from "../helpers/requireBuild.js";
@@ -412,6 +413,26 @@ describe("#304: health through the launcher", { timeout: 90_000 }, () => {
     writeFileSync(join(home, "config.json"), JSON.stringify({ token: "tok", port: 0 })); // the host is on
     children.push(spawn(process.execPath, [LAUNCH, "hub", `${SIDELOADED_ORIGIN}/`], { env, stdio: ["pipe", "ignore", "ignore"] }));
     await refreshed(home, v);
+  });
+
+  it("#304: get_version tells a server in npx's cache to run setup, and not one in a clone", async () => {
+    const home = makeStore();
+    // A copy of the build where npx keeps it: a link would resolve to this checkout.
+    const dir = join(tempDir("mcp-teams-npx-"), "_npx", "0123abcd", "node_modules", "mcp-teams");
+    for (const entry of ["package.json", "dist", "extension", "skills"]) cpSync(entry, join(dir, entry), { recursive: true });
+    const modules = join(dir, "node_modules");
+    symlinkSync(resolve("node_modules"), modules, "junction");
+    const { TEAMS_MCP_NO_UPDATE: _, ...env } = serverEnv(home); // without the opt-out, which hides the hint; without the launcher nothing asks npm
+    const version = async (script: string) => readVersion(await connect(script, env));
+    try {
+      expect(await version(join(dir, "dist", "index.js"))).toMatchObject({ updates: "not started by the launcher", updatesHint: expect.stringContaining("npx -y mcp-teams@latest setup") });
+      expect(await version("dist/index.js")).not.toHaveProperty("updatesHint");
+    } finally {
+      for (const c of clients.splice(0)) await c.close().catch(() => {});
+      // The link itself, never what it points to.
+      if (process.platform === "win32") rmdirSync(modules);
+      else unlinkSync(modules);
+    }
   });
 
   it("#304: a clone's server, started directly, writes nothing into the store (ADR 0002 decision 9)", async () => {
