@@ -10,6 +10,7 @@ import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { afterEach, describe, expect, it } from "vitest";
+import { SIDELOADED_ORIGIN } from "../../src/extension.js";
 import { LAUNCHER_FILE, LAUNCHER_FORMAT, packageDir, writePointer } from "../../src/launch.cjs";
 import { judgeLauncherCost } from "../helpers/launcherCost.js";
 import { DEAD_PID, fakeVersion, TEAMS_MCP_LAUNCH_BUDGET_MS, makeStore, removeTempDirs, seedRealVersion, tempDir } from "../helpers/launcherStore.js";
@@ -378,6 +379,39 @@ describe("#304: health through the launcher", { timeout: 90_000 }, () => {
     expect(readdirSync(health(home, "running", "0.26.1"))).toHaveLength(1);
     expect(launch(home, []).code).toBe(0);
     expect(readdirSync(health(home, "starting", "0.26.1"))).toHaveLength(1);
+  });
+
+  // The timers are wired in the server and in the host; what a refresh does is in test/unit/launch.test.ts.
+  /** Waits for the running marker of v, dates it back to 1970, and waits for the process to refresh it. */
+  const refreshed = async (home: string, v: string) => {
+    const dir = health(home, "running", v);
+    await until(() => existsSync(dir) && readdirSync(dir).length === 1, SLOW_START_MS, "the running marker");
+    const file = join(dir, readdirSync(dir)[0]);
+    const ns = readFileSync(file, "utf8").replace(/^\S+ /, "");
+    const time = () => Number(readFileSync(file, "utf8").split(" ")[0]);
+    for (let round = 0; round < 2; round++) {
+      writeFileSync(file, `1 ${ns}`);
+      await until(() => time() > 1, SLOW_START_MS, `refresh ${round + 1}`);
+    }
+  };
+  const REFRESH = { TEAMS_MCP_MARKER_REFRESH_MS: "100" };
+
+  it("#432: a server started through the launcher keeps its running marker fresh", async () => {
+    const home = makeStore();
+    const v = seedRealVersion(home);
+    point(home, v);
+    await connect(LAUNCH, { ...serverEnv(home), ...REFRESH });
+    await refreshed(home, v);
+  });
+
+  it("#432: the native host started through the launcher keeps its running marker fresh", async () => {
+    const home = makeStore();
+    const v = seedRealVersion(home);
+    point(home, v);
+    const env = { ...serverEnv(home), ...REFRESH };
+    writeFileSync(join(home, "config.json"), JSON.stringify({ token: "tok", port: 0 })); // the host is on
+    children.push(spawn(process.execPath, [LAUNCH, "hub", `${SIDELOADED_ORIGIN}/`], { env, stdio: ["pipe", "ignore", "ignore"] }));
+    await refreshed(home, v);
   });
 
   it("#304: a clone's server, started directly, writes nothing into the store (ADR 0002 decision 9)", async () => {
