@@ -4,8 +4,8 @@
 // folder (ADR 0002 decision 7). When to update is autoupdate.ts's job; this file only knows how.
 //
 // Copied from mcp-newoutlook src/updater.ts (commit 91ddcfb), with its fixes. The selftest speaks
-// MCP itself: the SDK's client is not a dependency of the published package. seedFromRunningCopy
-// comes with setup, a later slice of #304.
+// MCP itself: the SDK's client is not a dependency of the published package. Outlook's
+// seedFromRunningCopy is left out: setup fills the store through npm (ADR 0002 decision 8).
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync } from "node:fs";
 import { readFile, rename as renameAsync, rm, unlink, writeFile } from "node:fs/promises";

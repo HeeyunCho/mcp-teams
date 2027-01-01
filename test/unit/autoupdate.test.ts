@@ -35,7 +35,7 @@ describe("#304: updatesDisabled", () => {
     expect(updatesDisabled({}, config(), null)).toBe("not started by the launcher");
   });
 
-  it("optedOut names only the user's own opt-out, whoever started the server (an npx server seeds the store by it)", () => {
+  it("optedOut names only the user's own opt-out, whoever started the server", () => {
     expect(optedOut({ TEAMS_MCP_NO_UPDATE: "1" }, config())).toBe("TEAMS_MCP_NO_UPDATE");
     expect(optedOut({}, config(false))).toBe("config autoUpdate=false");
     expect(optedOut({ TEAMS_MCP_NO_UPDATE: "0" }, config())).toBeNull();

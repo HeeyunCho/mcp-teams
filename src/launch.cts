@@ -492,8 +492,8 @@ export function chooseVersion(home: string): (Resolved & { setAside: string[] })
 
 /**
  * What this home's entry would start now (ADR 0002 decision 6), without writing anything; null when
- * nothing is installed. The one answer behind get_version's restartNeeded, the tool-error hint and,
- * with a later slice, the native host's version switch.
+ * nothing is installed. The one answer behind get_version's restartNeeded, the tool-error hint and
+ * the native host's version switch.
  */
 export function nextStart(home: string): string | null {
   return chooseVersion(home)?.version ?? null;

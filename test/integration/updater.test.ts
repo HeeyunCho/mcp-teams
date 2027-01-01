@@ -1,5 +1,5 @@
 // Copied from mcp-newoutlook test/integration/updater.test.ts (commit 91ddcfb), without
-// seedFromRunningCopy (setup's part of #304). The installer against a fake npm: installVersion runs
+// seedFromRunningCopy (left out: setup fills the store through npm). The installer against a fake npm: installVersion runs
 // npm-cli.js with this Node into versions/<v>.tmp, checks what it got, and only then renames it into
 // place. Nothing here reaches the registry: the fake npm writes a fake package and records how it
 // was started.
