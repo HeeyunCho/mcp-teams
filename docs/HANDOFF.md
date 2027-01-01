@@ -1,39 +1,48 @@
-# Handoff: mcp-teams, updated 2026-12-31 (last release 0.4.0; next 0.5.0)
+# Handoff: mcp-teams, updated 2027-01-01 (last release 0.5.0, extension 1.10.3)
 
-## Resume here (session of 2026-12-31, cloud session: state rechecked; `ws` updated in #453; setup finds a Microsoft Store Claude Desktop; a cloud environment for this repo)
+## Resume here (session of 2026-12-31, cloud session: #448 merged and 0.5.0 released; `ws` updated; setup finds a Microsoft Store Claude Desktop; a cloud environment for this repo)
 
-This section supersedes the 2026-12-20 section below where they differ; that section has the details on #448, #423 and #426. **Merged on 2026-12-31: #452 (this handoff), #453 (`ws`) and the Store lookup below. Nothing is released since 0.4.0 (extension 1.10.3).**
+This section supersedes the 2026-12-20 section below where they differ; that section has the details on #448, #423 and #426. **`main` = `0e1e74a` (`chore(release): v0.5.0`) plus this handoff. Everything on `main` is released.**
 
-**Next step: the maintainer's Windows check for #448** (steps in the PR description). After it: merge #448, then release 0.5.0 (ask first), then #432. Three things the PR description doesn't say (from reading the steps, not run on Windows):
+**0.5.0 is on npm as `latest`** (released on 2026-12-31 at the maintainer's request, `level=minor`, [run 53056269393](https://github.com/HeeyunCho/mcp-teams/actions/runs/53056269393)). It has the versioned launcher (#304: #409, #410, #446, #447, #450), setup moving the AI apps and the native host to it (#448), the Microsoft Store lookup (#454) and `ws` 8.23.4 (#453). The extension didn't change, so there is nothing new for the Chrome Web Store.
 
-- Run step 1 in a separate clone or worktree, not in `C:\Orca_Project\mcp-teams`. That folder is the live install, and a build there puts the live server on the draft branch.
-- Step 4 points npm at the local registry for the whole PowerShell window. Before the go-back command, run `Remove-Item Env:npm_config_registry` or open a new window.
-- Step 6 deletes the installed versions while the apps already point at `launch.cjs`. Don't stop there: run a setup that succeeds before using Teams again.
+- **Checked after the release, on Linux with an empty temporary home:** `npx -y mcp-teams@latest setup --yes` installed 0.5.0 into the store and registered `node <home>/.mcp-teams/launch.cjs` in Claude Desktop, Claude Code and Cursor; `launch.cjs version` printed 0.5.0. No browser there, so the extension and the native host were not part of it.
+- **The maintainer's Windows check of #448 passed** (reported on 2026-12-31, before the merge, with a local 0.4.0 build as its steps say). The report doesn't say whether that PC has a Microsoft Store Claude Desktop, so count that lookup as not confirmed on a real Store install.
 
-**Decide before 0.5.0: two parts of ADR 0002 decision 8 are in neither `main` nor #448** (found by reading the code at `26d98bc`; no issue tracks them):
+**Next step, for the maintainer: move each PC to 0.5.0, once.**
+
+1. Open a new terminal. On the PC that ran #448's check, `npm config get registry` must print `https://registry.npmjs.org/`, not the local test registry.
+2. `npx -y mcp-teams@latest setup`, then restart the AI apps (in Claude Code: `/mcp`).
+3. `get_version` must show 0.5.0 and `restartNeeded: false`. From then on, servers started by the launcher install new versions by themselves.
+
+**Next step, for an agent: #432** (`ready-for-agent`; the heartbeat for foreign health markers, planned for after 0.5.0).
+
+**To decide: two parts of ADR 0002 decision 8 are not built** (found by reading the code; no issue tracks them):
 
 - A server started through npx doesn't fill the store in the background (`updatesDisabled` in `src/autoupdate.ts` stops it).
 - `get_version` doesn't tell such a server to run setup.
 
-The maintainer chooses: build them before 0.5.0, build them later under #304, or drop them from the ADR.
+The maintainer chooses: build them under #304, or drop them from the ADR. #304 stays open until then; its acceptance list isn't ticked yet.
 
-**A third part is done:** setup now finds the Microsoft Store (MSIX) Claude Desktop (`storeClaudeDir` in `src/clients.ts`), in its package or in the newer `Claude-Data` folder, and lists it as "Claude Desktop (Store)" next to the one in `%APPDATA%`. When the Store app has no config of its own and `%APPDATA%\Claude` has one, setup changes only that one: Windows lets the Store app read it, and a new file in the package would hide the user's other servers (from Microsoft's MSIX documentation). mcp-newoutlook 0.39.2 still creates that file. Not checked on a real Store install. #448's branch doesn't have it: merge `main` into #448 before its Windows check, or the MSIX part of step 5 fails on a Store install.
+**Worth knowing:**
 
-- **Checked on 2026-12-31, before #453** (Linux, Node 22 only, the suite split into two parallel shards):
-  - `main`: typecheck clean, 135 files, 1797 passed, 10 skipped.
-  - #448 (`26d98bc`) merged locally with `main`: no conflict, typecheck clean, 136 files, 1815 passed, 10 skipped. The merge was a trial and wasn't pushed.
-  - #448, #423 (`2af1acc`) and #426 (`54bbc46`) are still drafts, with every CI job green and no conflict with `main`.
-- **Open issues:**
-  - `ready-for-agent`: #432 only (the heartbeat, after 0.5.0).
-  - `ready-for-human`: #384, #173, #123, #122, #111, #103, #96, #25.
-  - No triage label: #304 (the launcher; what is left is #448, the two parts above and the release).
-- **`ws` is at 8.23.4 in the lockfile** (#453, merged on 2026-12-31, not released); it had four high denial-of-service advisories. `npm audit` is clean.
-- **Cloud environment `mcp-teams`** (the maintainer's personal one, created 2026-12-31): it runs `npm ci` in the checkout when a new container is built, and its network allows package registries and MCP servers, with no extra hosts or keys. Pick it in the environment menu when starting a cloud session for this repo. No session has started on it yet. A cloud session can't check live Teams: that needs the extension in the maintainer's signed-in browser.
+- **Microsoft Store Claude Desktop** (`storeClaudeDir` in `src/clients.ts`): setup looks in its package and in the newer `Claude-Data` folder, and lists it as "Claude Desktop (Store)" next to the one in `%APPDATA%`. When the Store app has no config of its own and `%APPDATA%\Claude` has one, setup changes only that one: Windows lets the Store app read it, and a new file in the package would hide the user's other servers (from Microsoft's MSIX documentation). mcp-newoutlook 0.39.2 still creates that file; that needs a fix in its own repo.
+- **npm shows a new version a few minutes after a green release run.** For 0.5.0 it took about three minutes until `latest` moved. Until then `npx mcp-teams@latest` still runs the old version.
+- **A flaky test:** "a program on the TCP port that never welcomes…" in `test/integration/workerNative.test.ts` failed once on Node 24, with six test processes on four cores ("never happened: the first connection"), and passed in every other run. Its `settle` helper counts event-loop turns, not time. Not fixed, no issue filed.
+- **Cloud environment `mcp-teams`** (the maintainer's personal one, created 2026-12-31): it runs `npm ci` in the checkout when a new container is built, and its network allows package registries and MCP servers, with no extra hosts or keys. Pick it in the environment menu when starting a cloud session for this repo. This session didn't run on it. A cloud session can't check live Teams: that needs the extension in the maintainer's signed-in browser.
 - **A cloud checkout can be shallow.** Git then says a merged branch isn't in `main` (here it listed 1019 commits as missing). Run `git fetch --unshallow origin` before comparing or merging branches.
 - **In a cloud session `gh issue` and `gh pr` fail** (no GraphQL). Use `gh api`, for example `gh api 'repos/HeeyunCho/mcp-teams/issues?state=open&per_page=100'` (it lists PRs too). `closingIssuesReferences` isn't available that way, so check PR bodies and commit messages for closing keywords by hand.
-- **Left for the maintainer:**
-  - the Windows checks for #448 and #123, the 0.5.0 release, the merges of #423 and #426, the Chrome Web Store review;
-  - deleting merged branches by hand. This list replaces the one below; each has a merged PR and no commit that `main` lacks (checked 2026-12-31): `chore/dependabot-16-vite`, `claude/cool-wright-sgeq3a`, `docs/304-glossary-adr`, `docs/handoff-2026-12-20`, `docs/handoff-2026-12-20-end`, `feat/304-launcher-store`, `feat/304-next-start`, `feat/304-rollback`, `feat/304-updater`, `feat/317-release-on-demand`, `feat/chrome-web-store-id`, `feat/edit-before-send`, `fix/304-future-foreign-marker`, `fix/304-prune-abandon`, `fix/304-selftest-nits`, `fix/399-ancestor-poll-debug`, `fix/batch2-186-77`, `fix/manifest-description-length`, `nit/410-unused-dirname`, `refactor/abandoned-check`, `test/399-subreaper-diagnostics`. `claude/github-issues-handoff-pn2p0r` (#299) carries this handoff; it had several PRs; delete it when that session is done. Keep the three draft branches: `feat/304-setup-launcher`, `fix/123-nativehost-join-timeout`, `fix/123-socket-join-timeout`.
+- **Merging:** on 2026-12-31 the maintainer allowed merging PRs after a full local test run. The agent used that only for its own PRs, with GitHub's required check green too, and asked first for #448 and for the release.
+
+**Open:**
+
+- **Issues:** `ready-for-agent`: #432. `ready-for-human`: #384, #173, #123, #122, #111, #103, #96, #25. No triage label: #304. #111 and #96 are the failures the launcher was built to end (#304's text says so): once every PC is on 0.5.0, check whether they can be closed.
+- **Draft PRs:** #423 (`2af1acc`) and #426 (`54bbc46`), tests only. Both still merge with `main` without a conflict; they wait on the maintainer.
+
+**Left for the maintainer:**
+
+- the move to 0.5.0 and the decision above, the Windows check for #123, the merges of #423 and #426, the Chrome Web Store review;
+- deleting merged branches by hand. This list replaces the ones below; none has a commit that `main` lacks (checked 2027-01-01): `chore/dependabot-16-vite`, `claude/cool-wright-sgeq3a`, `docs/304-glossary-adr`, `docs/handoff-2026-12-20`, `docs/handoff-2026-12-20-end`, `feat/304-launcher-store`, `feat/304-next-start`, `feat/304-rollback`, `feat/304-setup-launcher`, `feat/304-updater`, `feat/317-release-on-demand`, `feat/chrome-web-store-id`, `feat/edit-before-send`, `fix/304-future-foreign-marker`, `fix/304-prune-abandon`, `fix/304-selftest-nits`, `fix/399-ancestor-poll-debug`, `fix/batch2-186-77`, `fix/manifest-description-length`, `nit/410-unused-dirname`, `refactor/abandoned-check`, `test/399-subreaper-diagnostics`. `claude/github-issues-handoff-pn2p0r` carries this handoff; delete it when that session is done. Keep the two draft branches: `fix/123-nativehost-join-timeout`, `fix/123-socket-join-timeout`.
 
 ## Resume here (session of 2026-12-20, cloud session, end: #446, #447, #449 and #450 merged; setup moving to the launcher is #448, a draft waiting on the maintainer's Windows check)
 
