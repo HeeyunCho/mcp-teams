@@ -264,7 +264,8 @@ export function recordOk(
 
 /**
  * Notes that this process runs version v, without a start to judge: the native host, which never
- * records a good start. It keeps prune away from v while the host runs.
+ * records a good start. It keeps prune away from v while the host runs. keepRunningFresh writes the
+ * marker again with it, for the host and for a server past its good start.
  */
 export function recordRunning(home: string, v: string, pid: number = process.pid): void {
   const dir = join(healthDir(home, "running"), v);

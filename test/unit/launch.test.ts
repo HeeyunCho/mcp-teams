@@ -454,9 +454,14 @@ describe("#304: health markers", () => {
       expect(readFileSync(file, "utf8")).toBe(before);
     });
 
-    it("writes nothing once its version or the whole store is removed", () => {
+    it("writes nothing once its version is pruned, or the whole store is removed", () => {
       fakeVersion(home, "0.27.0");
       keep("0.27.0");
+      // As prune does: the version goes, and its health with it.
+      rmSync(join(home, "versions", "0.27.0"), { recursive: true });
+      rmSync(join(home, "health", "running", "0.27.0"), { recursive: true });
+      vi.advanceTimersByTime(MARKER_REFRESH_MS);
+      expect(existsSync(join(home, "health", "running", "0.27.0"))).toBe(false);
       rmSync(home, { recursive: true });
       vi.advanceTimersByTime(MARKER_REFRESH_MS);
       expect(existsSync(home)).toBe(false);
