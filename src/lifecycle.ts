@@ -5,6 +5,9 @@
  */
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { START_PPID_ENV } from "./launch.cjs";
+
+export { START_PPID_ENV };
 
 /** How long a signal waits for the bridge to close before the process exits anyway. */
 export const SIGNAL_EXIT_MS = 3_000;
@@ -259,4 +262,19 @@ export function processExists(pid: number): boolean {
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === "EPERM";
   }
+}
+
+/**
+ * The parent's pid when this server started: the one launch.cjs read before it began loading the
+ * server (env[START_PPID_ENV]), else ppid. Under the launcher the server's own code runs only once
+ * its whole module graph has loaded, and a parent that died meanwhile would leave ppid as PID 1.
+ * The hand-off is removed from env, so a process the server starts never takes it as its own;
+ * one that isn't a positive whole pid is ignored. From mcp-newoutlook src/lifecycle.ts (commit
+ * 91ddcfb, its #288).
+ */
+export function takeStartPpid(env: NodeJS.ProcessEnv, ppid: number): number {
+  const handed = env[START_PPID_ENV];
+  delete env[START_PPID_ENV];
+  const pid = /^[1-9]\d*$/.test(handed ?? "") ? Number(handed) : NaN;
+  return Number.isSafeInteger(pid) ? pid : ppid;
 }

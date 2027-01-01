@@ -24,13 +24,14 @@ const RESULT_FIELDS = [
   // list_meetings: external: true for a meeting another organization hosted (extension/teams.js).
   "external",
   // get_version (src/tools.ts): bridge, hint, extensionSupported and missingFeatures (supportOf),
-  // restartNeeded (onDisk()), twoCopies, teams (the status read, with accountUnsure, or { error }
+  // restartNeeded (onDisk()), updatesHint (updateStatus), twoCopies, teams (the status read, with accountUnsure, or { error }
   // when the read fails) and the top-level note (noteOf(sessionNote(...))).
   "bridge",
   "hint",
   "extensionSupported",
   "missingFeatures",
   "restartNeeded",
+  "updatesHint",
   "twoCopies",
   "teams",
   "accountUnsure",
