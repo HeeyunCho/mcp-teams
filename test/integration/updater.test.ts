@@ -33,8 +33,8 @@ describe("#304: installVersion", { timeout: 20_000 }, () => {
     expect(call.ppid).toBe(process.pid);
   });
 
-  // npx of npm 11.13 to 11.19 and 12.0.0 hands the allow-scripts of ~/.npmrc to what it runs, as an environment
-  // variable, and npm refuses it there for an install with --prefix (EALLOWSCRIPTS): setup through npx failed.
+  // npx before npm 11.20, and of 12.0.0, hands the allow-scripts of .npmrc to what it runs, as an environment variable,
+  // and npm 11.16 and later refuses it there for an install with --prefix (EALLOWSCRIPTS): setup through npx failed.
   // npm reads the name in any case, and with "-" for "_".
   it.each(["npm_config_allow_scripts", "NPM_CONFIG_ALLOW_SCRIPTS", "npm_config_allow-scripts"])("does not hand %s on to npm, but the other npm settings", async (name) => {
     vi.stubEnv(name, "esbuild");

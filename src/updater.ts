@@ -218,9 +218,9 @@ export async function runSelftest(pkgDir: string, opts: { timeoutMs?: number; rm
  * comes from. The store holds no package.json, node_modules or .npmrc of its own, so the user's
  * ~/.npmrc (registry, proxy) applies as before. A store inside a project still has that project
  * around it: latestVersion gives npm a --prefix inside the store, as the install has.
- * It gets this process's environment, without allow-scripts: npx of npm 11.13 to 11.19 and 12.0.0 exports the one in
- * ~/.npmrc, and npm refuses it in the environment of an install with --prefix (EALLOWSCRIPTS). Nothing is lost: the
- * install has --ignore-scripts. npm reads the name in any case, and with "-" for "_".
+ * It gets this process's environment, without allow-scripts: npx before npm 11.20, and of 12.0.0, exports the one in
+ * .npmrc, and npm 11.16 and later refuses it in the environment of an install with --prefix (EALLOWSCRIPTS). Nothing
+ * is lost: the install has --ignore-scripts. npm reads the name in any case, and with "-" for "_".
  */
 function npm(npmCli: string, args: string[], home: string, timeoutMs: number): Promise<string> {
   return new Promise((resolve, reject) => {
