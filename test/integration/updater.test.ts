@@ -6,7 +6,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative as relativePath } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isValidVersion, LAUNCHER_FILE, packageDir } from "../../src/launch.cjs";
 import { findNpmCli, installVersion, latestVersion, prune, switchTo } from "../../src/updater.js";
 import { fakeNpm, passes } from "../helpers/fakeNpm.js";
@@ -31,6 +31,27 @@ describe("#304: installVersion", { timeout: 20_000 }, () => {
     expect(call.args).toEqual(["install", "--prefix", join(home, "versions", "0.27.0.tmp"), "mcp-teams@0.27.0", "--ignore-scripts", "--omit=dev", "--no-audit", "--no-fund"]);
     // Started directly by this process: a shell (cmd.exe, sh) would sit in between.
     expect(call.ppid).toBe(process.pid);
+  });
+
+  // npx of npm 11.13 to 11.19 and 12.0.0 hands the allow-scripts of ~/.npmrc to what it runs, as an environment
+  // variable, and npm refuses it there for an install with --prefix (EALLOWSCRIPTS): setup through npx failed.
+  // npm reads the name in any case, and with "-" for "_".
+  it.each(["npm_config_allow_scripts", "NPM_CONFIG_ALLOW_SCRIPTS", "npm_config_allow-scripts"])("does not hand %s on to npm, but the other npm settings", async (name) => {
+    vi.stubEnv(name, "esbuild");
+    vi.stubEnv("npm_config_fetch_retries", "1");
+    try {
+      const npm = fakeNpm({ latest: "0.27.0" });
+      await installVersion(home, "0.27.0", { npmCli: npm.npmCli, selftest: passes });
+      await latestVersion(npm.npmCli, home);
+      expect(npm.calls().map((c) => c.args[0])).toEqual(["install", "view"]);
+      for (const call of npm.calls()) {
+        const names = call.npmEnv.map((k) => k.toLowerCase());
+        expect(names.filter((k) => /allow.scripts/.test(k))).toEqual([]);
+        expect(names).toContain("npm_config_fetch_retries");
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   // TEAMS_MCP_HOME may be relative; npm runs with the store as its cwd, so a relative --prefix would land inside it.
