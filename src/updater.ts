@@ -218,11 +218,15 @@ export async function runSelftest(pkgDir: string, opts: { timeoutMs?: number; rm
  * comes from. The store holds no package.json, node_modules or .npmrc of its own, so the user's
  * ~/.npmrc (registry, proxy) applies as before. A store inside a project still has that project
  * around it: latestVersion gives npm a --prefix inside the store, as the install has.
+ * It gets this process's environment, without allow-scripts: npx before npm 11.20, and of 12.0.0, exports the one in
+ * .npmrc, and npm 11.16 and later refuses it in the environment of an install with --prefix (EALLOWSCRIPTS). Nothing
+ * is lost: the install has --ignore-scripts. npm reads the name in any case, and with "-" for "_".
  */
 function npm(npmCli: string, args: string[], home: string, timeoutMs: number): Promise<string> {
   return new Promise((resolve, reject) => {
     if (abandoned) return reject(new Error(ABANDONED));
-    const child = execFile(process.execPath, [npmCli, ...args], { cwd: home, timeout: timeoutMs, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^npm_config_allow[-_]scripts$/i.test(k)));
+    const child = execFile(process.execPath, [npmCli, ...args], { cwd: home, env, timeout: timeoutMs, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) reject(new Error(`npm ${args[0]} failed: ${(String(stderr).trim() || err.message).slice(-500)}`));
       else resolve(String(stdout));
     });

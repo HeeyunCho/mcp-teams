@@ -17,11 +17,13 @@ This section supersedes the 2026-12-20 section below where they differ; that sec
 
 On the PC whose live install is the checkout `C:\Orca_Project\mcp-teams`, this moves the apps to `~/.mcp-teams/launch.cjs`. Until step 3 confirms it, treat that folder as live and don't build a branch there. Afterwards, the `git pull` and `npm run build` update steps in older sections no longer apply, and `node dist/index.js setup` in the checkout would move the apps back to it.
 
+**0.5.0's setup fails on a PC with `allow-scripts` in `~/.npmrc` (`EALLOWSCRIPTS`), found on a Mac on 2027-01-02; fixed after 0.5.0, not released.** With npm 11.16 to 11.19 and 12.0.0, npx exports that setting to what it runs, setup handed it on to `npm install --prefix`, and npm refuses it there. Setup then changes nothing in the apps. Until the next release: `npx --allow-scripts= -y mcp-teams@latest setup` (checked with npm 11.16.0 on Linux).
+
 **#432 is fixed on `main`, not released:** a server started by the launcher and the native host now refresh their `running` health marker every 10 minutes (`keepRunningFresh` in `src/launch.cts`). It matters only where two pid namespaces share one home (WSL and Windows), and it was not checked on such a PC. It can wait for the next release. No other issue is `ready-for-agent`.
 
 **The setup hint is on `main`, not released** (ADR 0002 decision 8, asked for by the maintainer on 2027-01-01): `get_version` adds `updatesHint` when an app still starts the server through npx, and says to run setup. A clone or a global install started by something else gets none. Such a server now also says "not started by the launcher" where it said "npm not found".
 
-**#304 is built; closing it is the maintainer's call.** On 2027-01-01 the maintainer dropped the last unbuilt part (a server started through npx filling the store in the background), and the ADR says so. Two fresh agents then checked the acceptance list and decisions 7 to 9 against the code: every part of the launcher is there. Where the ADR's text differed from the code, the ADR now describes the code. What they left open:
+**#304 is built, and closed on 2027-01-01 at the maintainer's request.** On 2027-01-01 the maintainer dropped the last unbuilt part (a server started through npx filling the store in the background), and the ADR says so. Two fresh agents then checked the acceptance list and decisions 7 to 9 against the code: every part of the launcher is there. Where the ADR's text differed from the code, the ADR now describes the code. What they left open:
 
 - `src/setup.ts` names no Outlook source commit (acceptance item 1 asks each file to), and nobody has checked whether mcp-newoutlook fixed the launcher files after `91ddcfb`. This session couldn't read that repo.
 - The native host doesn't update the extension folder (decision 7 first said it would): the next server of the new version does.
@@ -40,12 +42,12 @@ On the PC whose live install is the checkout `C:\Orca_Project\mcp-teams`, this m
 
 **Open:**
 
-- **Issues:** `ready-for-human`: #384, #173, #123, #122, #111, #103, #96, #25. No triage label: #304 (see above). #111 and #96 are the failures the launcher was built to end (#304's text says so): once every PC is on the launcher, check whether they can be closed. What is left of #96 is about a git checkout, which the launcher skips (ADR 0002 decision 9), so closing that one is the maintainer's call.
+- **Issues:** `ready-for-human`: #384, #173, #123, #122, #111, #103, #96, #25. #111 and #96 are the failures the launcher was built to end (#304's text says so): once every PC is on the launcher, check whether they can be closed. What is left of #96 is about a git checkout, which the launcher skips (ADR 0002 decision 9), so closing that one is the maintainer's call.
 - **PRs:** none. #423 and #426 (the join timeout in the native host tests) were updated with `main`, reviewed again and merged on 2027-01-01 with the maintainer's approval.
 
 **Left for the maintainer:**
 
-- the move to 0.5.0, closing #304, the Windows check for #123, the Chrome Web Store review;
+- the move to 0.5.0, the Windows check for #123, the Chrome Web Store review;
 - deleting merged branches by hand. This list replaces the ones below; none has a commit that `main` lacks (checked 2027-01-01): `chore/dependabot-16-vite`, `claude/cool-wright-sgeq3a`, `docs/304-glossary-adr`, `docs/handoff-2026-12-20`, `docs/handoff-2026-12-20-end`, `feat/304-launcher-store`, `feat/304-next-start`, `feat/304-rollback`, `feat/304-setup-launcher`, `feat/304-updater`, `feat/317-release-on-demand`, `feat/chrome-web-store-id`, `feat/edit-before-send`, `fix/304-future-foreign-marker`, `fix/304-prune-abandon`, `fix/304-selftest-nits`, `fix/399-ancestor-poll-debug`, `fix/batch2-186-77`, `fix/manifest-description-length`, `nit/410-unused-dirname`, `refactor/abandoned-check`, `test/399-subreaper-diagnostics`. `claude/github-issues-handoff-pn2p0r` carries this handoff; delete it when that session is done. `fix/123-nativehost-join-timeout` and `fix/123-socket-join-timeout` can go too, now that #423 and #426 are merged.
 
 ## Resume here (session of 2026-12-20, cloud session, end: #446, #447, #449 and #450 merged; setup moving to the launcher is #448, a draft waiting on the maintainer's Windows check)
